@@ -1,0 +1,165 @@
+/**
+ * Frontend types for Continuum API
+ * These match the FastAPI backend schemas
+ */
+
+// User types
+export interface User {
+  id: string;
+  email: string;
+  displayName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Source types (raw data ingested)
+export interface Source {
+  id: number;
+  userId: string;
+  type: 'email' | 'calendar' | 'linkedin' | 'note';
+  externalId?: string | null;
+  content: string;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+// Fact types (extracted knowledge)
+export interface Fact {
+  id: number;
+  userId: string;
+  content: string;
+  category?: 'person' | 'company' | 'project' | 'preference' | null;
+  confidence: number;
+  sourceId?: number | null;
+  createdAt: string;
+}
+
+export interface FactWithSource extends Fact {
+  source?: Source | null;
+}
+
+// Entity types (people, companies, etc.)
+export interface Entity {
+  id: string;
+  userId: string;
+  entityType: 'person' | 'organization' | 'place';
+  canonicalName: string;
+  attributes: Record<string, unknown>;
+  confidenceScore: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EntityAlias {
+  id: string;
+  entityId: string;
+  aliasType: 'name' | 'email' | 'phone' | 'nickname';
+  aliasValue: string;
+  sourceId?: string | null;
+}
+
+// Relationship types
+export interface Relationship {
+  id: string;
+  userId: string;
+  fromEntityId: string;
+  toEntityId: string;
+  relationshipType: string;
+  strength: number;
+  confidenceScore: number;
+  isInferred: boolean;
+  inferenceReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Evidence types
+export interface EvidenceLink {
+  id: string;
+  userId: string;
+  claimType: 'entity_attribute' | 'relationship' | 'event' | 'fact';
+  claimId: string;
+  claimField?: string | null;
+  sourceId: string;
+  extractionMethod: 'direct' | 'llm_extraction' | 'inference' | 'manual';
+  extractedText: string;
+  confidenceScore: number;
+  createdAt: string;
+}
+
+// Chat types
+export interface ChatRequest {
+  message: string;
+  conversationId?: string | null;
+  includeEvidence?: boolean;
+}
+
+export interface ChatResponse {
+  message: string;
+  conversationId: string;
+  evidence: EvidenceItem[];
+  entitiesMentioned: EntityBrief[];
+  confidenceScore: number;
+}
+
+export interface EvidenceItem {
+  id: string;
+  claim: string;
+  sourceType: string;
+  sourceDate: string;
+  sourceSnippet: string;
+  confidence: number;
+  extractionMethod: string;
+}
+
+export interface EntityBrief {
+  id: string;
+  name: string;
+  entityType: string;
+  relevanceScore: number;
+}
+
+// Conversation types
+export interface Conversation {
+  id: string;
+  userId: string;
+  title?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Message {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  evidenceIds?: string[] | null;
+  entityIds?: string[] | null;
+  createdAt: string;
+}
+
+// Ingest types
+export interface IngestRequest {
+  text: string;
+  type: 'note' | 'email' | 'linkedin' | 'calendar';
+  metadata?: Record<string, unknown>;
+}
+
+export interface IngestResponse {
+  source: Source;
+  extractedFacts: Fact[];
+  extractedEntities: Entity[];
+}
+
+// API response types
+export interface ApiError {
+  detail: string;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
