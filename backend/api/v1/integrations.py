@@ -178,7 +178,7 @@ async def google_oauth_callback(
             else:
                 # Create new source
                 data_source = DataSource(
-                    user_id=user_id,
+                    user_id=state_user_id,
                     source_type=source_type,
                     credentials_encrypted=encrypted_creds,
                     sync_status="pending",
