@@ -119,6 +119,7 @@ async def get_google_auth_url(
 
 @router.get("/google/callback")
 async def google_oauth_callback(
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     code: str = Query(..., description="OAuth authorization code"),
@@ -135,8 +136,21 @@ async def google_oauth_callback(
     try:
         # Exchange code for credentials
         state_payload, credentials = auth_service.exchange_code(code, state)
-        user_id = UUID(state_payload["user_id"])
+        state_user_id = UUID(state_payload["user_id"])
         services = state_payload["services"]
+        
+        # Security: Verify the state user_id matches the authenticated user
+        if state_user_id != current_user.id:
+            logger.error(
+                "OAuth state user_id mismatch",
+                state_user_id=str(state_user_id),
+                current_user_id=str(current_user.id),
+            )
+            redirect_url = auth_service.get_callback_redirect_url(
+                success=False,
+                error="Authentication failed",
+            )
+            return RedirectResponse(url=redirect_url)
 
         # Encrypt credentials for storage
         encrypted_creds = auth_service.encrypt_credentials(credentials)

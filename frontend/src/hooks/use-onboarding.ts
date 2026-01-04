@@ -4,6 +4,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { onboardingApi, integrationsApi } from "@/lib/api";
+import { useAuth } from "@/hooks/use-auth";
 import type { OnboardingStatus, DataSource } from "@/types";
 
 /**
@@ -11,8 +12,9 @@ import type { OnboardingStatus, DataSource } from "@/types";
  */
 export function useOnboarding() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
-  // Query onboarding status
+  // Query onboarding status - only when user is authenticated
   const {
     data: status,
     isLoading,
@@ -22,6 +24,7 @@ export function useOnboarding() {
     queryKey: ["onboarding", "status"],
     queryFn: onboardingApi.getStatus,
     staleTime: 30000, // 30 seconds
+    enabled: !!user, // Only fetch when user is logged in
   });
 
   // Mutation to complete onboarding
