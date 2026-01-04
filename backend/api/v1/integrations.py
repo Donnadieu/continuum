@@ -189,7 +189,7 @@ async def google_oauth_callback(
 
         logger.info(
             "Google OAuth completed successfully",
-            user_id=str(user_id),
+            user_id=str(state_user_id),
             services=services,
         )
 
