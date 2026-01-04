@@ -5,6 +5,8 @@
 
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
+import { Button } from "@/components/ui/button";
+import { ArrowRight, Loader2, Check } from "lucide-react";
 import {
   useOnboarding,
   useIntegrations,
@@ -121,48 +123,51 @@ export default function OnboardingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-gray-900 to-gray-800 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
+      {/* Background Gradients */}
+      <div className="fixed inset-0 z-0 pointer-events-none">
+        <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[100px]" />
+        <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-purple-500/10 rounded-full blur-[100px]" />
+      </div>
+
+      <div className="relative z-10 w-full max-w-2xl">
         {/* Progress indicator */}
         <ProgressIndicator
           steps={["Welcome", "Connect Sources", "Complete"]}
-          currentStep={
-            step === "welcome" ? 0 : step === "sources" ? 1 : 2
-          }
+          currentStep={step === "welcome" ? 0 : step === "sources" ? 1 : 2}
         />
 
         {/* Welcome step */}
         {step === "welcome" && (
-          <div className="bg-gray-800 rounded-lg p-8 text-center">
-            <h1 className="text-3xl font-bold text-white mb-4">
-              Welcome to Continuum
-            </h1>
-            <p className="text-gray-300 mb-6">
+          <div className="bg-card border border-border rounded-2xl p-8 text-center">
+            <h1 className="text-3xl font-bold mb-4">Welcome to Continuum</h1>
+            <p className="text-muted-foreground mb-6">
               Continuum is your personal knowledge assistant. It learns from
               your data to help you recall important information about the
               people and organizations in your life.
             </p>
-            <p className="text-gray-400 mb-8">
+            <p className="text-muted-foreground mb-8">
               To get started, connect at least one data source so Continuum can
               begin learning about your world.
             </p>
-            <button
+            <Button
+              size="lg"
+              className="rounded-full px-8"
               onClick={() => setStep("sources")}
-              className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
             >
-              Get Started
-            </button>
+              Get Started <ArrowRight className="ml-2 w-4 h-4" />
+            </Button>
           </div>
         )}
 
         {/* Sources step */}
         {step === "sources" && (
           <div className="space-y-4">
-            <div className="bg-gray-800 rounded-lg p-6">
-              <h2 className="text-2xl font-bold text-white mb-2">
+            <div className="bg-card border border-border rounded-2xl p-6">
+              <h2 className="text-2xl font-bold mb-2">
                 Connect Your Data Sources
               </h2>
-              <p className="text-gray-400 mb-6">
+              <p className="text-muted-foreground mb-6">
                 Connect at least one source to continue. You can always add more
                 later.
               </p>
@@ -197,21 +202,28 @@ export default function OnboardingPage() {
 
             {/* Continue button */}
             <div className="flex justify-end">
-              <button
+              <Button
+                size="lg"
+                className="rounded-full px-8"
                 onClick={handleComplete}
                 disabled={!hasConnectedSource || isCompleting}
-                className={`px-6 py-3 rounded-lg font-medium transition-colors ${
-                  hasConnectedSource
-                    ? "bg-blue-600 hover:bg-blue-700 text-white"
-                    : "bg-gray-700 text-gray-400 cursor-not-allowed"
-                }`}
               >
-                {isCompleting ? "Completing..." : "Continue to Continuum"}
-              </button>
+                {isCompleting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Completing...
+                  </>
+                ) : (
+                  <>
+                    Continue to Continuum
+                    <ArrowRight className="ml-2 w-4 h-4" />
+                  </>
+                )}
+              </Button>
             </div>
 
             {!hasConnectedSource && (
-              <p className="text-center text-amber-400 text-sm">
+              <p className="text-center text-yellow-500 text-sm">
                 Please connect at least one data source to continue.
               </p>
             )}
@@ -220,30 +232,18 @@ export default function OnboardingPage() {
 
         {/* Complete step */}
         {step === "complete" && (
-          <div className="bg-gray-800 rounded-lg p-8 text-center">
-            <div className="w-16 h-16 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
-              <svg
-                className="w-8 h-8 text-white"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
+          <div className="bg-card border border-border rounded-2xl p-8 text-center">
+            <div className="w-16 h-16 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
+              <Check className="w-8 h-8 text-green-500" />
             </div>
-            <h2 className="text-2xl font-bold text-white mb-2">
-              You're All Set!
-            </h2>
-            <p className="text-gray-300 mb-4">
+            <h2 className="text-2xl font-bold mb-2">You're All Set!</h2>
+            <p className="text-muted-foreground mb-4">
               Continuum is now learning from your connected sources. This may
               take a few minutes.
             </p>
-            <p className="text-gray-400">Redirecting to dashboard...</p>
+            <p className="text-muted-foreground text-sm">
+              Redirecting to dashboard...
+            </p>
           </div>
         )}
       </div>

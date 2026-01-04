@@ -3,6 +3,8 @@
  */
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ChevronDown, Loader2 } from "lucide-react";
 
 interface LinkedInSourceCardProps {
   onImport: (content: string, importType: string) => void;
@@ -31,7 +33,7 @@ export function LinkedInSourceCard({
   };
 
   return (
-    <div className="border border-gray-700 rounded-lg p-4 mb-4">
+    <div className="border border-border rounded-xl p-4 mb-4 bg-card/50">
       <div
         className="flex items-center justify-between cursor-pointer"
         onClick={() => setExpanded(!expanded)}
@@ -44,49 +46,39 @@ export function LinkedInSourceCard({
             </svg>
           </div>
           <div>
-            <h3 className="text-white font-medium">LinkedIn</h3>
-            <p className="text-gray-400 text-sm">
+            <h3 className="text-foreground font-medium">LinkedIn</h3>
+            <p className="text-muted-foreground text-sm">
               {isConnected ? "Data imported" : "Import profile or connections"}
             </p>
           </div>
         </div>
         <div className="flex items-center">
           {isConnected && (
-            <span className="text-green-400 text-sm mr-3">Imported</span>
+            <span className="text-green-500 text-sm mr-3">Imported</span>
           )}
-          <svg
-            className={`w-5 h-5 text-gray-400 transition-transform ${
+          <ChevronDown
+            className={`w-5 h-5 text-muted-foreground transition-transform ${
               expanded ? "rotate-180" : ""
             }`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
-            />
-          </svg>
+          />
         </div>
       </div>
 
       {expanded && (
-        <div className="mt-4 pt-4 border-t border-gray-700">
-          <p className="text-gray-400 text-sm mb-4">
+        <div className="mt-4 pt-4 border-t border-border">
+          <p className="text-muted-foreground text-sm mb-4">
             Copy and paste your LinkedIn profile information or exported
             connections data.
           </p>
 
           {/* Import type toggle */}
-          <div className="flex mb-4 bg-gray-700 rounded-lg p-1">
+          <div className="flex mb-4 bg-secondary rounded-lg p-1">
             <button
               onClick={() => setImportType("profile")}
               className={`flex-1 py-2 px-3 rounded-md text-sm font-medium transition-colors ${
                 importType === "profile"
-                  ? "bg-blue-600 text-white"
-                  : "text-gray-400 hover:text-white"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               Profile
@@ -95,8 +87,8 @@ export function LinkedInSourceCard({
               onClick={() => setImportType("connections")}
               className={`flex-1 py-2 px-3 rounded-md text-sm font-medium transition-colors ${
                 importType === "connections"
-                  ? "bg-blue-600 text-white"
-                  : "text-gray-400 hover:text-white"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               Connections
@@ -104,19 +96,19 @@ export function LinkedInSourceCard({
           </div>
 
           {/* Instructions */}
-          <div className="bg-gray-700/50 rounded-lg p-3 mb-4">
-            <h4 className="text-white text-sm font-medium mb-2">
+          <div className="bg-secondary/50 rounded-lg p-3 mb-4">
+            <h4 className="text-foreground text-sm font-medium mb-2">
               How to export from LinkedIn:
             </h4>
             {importType === "profile" ? (
-              <ol className="text-gray-400 text-xs space-y-1 list-decimal list-inside">
+              <ol className="text-muted-foreground text-xs space-y-1 list-decimal list-inside">
                 <li>Go to your LinkedIn profile page</li>
                 <li>Select all the text on your profile (Ctrl/Cmd + A)</li>
                 <li>Copy the selection (Ctrl/Cmd + C)</li>
                 <li>Paste it in the box below</li>
               </ol>
             ) : (
-              <ol className="text-gray-400 text-xs space-y-1 list-decimal list-inside">
+              <ol className="text-muted-foreground text-xs space-y-1 list-decimal list-inside">
                 <li>Go to Settings &gt; Data Privacy &gt; Get a copy of your data</li>
                 <li>Select "Connections" and request archive</li>
                 <li>Download and open the CSV file</li>
@@ -134,45 +126,27 @@ export function LinkedInSourceCard({
                 ? "Paste your LinkedIn profile text here..."
                 : "Paste your LinkedIn connections CSV here..."
             }
-            className="w-full h-32 bg-gray-700 border border-gray-600 rounded-lg p-3 text-white placeholder-gray-500 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full h-32 bg-secondary border border-border rounded-lg p-3 text-foreground placeholder-muted-foreground resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
           />
 
           {error && (
-            <p className="text-red-400 text-sm mt-2">{error}</p>
+            <p className="text-destructive text-sm mt-2">{error}</p>
           )}
 
-          <button
+          <Button
             onClick={handleImport}
             disabled={!content.trim() || isImporting}
-            className="w-full mt-3 py-2 bg-[#0A66C2] hover:bg-[#004182] disabled:bg-gray-700 disabled:text-gray-400 text-white rounded-lg font-medium transition-colors flex items-center justify-center"
+            className="w-full mt-3"
           >
             {isImporting ? (
               <>
-                <svg
-                  className="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  />
-                </svg>
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 Importing...
               </>
             ) : (
               `Import ${importType === "profile" ? "Profile" : "Connections"}`
             )}
-          </button>
+          </Button>
         </div>
       )}
     </div>

@@ -2,6 +2,8 @@
  * Progress indicator for onboarding wizard steps.
  */
 
+import { Check } from "lucide-react";
+
 interface ProgressIndicatorProps {
   steps: string[];
   currentStep: number;
@@ -20,24 +22,12 @@ export function ProgressIndicator({
             <div
               className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
                 index <= currentStep
-                  ? "bg-blue-600 text-white"
-                  : "bg-gray-700 text-gray-400"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary text-muted-foreground"
               }`}
             >
               {index < currentStep ? (
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M5 13l4 4L19 7"
-                  />
-                </svg>
+                <Check className="w-4 h-4" />
               ) : (
                 index + 1
               )}
@@ -46,7 +36,7 @@ export function ProgressIndicator({
             {/* Step label */}
             <span
               className={`ml-2 text-sm ${
-                index <= currentStep ? "text-white" : "text-gray-500"
+                index <= currentStep ? "text-foreground" : "text-muted-foreground"
               }`}
             >
               {step}
@@ -56,7 +46,7 @@ export function ProgressIndicator({
             {index < steps.length - 1 && (
               <div
                 className={`w-12 h-0.5 mx-3 ${
-                  index < currentStep ? "bg-blue-600" : "bg-gray-700"
+                  index < currentStep ? "bg-primary" : "bg-secondary"
                 }`}
               />
             )}

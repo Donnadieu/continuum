@@ -3,6 +3,8 @@
  */
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ChevronDown, Check, Loader2 } from "lucide-react";
 
 interface GoogleSourceCardProps {
   selectedServices: string[];
@@ -17,31 +19,16 @@ const GOOGLE_SERVICES = [
     id: "gmail",
     label: "Gmail",
     description: "Email messages and contacts",
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z" />
-      </svg>
-    ),
   },
   {
     id: "calendar",
     label: "Calendar",
     description: "Events and meetings",
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM9 10H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm-8 4H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2z" />
-      </svg>
-    ),
   },
   {
     id: "contacts",
     label: "Contacts",
     description: "Contact information",
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-      </svg>
-    ),
   },
 ];
 
@@ -68,7 +55,7 @@ export function GoogleSourceCard({
   const someConnected = connectedServices.length > 0;
 
   return (
-    <div className="border border-gray-700 rounded-lg p-4 mb-4">
+    <div className="border border-border rounded-xl p-4 mb-4 bg-card/50">
       <div
         className="flex items-center justify-between cursor-pointer"
         onClick={() => setExpanded(!expanded)}
@@ -96,8 +83,8 @@ export function GoogleSourceCard({
             </svg>
           </div>
           <div>
-            <h3 className="text-white font-medium">Google</h3>
-            <p className="text-gray-400 text-sm">
+            <h3 className="text-foreground font-medium">Google</h3>
+            <p className="text-muted-foreground text-sm">
               {allConnected
                 ? "All services connected"
                 : someConnected
@@ -108,29 +95,19 @@ export function GoogleSourceCard({
         </div>
         <div className="flex items-center">
           {someConnected && (
-            <span className="text-green-400 text-sm mr-3">Connected</span>
+            <span className="text-green-500 text-sm mr-3">Connected</span>
           )}
-          <svg
-            className={`w-5 h-5 text-gray-400 transition-transform ${
+          <ChevronDown
+            className={`w-5 h-5 text-muted-foreground transition-transform ${
               expanded ? "rotate-180" : ""
             }`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
-            />
-          </svg>
+          />
         </div>
       </div>
 
       {expanded && (
-        <div className="mt-4 pt-4 border-t border-gray-700">
-          <p className="text-gray-400 text-sm mb-4">
+        <div className="mt-4 pt-4 border-t border-border">
+          <p className="text-muted-foreground text-sm mb-4">
             Select which Google services to connect:
           </p>
 
@@ -144,10 +121,10 @@ export function GoogleSourceCard({
                   key={service.id}
                   className={`flex items-center p-3 rounded-lg cursor-pointer transition-colors ${
                     isConnected
-                      ? "bg-green-900/20 border border-green-700"
+                      ? "bg-green-500/10 border border-green-500/30"
                       : isSelected
-                      ? "bg-blue-900/20 border border-blue-700"
-                      : "bg-gray-700/50 border border-transparent hover:bg-gray-700"
+                      ? "bg-primary/10 border border-primary/30"
+                      : "bg-secondary/50 border border-transparent hover:bg-secondary"
                   }`}
                 >
                   <input
@@ -160,39 +137,24 @@ export function GoogleSourceCard({
                   <div
                     className={`w-5 h-5 rounded border flex items-center justify-center mr-3 ${
                       isConnected
-                        ? "bg-green-600 border-green-600"
+                        ? "bg-green-500 border-green-500"
                         : isSelected
-                        ? "bg-blue-600 border-blue-600"
-                        : "border-gray-500"
+                        ? "bg-primary border-primary"
+                        : "border-muted-foreground"
                     }`}
                   >
                     {(isSelected || isConnected) && (
-                      <svg
-                        className="w-3 h-3 text-white"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M5 13l4 4L19 7"
-                        />
-                      </svg>
+                      <Check className="w-3 h-3 text-white" />
                     )}
                   </div>
-                  <span className="text-gray-300 mr-2">{service.icon}</span>
-                  <div>
-                    <span className="text-white">{service.label}</span>
-                    <span className="text-gray-500 text-sm ml-2">
+                  <div className="flex-1">
+                    <span className="text-foreground">{service.label}</span>
+                    <span className="text-muted-foreground text-sm ml-2">
                       {service.description}
                     </span>
                   </div>
                   {isConnected && (
-                    <span className="ml-auto text-green-400 text-xs">
-                      Connected
-                    </span>
+                    <span className="text-green-500 text-xs">Connected</span>
                   )}
                 </label>
               );
@@ -200,42 +162,24 @@ export function GoogleSourceCard({
           </div>
 
           {!allConnected && (
-            <button
+            <Button
               onClick={onConnect}
               disabled={
                 isConnecting ||
                 selectedServices.filter((s) => !connectedServices.includes(s))
                   .length === 0
               }
-              className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-400 text-white rounded-lg font-medium transition-colors flex items-center justify-center"
+              className="w-full"
             >
               {isConnecting ? (
                 <>
-                  <svg
-                    className="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    />
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    />
-                  </svg>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   Redirecting to Google...
                 </>
               ) : (
                 "Connect with Google"
               )}
-            </button>
+            </Button>
           )}
         </div>
       )}
