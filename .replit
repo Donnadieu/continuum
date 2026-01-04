@@ -4,7 +4,7 @@ expertMode = true
 
 [nix]
 channel = "stable-25_05"
-packages = ["cargo", "gitless", "libiconv", "libxcrypt", "openssl", "pkg-config", "postgresql", "rustc"]
+packages = ["cargo", "gitless", "libiconv", "libxcrypt", "openssl", "pkg-config", "postgresql", "rustc", "gcc-unwrapped", "glibc"]
 
 [workflows]
 runButton = "Project"
