@@ -7,7 +7,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,19 +30,21 @@ router = APIRouter()
 class DataSourceResponse(BaseModel):
     """Connected data source info."""
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
-    source_type: str
-    last_sync_at: Optional[datetime] = None
-    sync_status: str
-    created_at: datetime
+    source_type: str = Field(serialization_alias="sourceType")
+    last_sync_at: Optional[datetime] = Field(default=None, serialization_alias="lastSyncAt")
+    sync_status: str = Field(serialization_alias="syncStatus")
+    created_at: datetime = Field(serialization_alias="createdAt")
 
 
 class GoogleAuthUrlResponse(BaseModel):
     """Google OAuth URL response."""
 
-    auth_url: str
+    model_config = ConfigDict(populate_by_name=True)
+
+    auth_url: str = Field(serialization_alias="authUrl")
 
 
 class SyncStatusResponse(BaseModel):
