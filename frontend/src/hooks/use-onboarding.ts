@@ -35,8 +35,12 @@ export function useOnboarding() {
     },
   });
 
+  // If there's an error or no data yet, assume not onboarded
+  // This ensures the onboarding flow shows when API fails
+  const isOnboarded = status?.onboardingCompleted === true;
+
   return {
-    isOnboarded: status?.onboardingCompleted ?? false,
+    isOnboarded,
     completedAt: status?.completedAt ?? null,
     connectedSources: status?.connectedSources ?? [],
     isLoading,
@@ -53,8 +57,9 @@ export function useOnboarding() {
  */
 export function useIntegrations() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
-  // Query connected integrations
+  // Query connected integrations - only when user is authenticated
   const {
     data: integrations,
     isLoading,
@@ -64,6 +69,7 @@ export function useIntegrations() {
     queryKey: ["integrations"],
     queryFn: integrationsApi.list,
     staleTime: 30000,
+    enabled: !!user,
   });
 
   return {

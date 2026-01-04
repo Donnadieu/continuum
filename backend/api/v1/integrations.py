@@ -164,7 +164,7 @@ async def google_oauth_callback(
             # Check if source already exists
             result = await db.execute(
                 select(DataSource).where(
-                    DataSource.user_id == user_id,
+                    DataSource.user_id == state_user_id,
                     DataSource.source_type == source_type,
                 )
             )
