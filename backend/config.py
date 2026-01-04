@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = 5000
 
     # Supabase
     supabase_url: str = Field(default="", description="Supabase project URL")

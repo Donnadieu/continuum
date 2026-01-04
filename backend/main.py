@@ -1,8 +1,13 @@
 """FastAPI application entry point."""
 
+import os
+from pathlib import Path
+
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from backend.api.router import api_router
 from backend.config import get_settings
@@ -53,6 +58,19 @@ def create_app() -> FastAPI:
 
     # Include API routes
     app.include_router(api_router, prefix="/api")
+
+    # Serve static frontend files in production
+    static_dir = Path(__file__).parent.parent / "dist" / "public"
+    if static_dir.exists():
+        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+        
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str):
+            """Serve SPA frontend for all non-API routes."""
+            file_path = static_dir / full_path
+            if file_path.exists() and file_path.is_file():
+                return FileResponse(file_path)
+            return FileResponse(static_dir / "index.html")
 
     @app.on_event("startup")
     async def startup_event() -> None:
