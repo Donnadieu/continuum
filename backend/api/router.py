@@ -1,0 +1,14 @@
+"""Main API router that aggregates all versioned routes."""
+
+from fastapi import APIRouter
+
+from backend.api.v1 import auth, chat, entities, evidence, integrations
+
+api_router = APIRouter()
+
+# V1 API routes
+api_router.include_router(auth.router, prefix="/v1/auth", tags=["auth"])
+api_router.include_router(integrations.router, prefix="/v1/integrations", tags=["integrations"])
+api_router.include_router(entities.router, prefix="/v1/entities", tags=["entities"])
+api_router.include_router(evidence.router, prefix="/v1/evidence", tags=["evidence"])
+api_router.include_router(chat.router, prefix="/v1/chat", tags=["chat"])

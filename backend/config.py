@@ -1,0 +1,77 @@
+"""Application configuration using Pydantic Settings."""
+
+from functools import lru_cache
+from typing import List
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = "Continuum"
+    app_env: str = "development"
+    debug: bool = True
+    log_level: str = "INFO"
+
+    # Server
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+    # Supabase
+    supabase_url: str = Field(default="", description="Supabase project URL")
+    supabase_anon_key: str = Field(default="", description="Supabase anonymous key")
+    supabase_service_role_key: str = Field(default="", description="Supabase service role key")
+    database_url: str = Field(default="", description="Direct PostgreSQL connection URL")
+
+    # Google OAuth (optional for development)
+    google_client_id: str = Field(default="", description="Google OAuth client ID")
+    google_client_secret: str = Field(default="", description="Google OAuth client secret")
+    google_redirect_uri: str = "http://localhost:8000/api/v1/integrations/google/callback"
+
+    # OpenAI
+    openai_api_key: str = Field(default="", description="OpenAI API key")
+    openai_model: str = "gpt-4-turbo-preview"
+    openai_embedding_model: str = "text-embedding-3-small"
+
+    # Security
+    encryption_key: str = Field(default="dev-encryption-key-change-in-prod", description="Fernet encryption key for tokens")
+    jwt_secret: str = Field(default="", description="JWT secret (Supabase handles this)")
+    jwt_algorithm: str = "HS256"
+
+    # Frontend
+    frontend_url: str = "http://localhost:3000"
+    cors_origins: List[str] = ["http://localhost:3000", "http://localhost:8000"]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: str | List[str]) -> List[str]:
+        """Parse CORS origins from string or list."""
+        if isinstance(v, str):
+            import json
+
+            try:
+                return json.loads(v)
+            except json.JSONDecodeError:
+                return [origin.strip() for origin in v.split(",")]
+        return v
+
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production."""
+        return self.app_env == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Get cached settings instance."""
+    return Settings()

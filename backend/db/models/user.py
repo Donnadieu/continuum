@@ -1,0 +1,54 @@
+"""User model."""
+
+from datetime import datetime
+from typing import TYPE_CHECKING, List, Optional
+from uuid import UUID
+
+from sqlalchemy import String, DateTime, func
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.db.models.base import Base, TimestampMixin
+
+if TYPE_CHECKING:
+    from backend.db.models.data_source import DataSource
+    from backend.db.models.entity import Entity
+    from backend.db.models.conversation import Conversation
+
+
+class User(Base, TimestampMixin):
+    """
+    User model - extends Supabase Auth.
+
+    The id matches the Supabase auth.users(id) for seamless integration.
+    """
+
+    __tablename__ = "users"
+
+    # ID comes from Supabase Auth
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    # Relationships
+    data_sources: Mapped[List["DataSource"]] = relationship(
+        "DataSource",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    entities: Mapped[List["Entity"]] = relationship(
+        "Entity",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    conversations: Mapped[List["Conversation"]] = relationship(
+        "Conversation",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:
+        return f"<User {self.email}>"
