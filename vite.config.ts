@@ -15,9 +15,10 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    port: 3000,
+    host: "0.0.0.0",
+    port: 5000,
+    allowedHosts: true,
     proxy: {
-      // Proxy API requests to FastAPI backend
       "/api": {
         target: "http://localhost:8000",
         changeOrigin: true,

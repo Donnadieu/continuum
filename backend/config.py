@@ -49,8 +49,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
 
     # Frontend
-    frontend_url: str = "http://localhost:3000"
-    cors_origins: List[str] = ["http://localhost:3000", "http://localhost:8000"]
+    frontend_url: str = "http://localhost:5000"
+    cors_origins: List[str] = ["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]
 
     @field_validator("cors_origins", mode="before")
     @classmethod
