@@ -43,7 +43,7 @@ outputType = "console"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cd /home/runner/workspace && PYTHONPATH=/home/runner/workspace/.pythonlibs/lib/python3.12/site-packages:$PYTHONPATH python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload"
+args = "cd /home/runner/workspace && uv run python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload"
 waitForPort = 8000
 
 [[ports]]
@@ -56,5 +56,5 @@ externalPort = 8000
 
 [deployment]
 deploymentTarget = "autoscale"
-run = ["bash", "-c", "cd /home/runner/workspace && python -m uvicorn backend.main:app --host 0.0.0.0 --port 5000"]
-build = ["bash", "-c", "cd /home/runner/workspace && npm install && npm run build"]
+run = ["bash", "-c", "cd /home/runner/workspace && uv run python -m uvicorn backend.main:app --host 0.0.0.0 --port 5000"]
+build = ["bash", "-c", "cd /home/runner/workspace && uv sync && npm install && npm run build"]
