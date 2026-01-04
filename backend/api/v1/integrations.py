@@ -1,14 +1,26 @@
 """Data source integration endpoints."""
 
+from datetime import datetime
 from typing import Annotated, List, Optional
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import Settings, get_settings
 from backend.db.models.user import User
+from backend.db.models.data_source import DataSource
+from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
+from backend.integrations.google.auth import (
+    GoogleAuthService,
+    get_google_auth_service,
+    SCOPE_TO_SOURCE_TYPE,
+)
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -18,11 +30,13 @@ router = APIRouter()
 class DataSourceResponse(BaseModel):
     """Connected data source info."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     source_type: str
-    last_sync_at: Optional[str] = None
+    last_sync_at: Optional[datetime] = None
     sync_status: str
-    created_at: str
+    created_at: datetime
 
 
 class GoogleAuthUrlResponse(BaseModel):
@@ -41,23 +55,45 @@ class SyncStatusResponse(BaseModel):
     error_message: Optional[str] = None
 
 
+class ManualSourceRequest(BaseModel):
+    """Request for adding manual data source."""
+
+    content: str
+    source_type: str = "manual_notes"  # manual_notes, linkedin_import
+
+
 @router.get("", response_model=List[DataSourceResponse])
 async def list_integrations(
     current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> List[DataSourceResponse]:
     """
     List all connected data sources for the current user.
     """
-    # TODO: Implement with database query
-    return []
+    result = await db.execute(
+        select(DataSource).where(DataSource.user_id == current_user.id)
+    )
+    sources = result.scalars().all()
+
+    return [
+        DataSourceResponse(
+            id=source.id,
+            source_type=source.source_type,
+            last_sync_at=source.last_sync_at,
+            sync_status=source.sync_status,
+            created_at=source.created_at,
+        )
+        for source in sources
+    ]
 
 
 @router.get("/google/auth-url", response_model=GoogleAuthUrlResponse)
 async def get_google_auth_url(
     current_user: Annotated[User, Depends(get_current_user)],
-    scopes: List[str] = Query(
+    settings: Annotated[Settings, Depends(get_settings)],
+    services: List[str] = Query(
         default=["gmail", "calendar", "contacts"],
-        description="Google API scopes to request",
+        description="Google services to request (gmail, calendar, contacts)",
     ),
 ) -> GoogleAuthUrlResponse:
     """
@@ -66,34 +102,216 @@ async def get_google_auth_url(
     The user should be redirected to this URL to authorize access to their
     Google data (Gmail, Calendar, Contacts).
     """
-    # TODO: Implement Google OAuth URL generation
-    # from backend.integrations.google.auth import generate_auth_url
-    # auth_url = generate_auth_url(user_id=current_user.id, scopes=scopes)
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Google OAuth not yet implemented",
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+    auth_service = get_google_auth_service(settings)
+    auth_url, _ = auth_service.generate_auth_url(
+        user_id=current_user.id,
+        services=services,
     )
+
+    return GoogleAuthUrlResponse(auth_url=auth_url)
 
 
 @router.get("/google/callback")
 async def google_oauth_callback(
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
     code: str = Query(..., description="OAuth authorization code"),
     state: str = Query(..., description="State parameter for CSRF protection"),
-) -> dict:
+) -> RedirectResponse:
     """
     Handle Google OAuth callback.
 
     This endpoint is called by Google after the user authorizes access.
     It exchanges the authorization code for tokens and stores them.
     """
-    # TODO: Implement OAuth callback handling
-    # 1. Verify state matches expected value
-    # 2. Exchange code for tokens
-    # 3. Encrypt and store tokens in database
-    # 4. Trigger initial sync
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Google OAuth callback not yet implemented",
+    auth_service = get_google_auth_service(settings)
+
+    try:
+        # Exchange code for credentials
+        state_payload, credentials = auth_service.exchange_code(code, state)
+        user_id = UUID(state_payload["user_id"])
+        services = state_payload["services"]
+
+        # Encrypt credentials for storage
+        encrypted_creds = auth_service.encrypt_credentials(credentials)
+
+        # Create data source records for each service
+        for service in services:
+            source_type = SCOPE_TO_SOURCE_TYPE.get(service)
+            if not source_type:
+                continue
+
+            # Check if source already exists
+            result = await db.execute(
+                select(DataSource).where(
+                    DataSource.user_id == user_id,
+                    DataSource.source_type == source_type,
+                )
+            )
+            existing = result.scalar_one_or_none()
+
+            if existing:
+                # Update existing source
+                existing.credentials_encrypted = encrypted_creds
+                existing.sync_status = "pending"
+                existing.sync_error = None
+            else:
+                # Create new source
+                data_source = DataSource(
+                    user_id=user_id,
+                    source_type=source_type,
+                    credentials_encrypted=encrypted_creds,
+                    sync_status="pending",
+                )
+                db.add(data_source)
+
+        await db.commit()
+
+        logger.info(
+            "Google OAuth completed successfully",
+            user_id=str(user_id),
+            services=services,
+        )
+
+        # Redirect to frontend
+        redirect_url = auth_service.get_callback_redirect_url(
+            success=True,
+            services=services,
+        )
+        return RedirectResponse(url=redirect_url)
+
+    except ValueError as e:
+        logger.error("OAuth state validation failed", error=str(e))
+        redirect_url = auth_service.get_callback_redirect_url(
+            success=False,
+            error=str(e),
+        )
+        return RedirectResponse(url=redirect_url)
+
+    except Exception as e:
+        logger.error("OAuth callback failed", error=str(e))
+        redirect_url = auth_service.get_callback_redirect_url(
+            success=False,
+            error="Authentication failed",
+        )
+        return RedirectResponse(url=redirect_url)
+
+
+@router.post("/linkedin/import", response_model=DataSourceResponse)
+async def import_linkedin_data(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    content: str = Body(..., embed=True, description="LinkedIn profile or connections data"),
+    import_type: str = Body(default="profile", embed=True, description="Type of import: profile or connections"),
+) -> DataSourceResponse:
+    """
+    Import LinkedIn data via paste.
+
+    Users can paste their LinkedIn profile information or exported connections.
+    """
+    source_type = "linkedin_import"
+
+    # Check if source already exists
+    result = await db.execute(
+        select(DataSource).where(
+            DataSource.user_id == current_user.id,
+            DataSource.source_type == source_type,
+        )
+    )
+    existing = result.scalar_one_or_none()
+
+    if existing:
+        # Update existing source
+        existing.sync_status = "completed"
+        existing.sync_error = None
+        data_source = existing
+    else:
+        # Create new source
+        data_source = DataSource(
+            user_id=current_user.id,
+            source_type=source_type,
+            sync_status="completed",
+        )
+        db.add(data_source)
+
+    await db.commit()
+    await db.refresh(data_source)
+
+    # TODO: Parse and store the LinkedIn content as RawArtifact
+    logger.info(
+        "LinkedIn data imported",
+        user_id=str(current_user.id),
+        import_type=import_type,
+        content_length=len(content),
+    )
+
+    return DataSourceResponse(
+        id=data_source.id,
+        source_type=data_source.source_type,
+        last_sync_at=data_source.last_sync_at,
+        sync_status=data_source.sync_status,
+        created_at=data_source.created_at,
+    )
+
+
+@router.post("/manual-notes", response_model=DataSourceResponse)
+async def add_manual_notes(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    content: str = Body(..., embed=True, description="Manual notes content"),
+) -> DataSourceResponse:
+    """
+    Add manual notes as a data source.
+
+    Users can add personal notes, context, or any text information.
+    """
+    source_type = "manual_notes"
+
+    # Check if source already exists
+    result = await db.execute(
+        select(DataSource).where(
+            DataSource.user_id == current_user.id,
+            DataSource.source_type == source_type,
+        )
+    )
+    existing = result.scalar_one_or_none()
+
+    if existing:
+        # Update existing source
+        existing.sync_status = "completed"
+        existing.sync_error = None
+        data_source = existing
+    else:
+        # Create new source
+        data_source = DataSource(
+            user_id=current_user.id,
+            source_type=source_type,
+            sync_status="completed",
+        )
+        db.add(data_source)
+
+    await db.commit()
+    await db.refresh(data_source)
+
+    # TODO: Store the content as RawArtifact for processing
+    logger.info(
+        "Manual notes added",
+        user_id=str(current_user.id),
+        content_length=len(content),
+    )
+
+    return DataSourceResponse(
+        id=data_source.id,
+        source_type=data_source.source_type,
+        last_sync_at=data_source.last_sync_at,
+        sync_status=data_source.sync_status,
+        created_at=data_source.created_at,
     )
 
 

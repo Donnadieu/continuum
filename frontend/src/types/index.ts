@@ -151,6 +151,31 @@ export interface IngestResponse {
   extractedEntities: Entity[];
 }
 
+// Onboarding types
+export interface OnboardingStatus {
+  onboardingCompleted: boolean;
+  completedAt: string | null;
+  connectedSources: string[];
+}
+
+export interface OnboardingCompleteResponse {
+  success: boolean;
+  completedAt: string;
+}
+
+// Data source types
+export interface DataSource {
+  id: string;
+  sourceType: string;
+  lastSyncAt: string | null;
+  syncStatus: 'pending' | 'syncing' | 'completed' | 'error';
+  createdAt: string;
+}
+
+export interface GoogleAuthUrlResponse {
+  authUrl: string;
+}
+
 // API response types
 export interface ApiError {
   detail: string;

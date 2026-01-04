@@ -33,6 +33,13 @@ class User(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
+    # Onboarding tracking - NULL means not completed
+    onboarding_completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+
     # Relationships
     data_sources: Mapped[List["DataSource"]] = relationship(
         "DataSource",
