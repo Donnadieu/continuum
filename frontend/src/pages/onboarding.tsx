@@ -6,7 +6,8 @@
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Loader2, Check } from "lucide-react";
+import { ArrowRight, Loader2, Check, LogOut } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 import {
   useOnboarding,
   useIntegrations,
@@ -31,6 +32,7 @@ export default function OnboardingPage() {
   ]);
 
   // Hooks
+  const { logout, isLoggingOut } = useAuth();
   const { isOnboarded, connectedSources, completeOnboarding, isCompleting } =
     useOnboarding();
   const { integrations, refetch: refetchIntegrations } = useIntegrations();
@@ -128,6 +130,26 @@ export default function OnboardingPage() {
       <div className="fixed inset-0 z-0 pointer-events-none">
         <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[100px]" />
         <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-purple-500/10 rounded-full blur-[100px]" />
+      </div>
+
+      {/* Logout Button */}
+      <div className="fixed top-4 right-4 z-20">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => logout()}
+          disabled={isLoggingOut}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {isLoggingOut ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <>
+              <LogOut className="w-4 h-4 mr-2" />
+              Sign Out
+            </>
+          )}
+        </Button>
       </div>
 
       <div className="relative z-10 w-full max-w-2xl">
