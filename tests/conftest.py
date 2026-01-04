@@ -1,7 +1,6 @@
 """Pytest configuration and fixtures."""
 
-import asyncio
-from typing import AsyncGenerator, Generator
+from typing import AsyncGenerator
 from uuid import uuid4
 
 import pytest
@@ -9,9 +8,12 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from continuum.config import Settings
-from continuum.db.models.base import Base
-from continuum.main import app
+from backend.config import Settings
+from backend.db.models.base import Base
+from backend.main import app
+
+# Test database URL - use port 5433 for Docker test container
+TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"
 
 
 # Test settings override
@@ -21,7 +23,7 @@ def settings() -> Settings:
     return Settings(
         app_env="test",
         debug=True,
-        database_url="postgresql+asyncpg://postgres:postgres@localhost:5432/continuum_test",
+        database_url=TEST_DATABASE_URL,
         supabase_url="https://test.supabase.co",
         supabase_anon_key="test-anon-key",
         supabase_service_role_key="test-service-role-key",
@@ -32,23 +34,15 @@ def settings() -> Settings:
     )
 
 
-# Event loop for async tests
-@pytest.fixture(scope="session")
-def event_loop() -> Generator:
-    """Create an event loop for async tests."""
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
-
-
 # Test database session
 @pytest_asyncio.fixture
 async def db_session(settings: Settings) -> AsyncGenerator[AsyncSession, None]:
     """Create a test database session."""
-    engine = create_async_engine(settings.database_url, echo=True)
+    engine = create_async_engine(settings.database_url, echo=False)
 
     # Create all tables
     async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
     # Create session
