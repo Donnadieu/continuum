@@ -50,7 +50,7 @@ Create output directories and initialize results:
 #!/bin/bash
 set -e
 
-mkdir -p tmp/safety-gate
+mkdir -p tmp/safety-gate tmp/code-reviews
 
 echo "🔒 SAFETY GATE PIPELINE"
 echo "======================="

@@ -15,6 +15,7 @@ Merge completed epic from worktree back to main branch.
 ## Quick Check
 
 1. **Verify worktree exists:**
+
    ```bash
    git worktree list | grep "epic-$ARGUMENTS" || echo "❌ No worktree for epic: $ARGUMENTS"
    ```
@@ -62,29 +63,26 @@ echo ""
 # 4. Code review (blocking issues check)
 ```
 
-Invoke the safety gate command:
+Execute the safety gate command:
 
-```yaml
-Skill:
-  skill: "safety-gate"
+```bash
+echo "🔒 Running Safety Gate..."
+if ! /safety-gate; then
+  echo ""
+  echo "❌ Safety Gate Failed"
+  echo ""
+  echo "The safety gate detected issues that must be addressed before merging."
+  echo ""
+  echo "To fix these issues:"
+  echo "1. Run /safety-gate --fix to attempt auto-remediation"
+  echo "2. Or manually fix the issues and re-run /pm:epic-merge"
+  echo ""
+  echo "Merge blocked until all safety checks pass."
+  exit 1
+fi
+
+echo "✅ Safety gate passed - proceeding with merge"
 ```
-
-If safety gate fails:
-
-```
-❌ Safety Gate Failed
-
-The following checks did not pass:
-{list failed checks}
-
-Please address these issues before merging:
-1. Run /safety-gate --fix to attempt auto-remediation
-2. Or manually fix the issues and re-run /pm:epic-merge
-
-Merge blocked until all safety checks pass.
-```
-
-Exit if safety gate fails. Do not proceed with merge.
 
 If safety gate passes, continue to the next step.
 
