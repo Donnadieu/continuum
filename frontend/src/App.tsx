@@ -13,6 +13,8 @@ import MemoryPage from "@/pages/memory";
 import SourcesPage from "@/pages/sources";
 import LandingPage from "@/pages/landing";
 import OnboardingPage from "@/pages/onboarding";
+import ChatPage from "@/pages/chat";
+import DashboardPage from "@/pages/dashboard";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -52,6 +54,8 @@ function Router() {
   return (
     <Switch>
       <Route path="/" component={HomePage} />
+      <Route path="/chat" component={ChatPage} />
+      <Route path="/dashboard" component={DashboardPage} />
       <Route path="/memory" component={MemoryPage} />
       <Route path="/sources" component={SourcesPage} />
       <Route path="/onboarding" component={OnboardingPage} />
