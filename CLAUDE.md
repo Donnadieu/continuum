@@ -5,6 +5,7 @@ AI-powered personal context platform - An AI that actually knows you.
 ## Tech Stack
 
 ### Backend (Python)
+
 - **Framework**: FastAPI with async/await
 - **Database**: Supabase PostgreSQL + pgvector
 - **ORM**: SQLAlchemy 2.0 (async)
@@ -13,6 +14,7 @@ AI-powered personal context platform - An AI that actually knows you.
 - **Testing**: pytest + pytest-asyncio
 
 ### Frontend (React)
+
 - **Framework**: React 18 + Vite
 - **Styling**: Tailwind CSS + shadcn/ui
 - **Auth**: Supabase JS client (@supabase/supabase-js)
@@ -37,13 +39,14 @@ continuum/
 │       ├── hooks/          # React hooks (useAuth, useQuery)
 │       ├── lib/            # Utilities (supabase client)
 │       └── pages/          # Page components
-├── migrations/             # SQL migrations for Supabase
+├── supabase/migrations/    # SQL migrations for Supabase
 └── tests/                  # Python tests
 ```
 
 ## Development Commands
 
 ### Backend
+
 ```bash
 # Start development server
 uv run uvicorn backend.main:app --reload --port 8000
@@ -62,6 +65,7 @@ uv run ruff check backend
 ```
 
 ### Frontend
+
 ```bash
 cd frontend
 
@@ -90,7 +94,9 @@ GET    /api/v1/sources          # List data sources
 ## Key Patterns
 
 ### 1. Provenance-First Design
+
 Every fact must have evidence:
+
 ```python
 class Evidence(Base):
     fact_id: UUID          # What fact this proves
@@ -100,7 +106,9 @@ class Evidence(Base):
 ```
 
 ### 2. RAG with Citations
+
 Responses cite source documents:
+
 ```python
 async def chat(message: str, user_id: UUID):
     # Vector search for relevant facts
@@ -111,7 +119,9 @@ async def chat(message: str, user_id: UUID):
 ```
 
 ### 3. User Isolation (RLS)
+
 All data scoped by user_id via Row Level Security:
+
 ```sql
 CREATE POLICY "Users can only see their own data"
 ON entities FOR ALL
@@ -119,7 +129,9 @@ USING (user_id = auth.uid());
 ```
 
 ### 4. Async Everything
+
 All I/O operations use async/await:
+
 ```python
 async def get_entities(user_id: UUID) -> list[Entity]:
     async with get_session() as session:
@@ -132,6 +144,7 @@ async def get_entities(user_id: UUID) -> list[Entity]:
 ## Environment Variables
 
 ### Backend (.env)
+
 ```
 DATABASE_URL=postgresql+asyncpg://...
 SUPABASE_URL=https://xxx.supabase.co
@@ -140,6 +153,7 @@ OPENAI_API_KEY=sk-...
 ```
 
 ### Frontend (frontend/.env)
+
 ```
 VITE_SUPABASE_URL=https://xxx.supabase.co
 VITE_SUPABASE_ANON_KEY=...
@@ -148,6 +162,7 @@ VITE_SUPABASE_ANON_KEY=...
 ## Database Models
 
 Core models in `backend/db/models/`:
+
 - `User` - User accounts (synced with Supabase Auth)
 - `Entity` - People, places, projects, concepts
 - `Relationship` - Connections between entities
@@ -160,6 +175,7 @@ Core models in `backend/db/models/`:
 ## Testing
 
 ### Backend Tests
+
 ```bash
 # Run all tests
 uv run pytest
@@ -175,6 +191,7 @@ uv run pytest --cov=backend --cov-report=html
 ```
 
 ### Test Patterns
+
 - Use `pytest-asyncio` for async tests
 - Use fixtures for database setup/teardown
 - Mock external APIs (OpenAI, Google)
