@@ -28,10 +28,10 @@ class OnboardingCompleteResponse(BaseModel):
 class DataSourceResponse(BaseModel):
     """Response for a connected data source."""
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: str
-    source_type: str
-    last_sync_at: Optional[datetime] = None
-    sync_status: str
-    created_at: datetime
+    source_type: str = Field(serialization_alias="sourceType")
+    last_sync_at: Optional[datetime] = Field(default=None, serialization_alias="lastSyncAt")
+    sync_status: str = Field(serialization_alias="syncStatus")
+    created_at: datetime = Field(serialization_alias="createdAt")
