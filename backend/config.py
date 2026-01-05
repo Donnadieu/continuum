@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
 
     # Security
-    encryption_key: str = Field(default="dev-encryption-key-change-in-prod", description="Fernet encryption key for tokens")
+    # Default is a valid Fernet key for development only - MUST be changed in production
+    encryption_key: str = Field(default="1UXfCz4TAtwnUPrYYEJfTALIVdaJW0NWw2Y5ZzL7j_E=", description="Fernet encryption key for tokens")
     jwt_secret: str = Field(default="", description="JWT secret (Supabase handles this)")
     jwt_algorithm: str = "HS256"
 
