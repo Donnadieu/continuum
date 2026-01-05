@@ -11,24 +11,14 @@ services:
     volumes:
       # Mount current directory as workspace
       - .:/workspace
-      # Persist Claude Code config between sessions
+      # Persist Claude Code config/auth between sessions
       - claude-config:/home/developer/.claude
-    environment:
-      # Pass through API key (set in .env or shell)
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-    networks:
-      - isolated
     # Resource limits for safety
     deploy:
       resources:
         limits:
           memory: 4G
           cpus: '2'
-
-networks:
-  isolated:
-    driver: bridge
-    internal: true  # No external internet access
 
 volumes:
   claude-config:
