@@ -152,6 +152,13 @@ class GoogleAuthService:
         services = state_payload["services"]
         scopes = [SCOPE_MAP[service] for service in services if service in SCOPE_MAP]
 
+        # Google always adds openid and profile scopes, so include them to avoid mismatch
+        scopes.extend([
+            "openid",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/userinfo.profile",
+        ])
+
         # Create flow and exchange code
         flow = Flow.from_client_config(
             self._get_client_config(),
