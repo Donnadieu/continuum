@@ -22,6 +22,9 @@ RUN npm install -g @anthropic-ai/claude-code
 # Create non-root user
 RUN useradd -m -s /bin/bash developer
 
+# Create .claude directory with correct ownership BEFORE it becomes a volume
+RUN mkdir -p /home/developer/.claude && chown -R developer:developer /home/developer/.claude
+
 # Set up workspace
 WORKDIR /workspace
 
