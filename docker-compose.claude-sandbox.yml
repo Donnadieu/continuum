@@ -1,0 +1,34 @@
+version: '3.8'
+
+services:
+  claude-sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.claude-sandbox
+    container_name: claude-sandbox
+    stdin_open: true
+    tty: true
+    volumes:
+      # Mount current directory as workspace
+      - .:/workspace
+      # Persist Claude Code config between sessions
+      - claude-config:/home/developer/.claude
+    environment:
+      # Pass through API key (set in .env or shell)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    networks:
+      - isolated
+    # Resource limits for safety
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2'
+
+networks:
+  isolated:
+    driver: bridge
+    internal: true  # No external internet access
+
+volumes:
+  claude-config:
