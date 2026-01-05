@@ -74,6 +74,13 @@ class GoogleAuthService:
         if not scopes:
             raise ValueError("No valid services requested")
 
+        # Always include OpenID scopes - Google returns these anyway
+        scopes.extend([
+            "openid",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/userinfo.profile",
+        ])
+
         # Create OAuth flow
         flow = Flow.from_client_config(
             self._get_client_config(),
