@@ -48,6 +48,8 @@ export function ChatMessage({
                   </button>
                 );
               }
+              // Valid index but no evidenceItem or no click handler: render as plain text
+              return part;
             }
             // Out-of-bounds citation: render as disabled/invalid citation
             return (
