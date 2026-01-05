@@ -158,6 +158,29 @@ describe("ChatMessage", () => {
       expect(screen.getByText(content)).toBeInTheDocument();
       expect(screen.queryByRole("button")).not.toBeInTheDocument();
     });
+
+    it("should render out-of-bounds citations as disabled spans", () => {
+      const content = "Valid [1] and invalid [5] citation.";
+      const onEvidenceClick = vi.fn();
+
+      render(
+        <ChatMessage
+          role="assistant"
+          content={content}
+          evidence={mockEvidence}
+          onEvidenceClick={onEvidenceClick}
+        />
+      );
+
+      // [1] should be a clickable button (valid index)
+      expect(screen.getByRole("button", { name: "1" })).toBeInTheDocument();
+
+      // [5] should be a disabled span (out of bounds - only 2 evidence items)
+      const invalidCitation = screen.getByText("5");
+      expect(invalidCitation.tagName).toBe("SPAN");
+      expect(invalidCitation).toHaveAttribute("title", "Citation not found");
+      expect(invalidCitation).toHaveClass("cursor-not-allowed");
+    });
   });
 
   describe("avatar rendering", () => {

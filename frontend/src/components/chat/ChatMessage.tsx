@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
-import { Sparkles } from "lucide-react";
-import { motion } from "framer-motion";
 import type { EvidenceItem } from "@/types";
+import { motion } from "framer-motion";
+import { Sparkles } from "lucide-react";
 
 export interface ChatMessageProps {
   role: "user" | "assistant";
@@ -33,19 +33,32 @@ export function ChatMessage({
           const match = part.match(/\[(\d+)\]/);
           if (match) {
             const index = parseInt(match[1]) - 1;
-            const evidenceItem = evidence[index];
-            if (evidenceItem && onEvidenceClick) {
-              return (
-                <button
-                  key={i}
-                  onClick={() => onEvidenceClick(evidenceItem)}
-                  className="inline-flex items-center justify-center min-w-[1.2rem] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 rounded cursor-pointer align-super transition-colors"
-                  title={evidenceItem.sourceType}
-                >
-                  {match[1]}
-                </button>
-              );
+            // Only render as clickable citation if index is valid
+            if (index >= 0 && index < evidence.length) {
+              const evidenceItem = evidence[index];
+              if (evidenceItem && onEvidenceClick) {
+                return (
+                  <button
+                    key={i}
+                    onClick={() => onEvidenceClick(evidenceItem)}
+                    className="inline-flex items-center justify-center min-w-[1.2rem] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 rounded cursor-pointer align-super transition-colors"
+                    title={evidenceItem.sourceType}
+                  >
+                    {match[1]}
+                  </button>
+                );
+              }
             }
+            // Out-of-bounds citation: render as disabled/invalid citation
+            return (
+              <span
+                key={i}
+                className="inline-flex items-center justify-center min-w-[1.2rem] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-muted-foreground bg-muted/50 border border-muted rounded align-super cursor-not-allowed"
+                title="Citation not found"
+              >
+                {match[1]}
+              </span>
+            );
           }
           return part;
         })}
