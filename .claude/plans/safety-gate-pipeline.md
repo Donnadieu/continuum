@@ -3,6 +3,7 @@
 ## Goal
 
 Create an automated safety system that runs for every worktree before merging to ensure:
+
 1. Tests pass
 2. Security checks pass
 3. Code review passes (no blocking issues)
@@ -11,12 +12,14 @@ Create an automated safety system that runs for every worktree before merging to
 ## Current State
 
 **What exists:**
+
 - `.claude/commands/code-review.md` - AI code review with blocking/non-blocking categorization
 - pytest + pytest-asyncio testing infrastructure
 - ruff linting + mypy type checking
 - Worktree/branch strategy for epic development
 
 **What's missing:**
+
 - Security scanning (dependencies, secrets, SAST)
 - Automated test enforcement before merge
 - Integration of all checks into single workflow
@@ -31,6 +34,7 @@ Create an automated safety system that runs for every worktree before merging to
 New command: `.claude/commands/safety-gate.md`
 
 **Workflow:**
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    SAFETY GATE PIPELINE                      │
@@ -59,15 +63,17 @@ New command: `.claude/commands/safety-gate.md`
 ### 2. Security Checks to Add
 
 **a) Dependency Vulnerability Scanning**
-```bash
-# Using pip-audit (Python)
-pip-audit --requirement requirements.txt
 
-# Or safety
-safety check -r requirements.txt
+```bash
+# Using pip-audit with pyproject.toml
+pip-audit --requirement <(uv pip compile pyproject.toml --all-extras)
+
+# Or safety with pyproject.toml
+safety check -r <(uv pip compile pyproject.toml --all-extras)
 ```
 
 **b) Secret Detection**
+
 ```bash
 # Using gitleaks
 gitleaks detect --source . --no-git
@@ -77,6 +83,7 @@ trufflehog filesystem . --only-verified
 ```
 
 **c) SAST (Static Application Security Testing)**
+
 ```bash
 # Using bandit for Python
 bandit -r backend/ -ll
@@ -85,12 +92,13 @@ bandit -r backend/ -ll
 ### 3. Test Requirements
 
 **Enforce:**
+
 - All tests pass
-- Minimum coverage threshold (e.g., 70%)
+- Minimum coverage threshold (e.g., 80%)
 - No skipped tests without reason
 
 ```bash
-uv run pytest --cov=backend --cov-fail-under=70
+uv run pytest --cov=backend --cov-fail-under=80
 ```
 
 ### 4. Integration with Worktree Workflow
@@ -98,11 +106,13 @@ uv run pytest --cov=backend --cov-fail-under=70
 **Modify epic workflow:**
 
 Before merge (`/pm:epic-merge`):
+
 1. Run safety gate
 2. If passes → proceed with merge
 3. If fails → report issues, block merge
 
 **New commands:**
+
 - `/safety-gate` - Run full safety pipeline
 - `/safety-gate:fix` - Run + auto-fix what's possible
 - `/safety-gate:report` - Generate detailed report
@@ -114,6 +124,7 @@ Before merge (`/pm:epic-merge`):
 ### Phase 1: Create Safety Gate Command
 
 Create `.claude/commands/safety-gate.md`:
+
 - Orchestrates all checks
 - Returns pass/fail with details
 - Integrates with existing code-review
@@ -121,6 +132,7 @@ Create `.claude/commands/safety-gate.md`:
 ### Phase 2: Add Security Scanning
 
 Create `.claude/commands/security-scan.md`:
+
 - Dependency scanning
 - Secret detection
 - SAST checks
@@ -129,6 +141,7 @@ Create `.claude/commands/security-scan.md`:
 ### Phase 3: Create Test Runner Command
 
 Create `.claude/commands/test-gate.md`:
+
 - Run pytest with coverage
 - Enforce minimum threshold
 - Report failures clearly
@@ -136,6 +149,7 @@ Create `.claude/commands/test-gate.md`:
 ### Phase 4: Create Auto-Fix Workflow
 
 Enhance safety gate to:
+
 - Auto-fix linting issues (ruff --fix)
 - Auto-fix type issues where possible
 - Run /code-review-fix for blocking issues
@@ -144,6 +158,7 @@ Enhance safety gate to:
 ### Phase 5: Integrate with Epic Workflow
 
 Modify `.claude/commands/pm/epic-merge.md`:
+
 - Run safety gate before merge
 - Block merge on failures
 - Generate report for human review
@@ -198,11 +213,11 @@ Modify `.claude/commands/pm/epic-merge.md`:
 
 ## Finalized Requirements
 
-| Setting | Decision |
-|---------|----------|
-| Coverage threshold | **80%** |
-| Auto-fix scope | **Moderate** - linting + /code-review-fix for blockers |
-| CI Integration | **Claude commands only** (no GitHub Actions) |
+| Setting            | Decision                                               |
+| ------------------ | ------------------------------------------------------ |
+| Coverage threshold | **80%**                                                |
+| Auto-fix scope     | **Moderate** - linting + /code-review-fix for blockers |
+| CI Integration     | **Claude commands only** (no GitHub Actions)           |
 
 ---
 
@@ -222,9 +237,11 @@ allowed-tools: Bash, Read, Task, Write
 Run all safety checks before merge.
 
 ## Usage
+
 /safety-gate [--fix]
 
 ## Checks (in order)
+
 1. Run tests with coverage (80% threshold)
 2. Run linting (ruff + mypy)
 3. Run security scan
@@ -232,6 +249,7 @@ Run all safety checks before merge.
 5. If --fix: auto-fix issues and re-run
 
 ## Output
+
 - Pass/fail status for each check
 - Summary of issues found
 - Clear SAFE TO MERGE or BLOCKED verdict
@@ -251,11 +269,13 @@ allowed-tools: Bash, Read
 Run security checks on the codebase.
 
 ## Checks
+
 1. Dependency vulnerabilities (pip-audit)
 2. Secret detection (gitleaks or grep patterns)
 3. SAST (bandit for Python)
 
 ## Output
+
 - Critical/High/Medium/Low findings
 - Block on Critical or High
 - Warning on Medium/Low
@@ -275,9 +295,11 @@ allowed-tools: Bash, Read
 Run tests with coverage threshold.
 
 ## Commands
+
 uv run pytest --cov=backend --cov-fail-under=80 --cov-report=term-missing
 
 ## Output
+
 - Test pass/fail count
 - Coverage percentage
 - Missing coverage report
@@ -340,6 +362,7 @@ def run_safety_gate(fix_mode=False):
 ### Security Tools Installation
 
 Add to `pyproject.toml` dev dependencies:
+
 ```toml
 [project.optional-dependencies]
 dev = [
@@ -350,6 +373,7 @@ dev = [
 ```
 
 For secret detection (gitleaks), use Docker or system install:
+
 ```bash
 # Or fallback to grep patterns for common secrets
 grep -rE "(api[_-]?key|secret|password|token)\s*=\s*['\"][^'\"]+['\"]" backend/

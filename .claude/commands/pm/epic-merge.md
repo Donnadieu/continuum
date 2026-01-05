@@ -45,18 +45,48 @@ git fetch origin
 git status -sb
 ```
 
-### 2. Run Tests (Optional but Recommended)
+### 2. Run Safety Gate (Required)
+
+Before merging, run the safety gate to ensure all checks pass:
 
 ```bash
 cd ../epic-$ARGUMENTS
 
-# Look for test commands
-if [ -f package.json ]; then
-  npm test || echo "⚠️ Tests failed. Continue anyway? (yes/no)"
-elif [ -f Makefile ]; then
-  make test || echo "⚠️ Tests failed. Continue anyway? (yes/no)"
-fi
+echo "🔒 Running Safety Gate..."
+echo ""
+
+# The safety gate runs:
+# 1. Tests with coverage (80% threshold)
+# 2. Linting (ruff + mypy)
+# 3. Security scan (dependencies, secrets, SAST)
+# 4. Code review (blocking issues check)
 ```
+
+Invoke the safety gate command:
+
+```yaml
+Skill:
+  skill: "safety-gate"
+```
+
+If safety gate fails:
+
+```
+❌ Safety Gate Failed
+
+The following checks did not pass:
+{list failed checks}
+
+Please address these issues before merging:
+1. Run /safety-gate --fix to attempt auto-remediation
+2. Or manually fix the issues and re-run /pm:epic-merge
+
+Merge blocked until all safety checks pass.
+```
+
+Exit if safety gate fails. Do not proceed with merge.
+
+If safety gate passes, continue to the next step.
 
 ### 3. Update Epic Documentation
 
