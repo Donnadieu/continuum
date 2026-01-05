@@ -38,10 +38,30 @@ class Settings(BaseSettings):
     google_client_secret: str = Field(default="", description="Google OAuth client secret")
     google_redirect_uri: str = "http://localhost:8000/api/v1/integrations/google/callback"
 
+    # LLM Provider
+    llm_provider: str = Field(
+        default="openai",
+        description="LLM provider to use: 'openai' or 'ollama'"
+    )
+
     # OpenAI
     openai_api_key: str = Field(default="", description="OpenAI API key")
     openai_model: str = "gpt-4-turbo-preview"
     openai_embedding_model: str = "text-embedding-3-small"
+
+    # Ollama (local LLM)
+    ollama_host: str = Field(
+        default="http://localhost:11434",
+        description="Ollama server URL"
+    )
+    ollama_model: str = Field(
+        default="llama3",
+        description="Ollama model for chat completions"
+    )
+    ollama_embedding_model: str = Field(
+        default="nomic-embed-text",
+        description="Ollama model for embeddings"
+    )
 
     # Security
     encryption_key: str = Field(..., description="Fernet encryption key for tokens - generate with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'")
