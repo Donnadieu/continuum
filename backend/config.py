@@ -72,6 +72,16 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5000"
     cors_origins: List[str] = ["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]
 
+    # Storage
+    storage_provider: str = Field(
+        default="supabase",
+        description="Storage provider for canonical JSON files: 'supabase' or 's3'"
+    )
+    storage_bucket: str = Field(
+        default="canonical",
+        description="Storage bucket name for canonical JSON files"
+    )
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, v: str | List[str]) -> List[str]:
