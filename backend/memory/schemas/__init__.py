@@ -8,6 +8,8 @@ from backend.memory.schemas.base import (
     EvidenceRefLink,
     CanonicalRecord,
 )
+from backend.memory.schemas.evidence import EvidenceRecord
+from backend.memory.schemas.claim import ClaimRecord, VerificationStatus
 from backend.memory.schemas.preference import (
     PreferenceRecord,
     CoreValueRecord,
@@ -37,6 +39,10 @@ __all__ = [
     "RefLink",
     "EvidenceRefLink",
     "CanonicalRecord",
+    # Evidence and claims (provenance foundation)
+    "EvidenceRecord",
+    "ClaimRecord",
+    "VerificationStatus",
     # Preference layer
     "PreferenceRecord",
     "CoreValueRecord",
