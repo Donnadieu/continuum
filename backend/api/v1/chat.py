@@ -11,6 +11,7 @@ from backend.api.v1.schemas.chat import (
     ChatResponse,
     ConversationResponse,
 )
+from backend.api.v1.schemas.common import DeleteResponse
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
 
@@ -81,11 +82,11 @@ async def get_conversation(
     )
 
 
-@router.delete("/conversations/{conversation_id}")
+@router.delete("/conversations/{conversation_id}", response_model=DeleteResponse)
 async def delete_conversation(
     conversation_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> dict:
+) -> DeleteResponse:
     """
     Delete a conversation.
     """

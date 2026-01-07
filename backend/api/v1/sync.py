@@ -24,7 +24,7 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 
-@router.post("/trigger", response_model=SyncTriggerResponse)
+@router.post("", response_model=SyncTriggerResponse)
 async def trigger_sync(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],

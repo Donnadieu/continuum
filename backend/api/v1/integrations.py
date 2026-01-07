@@ -8,9 +8,10 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.v1.schemas.common import DeleteResponse, PaginationMetadata
 from backend.config import Settings, get_settings
 from backend.db.models.user import User
 from backend.db.models.data_source import DataSource
@@ -64,20 +65,47 @@ class ManualSourceRequest(BaseModel):
     source_type: str = "manual_notes"  # manual_notes, linkedin_import
 
 
-@router.get("", response_model=List[DataSourceResponse])
+class IntegrationListResponse(BaseModel):
+    """Paginated list of data source integrations."""
+
+    items: List[DataSourceResponse]
+    pagination: PaginationMetadata
+
+
+@router.get("", response_model=IntegrationListResponse)
 async def list_integrations(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> List[DataSourceResponse]:
+    page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(default=50, ge=1, le=100, description="Items per page"),
+) -> IntegrationListResponse:
     """
     List all connected data sources for the current user.
+
+    Returns paginated results with metadata about total items and pages.
     """
+    # Get total count
+    count_result = await db.execute(
+        select(func.count(DataSource.id)).where(DataSource.user_id == current_user.id)
+    )
+    total = count_result.scalar_one()
+
+    # Calculate pagination
+    offset = (page - 1) * page_size
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
+    # Get paginated results
     result = await db.execute(
-        select(DataSource).where(DataSource.user_id == current_user.id)
+        select(DataSource)
+        .where(DataSource.user_id == current_user.id)
+        .order_by(DataSource.created_at.desc())
+        .offset(offset)
+        .limit(page_size)
     )
     sources = result.scalars().all()
 
-    return [
+    items = [
         DataSourceResponse(
             id=source.id,
             source_type=source.source_type,
@@ -87,6 +115,17 @@ async def list_integrations(
         )
         for source in sources
     ]
+
+    return IntegrationListResponse(
+        items=items,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
+    )
 
 
 @router.get("/google/auth-url", response_model=GoogleAuthUrlResponse)
@@ -356,11 +395,12 @@ async def get_sync_status(
     )
 
 
-@router.delete("/{source_id}")
+@router.delete("/{source_id}", response_model=DeleteResponse)
 async def disconnect_integration(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> dict:
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> DeleteResponse:
     """
     Disconnect a data source.
 

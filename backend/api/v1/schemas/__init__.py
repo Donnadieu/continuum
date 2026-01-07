@@ -8,6 +8,12 @@ from backend.api.v1.schemas.chat import (
     EvidenceItem,
     MessageResponse,
 )
+from backend.api.v1.schemas.common import (
+    DeleteResponse,
+    ErrorResponse,
+    PaginationMetadata,
+    SuccessResponse,
+)
 from backend.api.v1.schemas.entities import (
     EntityAliasResponse,
     EntityBrief,
@@ -26,6 +32,11 @@ __all__ = [
     "ConversationResponse",
     "MessageResponse",
     "EvidenceItem",
+    # Common
+    "DeleteResponse",
+    "ErrorResponse",
+    "PaginationMetadata",
+    "SuccessResponse",
     # Entities
     "EntityResponse",
     "EntityBrief",
