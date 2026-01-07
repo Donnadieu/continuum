@@ -216,6 +216,58 @@ class SupabaseStorageService(StorageService[T]):
                 path=path,
             ) from e
 
+    async def write_raw_data(
+        self,
+        user_id: UUID,
+        data_type: str,
+        data_id: str,
+        data: dict,
+    ) -> str:
+        """Write raw sync data to Supabase Storage.
+
+        Used for storing raw data from external sources (Gmail, Calendar, Contacts)
+        before extraction processing.
+
+        Path pattern: users/{user_id}/raw/{data_type}/{data_id}.json
+
+        Args:
+            user_id: The user's UUID.
+            data_type: Type of raw data (e.g., "email", "calendar", "contact").
+            data_id: External ID from the source system.
+            data: Dictionary containing the raw data.
+
+        Returns:
+            The storage path where the data was written.
+
+        Raises:
+            StorageError: If the write operation fails.
+        """
+        path = self._build_raw_data_path(user_id, data_type, data_id)
+
+        try:
+            # Serialize to JSON with proper formatting
+            json_content = json.dumps(data, indent=2, default=str)
+            content_bytes = json_content.encode("utf-8")
+
+            # Upload to Supabase Storage with upsert to allow updates
+            self._get_storage().upload(
+                path,
+                content_bytes,
+                file_options={
+                    "content-type": "application/json",
+                    "upsert": "true",
+                },
+            )
+
+            return path
+
+        except Exception as e:
+            raise StorageError(
+                message=str(e),
+                operation="write_raw_data",
+                path=path,
+            ) from e
+
     async def write_event_log(
         self,
         user_id: UUID,

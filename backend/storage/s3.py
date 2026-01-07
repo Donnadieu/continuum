@@ -148,6 +148,25 @@ class S3StorageService(StorageService[T]):
             "See backend/storage/s3.py for migration instructions."
         )
 
+    async def write_raw_data(
+        self,
+        user_id: UUID,
+        data_type: str,
+        data_id: str,
+        data: dict,
+    ) -> str:
+        """Write raw sync data to S3.
+
+        Not implemented. See module docstring for migration instructions.
+
+        Raises:
+            NotImplementedError: This method is not yet implemented.
+        """
+        raise NotImplementedError(
+            "S3 storage is not yet implemented. "
+            "See backend/storage/s3.py for migration instructions."
+        )
+
     async def write_event_log(
         self,
         user_id: UUID,
