@@ -1,8 +1,16 @@
 # Week 5-6: Entity Extraction Agents
 
 ## Prerequisites
-- Week 1-2 complete (schema models, LLM abstraction)
-- Week 3-4 complete (sync services, RawArtifacts populated)
+- Week 1-2 complete (schemas, storage service, Neo4j service)
+- Week 3-4 complete (sync services, raw JSON files in Storage)
+
+## Infrastructure
+
+**Read From:** Supabase Storage (`users/{user_id}/raw/`)
+**Write To:** Supabase Storage (`users/{user_id}/memories/`) + Neo4j index
+**Provenance:** Create Evidence and Claim records as JSON files
+
+---
 
 ## Launch 4 Parallel Agents
 
@@ -10,30 +18,24 @@
 
 ### Agent 1: Person Extractor
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Extract Person entities from raw artifacts and store as canonical JSON with Neo4j indexing
 
-Create Person extraction agent that identifies people from RawArtifacts.
+**Files:**
+- `backend/extractors/__init__.py` (NEW)
+- `backend/extractors/person.py` (NEW)
 
-1. Read existing code:
-   - backend/agents/llm_provider.py (LLM interface)
-   - backend/db/models/entity.py (Entity model)
-   - backend/db/models/raw_artifact.py
-   - backend/db/models/evidence_link.py
-
-2. Create backend/agents/extractors/__init__.py
-
-3. Create backend/agents/extractors/person.py:
-
-from typing import List, Optional
-from uuid import UUID
+**Deliverables:**
+```python
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 
-from backend.agents.llm_provider import get_llm_provider, LLMProvider
-from backend.db.models import Entity, EvidenceLink, RawArtifact
-from backend.db.session import get_session
+from backend.llm.provider import get_llm_provider, LLMProvider
+from backend.storage.interface import StorageService, get_storage_service
+from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn, CanonicalRecord
+from backend.memory.schemas.evidence import EvidenceRecord
+from backend.memory.schemas.claim import ClaimRecord
 
 PERSON_EXTRACTION_PROMPT = """
 Analyze the following content and extract information about people mentioned.
@@ -67,23 +69,33 @@ If no people found, return empty array: []
 """
 
 class PersonExtractor:
-    """Extract Person entities from RawArtifacts."""
+    """Extract Person entities from raw artifacts in canonical storage."""
 
-    def __init__(self, llm: Optional[LLMProvider] = None):
-        self.llm = llm or get_llm_provider()
-
-    async def extract_from_artifact(
+    def __init__(
         self,
-        artifact: RawArtifact,
-        user_id: UUID
-    ) -> List[tuple[Entity, EvidenceLink]]:
+        llm: Optional[LLMProvider] = None,
+        storage: Optional[StorageService] = None,
+        graph: Optional[Neo4jService] = None
+    ):
+        self.llm = llm or get_llm_provider()
+        self.storage = storage or get_storage_service()
+        self.graph = graph
+
+    async def extract_from_raw(
+        self,
+        user_id: str,
+        raw_data: Dict[str, Any]
+    ) -> List[Dict[str, str]]:
         """
-        Extract people from a single artifact.
-        Returns list of (Entity, EvidenceLink) tuples.
+        Extract people from raw artifact JSON.
+        Returns list of storage paths for created records.
         """
+        content = raw_data.get('raw_content', '')[:4000]
+        source_type = raw_data.get('source_type', 'unknown')
+
         prompt = PERSON_EXTRACTION_PROMPT.format(
-            content=artifact.raw_content[:4000],  # Truncate for context
-            source_type=artifact.source_type
+            content=content,
+            source_type=source_type
         )
 
         response = await self.llm.generate(
@@ -95,7 +107,6 @@ class PersonExtractor:
         try:
             people = json.loads(response)
         except json.JSONDecodeError:
-            # Try to extract JSON from response
             import re
             match = re.search(r'\[.*\]', response, re.DOTALL)
             if match:
@@ -105,33 +116,121 @@ class PersonExtractor:
 
         results = []
         for person_data in people:
-            entity = Entity(
-                user_id=user_id,
-                entity_type='person',
-                name=person_data.get('name', 'Unknown'),
-                properties={
-                    'email': person_data.get('email'),
-                    'role': person_data.get('role'),
-                    'organization': person_data.get('organization'),
-                },
-                confidence=person_data.get('confidence', 0.5),
-                source_type='extracted',
-                created_at=datetime.utcnow()
+            paths = await self._create_person_with_provenance(
+                user_id, person_data, raw_data
             )
-
-            evidence = EvidenceLink(
-                user_id=user_id,
-                entity_id=None,  # Set after entity is saved
-                artifact_id=artifact.id,
-                excerpt=self._get_excerpt(artifact.raw_content, person_data.get('name', '')),
-                context=person_data.get('context', 'mentioned'),
-                confidence=person_data.get('confidence', 0.5),
-                created_at=datetime.utcnow()
-            )
-
-            results.append((entity, evidence))
+            results.append(paths)
 
         return results
+
+    async def _create_person_with_provenance(
+        self,
+        user_id: str,
+        person_data: Dict,
+        raw_data: Dict
+    ) -> Dict[str, str]:
+        """Create Person, Evidence, and Claim records."""
+        now = datetime.utcnow().isoformat()
+        
+        # Check for existing person by email
+        email = person_data.get('email')
+        if email and self.graph:
+            existing = await self.graph.query(
+                "MATCH (p:Person {user_id: $user_id}) WHERE $email IN p.emails RETURN p.id as id",
+                {'user_id': user_id, 'email': email}
+            )
+            if existing:
+                # TODO: Merge with existing person
+                pass
+
+        # Create Person record
+        person_id = create_urn('person')
+        person_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Person',
+            '@id': person_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'canonical_name': person_data.get('name', 'Unknown'),
+            'aliases': [],
+            'emails': [email] if email else [],
+            'phones': [],
+            'current_company': person_data.get('organization'),
+            'current_title': person_data.get('role'),
+            'properties': {},
+            'claims': [],
+            'evidence': [],
+            'embedding': None
+        }
+
+        # Create Evidence record
+        evidence_id = create_urn('evidence')
+        evidence_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Evidence',
+            '@id': evidence_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'source_type': raw_data.get('source_type'),
+            'source_integration': 'google',
+            'source_id': raw_data.get('source_id'),
+            'raw_data_ref': raw_data.get('@id'),
+            'extracted_text': self._get_excerpt(
+                raw_data.get('raw_content', ''),
+                person_data.get('name', '')
+            ),
+            'occurred_at': raw_data.get('fetched_at', now),
+            'metadata': {'context': person_data.get('context')}
+        }
+
+        # Create Claim record
+        claim_id = create_urn('claim')
+        claim_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Claim',
+            '@id': claim_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'claim_type': 'fact',
+            'subject_type': 'Person',
+            'subject_id': person_id,
+            'claim_text': f"{person_data.get('name')} exists as a contact",
+            'confidence': person_data.get('confidence', 0.5),
+            'verification_status': 'inferred',
+            'evidence': [{'@ref': evidence_id, 'confidence': person_data.get('confidence', 0.5)}],
+            'inference_chain': f"Extracted from {raw_data.get('source_type')}"
+        }
+
+        # Link evidence and claim to person
+        person_record['evidence'].append({'@ref': evidence_id, 'type': raw_data.get('source_type')})
+        person_record['claims'].append({'@ref': claim_id})
+
+        # Write to storage
+        person_path = await self.storage.write_raw_data(
+            user_id, 'person', person_id.split(':')[-1], person_record
+        )
+        evidence_path = await self.storage.write_raw_data(
+            user_id, 'evidence', evidence_id.split(':')[-1], evidence_record
+        )
+        claim_path = await self.storage.write_raw_data(
+            user_id, 'claim', claim_id.split(':')[-1], claim_record
+        )
+
+        # Index in Neo4j
+        if self.graph:
+            await self.graph.index_record_dict(user_id, 'Person', person_record)
+
+        return {
+            'person': person_path,
+            'evidence': evidence_path,
+            'claim': claim_path
+        }
 
     def _get_excerpt(self, content: str, name: str, context_chars: int = 200) -> str:
         """Extract excerpt around name mention."""
@@ -143,95 +242,95 @@ class PersonExtractor:
         end = min(len(content), idx + len(name) + context_chars // 2)
         return content[start:end]
 
-    async def process_pending_artifacts(
+    async def process_pending_raw_files(
         self,
-        user_id: UUID,
+        user_id: str,
         batch_size: int = 10
     ) -> int:
-        """Process pending artifacts and extract people."""
-        async with get_session() as session:
-            # Get pending artifacts
-            from sqlalchemy import select
-            result = await session.execute(
-                select(RawArtifact)
-                .where(RawArtifact.user_id == user_id)
-                .where(RawArtifact.status == 'pending')
-                .limit(batch_size)
+        """Process raw artifact files and extract people."""
+        # List raw files
+        raw_paths = await self.storage.list_memories(user_id, 'raw/email')
+        raw_paths += await self.storage.list_memories(user_id, 'raw/contact')
+
+        total_extracted = 0
+        for path in raw_paths[:batch_size]:
+            # Read raw file
+            raw_data = await self.storage.read_raw_file(user_id, path)
+            if not raw_data:
+                continue
+
+            # Skip if already processed
+            if raw_data.get('status') == 'processed':
+                continue
+
+            # Extract people
+            results = await self.extract_from_raw(user_id, raw_data)
+            total_extracted += len(results)
+
+            # Mark as processed
+            raw_data['status'] = 'processed'
+            raw_data['processed_at'] = datetime.utcnow().isoformat()
+            await self.storage.write_raw_data(
+                user_id,
+                raw_data.get('source_type', 'unknown'),
+                raw_data.get('source_id'),
+                raw_data
             )
-            artifacts = result.scalars().all()
 
-            total_extracted = 0
-            for artifact in artifacts:
-                entities_with_evidence = await self.extract_from_artifact(artifact, user_id)
+        return total_extracted
+```
 
-                for entity, evidence in entities_with_evidence:
-                    # Check for duplicate by name+email
-                    existing = await self._find_existing(session, user_id, entity)
-                    if existing:
-                        # Update existing entity
-                        evidence.entity_id = existing.id
-                    else:
-                        # Create new entity
-                        session.add(entity)
-                        await session.flush()
-                        evidence.entity_id = entity.id
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
 
-                    session.add(evidence)
-                    total_extracted += 1
+Create Person extraction agent that reads from canonical storage and writes extracted entities back.
 
-                # Mark artifact as processed
-                artifact.status = 'processed'
-                artifact.processed_at = datetime.utcnow()
+1. Read existing code:
+   - backend/llm/provider.py (LLM interface)
+   - backend/storage/interface.py (storage service)
+   - backend/graph/service.py (Neo4j service)
+   - backend/memory/schemas/base.py (canonical records)
 
-            await session.commit()
-            return total_extracted
+2. Create backend/extractors/__init__.py
 
-    async def _find_existing(self, session, user_id: UUID, entity: Entity) -> Optional[Entity]:
-        """Find existing entity by name or email."""
-        from sqlalchemy import select, or_
+3. Create backend/extractors/person.py with:
+   - PersonExtractor class
+   - extract_from_raw() - extract people from raw JSON
+   - _create_person_with_provenance() - create Person + Evidence + Claim records
+   - _get_excerpt() - extract relevant text excerpt
+   - process_pending_raw_files() - batch process raw files
+   - Write Person, Evidence, Claim as JSON files to storage
+   - Index Person in Neo4j
 
-        email = entity.properties.get('email')
-        query = select(Entity).where(
-            Entity.user_id == user_id,
-            Entity.entity_type == 'person',
-            or_(
-                Entity.name == entity.name,
-                Entity.properties['email'].astext == email if email else False
-            )
-        )
-        result = await session.execute(query)
-        return result.scalar_one_or_none()
+4. Add tests in tests/extractors/test_person.py
 
-4. Commit: "Add Person extraction agent"
+5. Commit: "Add Person extraction agent with canonical storage"
 ```
 
 ---
 
 ### Agent 2: Relationship Extractor
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Extract relationships between people and store as canonical JSON
 
-Create Relationship extraction agent that identifies connections between people.
+**Files:**
+- `backend/extractors/relationship.py` (NEW)
 
-1. Read existing code:
-   - backend/agents/extractors/person.py (patterns)
-   - backend/db/models/relationship.py
-
-2. Create backend/agents/extractors/relationship.py:
-
-from typing import List, Optional
-from uuid import UUID
+**Deliverables:**
+```python
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 
-from backend.agents.llm_provider import get_llm_provider, LLMProvider
-from backend.db.models import Relationship, EvidenceLink, RawArtifact, Entity
-from backend.db.session import get_session
+from backend.llm.provider import get_llm_provider, LLMProvider
+from backend.storage.interface import StorageService, get_storage_service
+from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn
 
 RELATIONSHIP_EXTRACTION_PROMPT = """
-Analyze the following content and identify relationships between people.
+Analyze the following content and identify relationships between the user and people mentioned.
 
 Known people in user's network:
 {known_people}
@@ -240,53 +339,70 @@ Content:
 {content}
 
 For each relationship, provide:
-- person1: Name of first person
-- person2: Name of second person
-- relationship_type: colleague, friend, family, manager, report, client, vendor, etc.
-- context: How the relationship is evident
-- strength: strong, moderate, weak
+- person_name: Name of the person
+- relationship_type: colleague, friend, family, manager, report, client, vendor, acquaintance
+- relationship_subtype: More specific type if applicable
+- trust_level: high, medium, low, unknown
+- emotional_valence: positive, negative, neutral, complicated
+- how_met: How the user knows this person (if evident)
+- context: Evidence for this relationship
 - confidence: 0.0-1.0
 
 Return JSON array:
 [
   {
-    "person1": "John Smith",
-    "person2": "Jane Doe",
+    "person_name": "John Smith",
     "relationship_type": "colleague",
-    "context": "both attended same meeting",
-    "strength": "moderate",
-    "confidence": 0.8
+    "relationship_subtype": "collaborator",
+    "trust_level": "high",
+    "emotional_valence": "positive",
+    "how_met": "work project",
+    "context": "frequently collaborates on projects",
+    "confidence": 0.85
   }
 ]
 """
 
 class RelationshipExtractor:
-    """Extract relationships from RawArtifacts."""
+    """Extract Relationship records from raw artifacts."""
 
-    def __init__(self, llm: Optional[LLMProvider] = None):
-        self.llm = llm or get_llm_provider()
-
-    async def extract_from_artifact(
+    def __init__(
         self,
-        artifact: RawArtifact,
-        user_id: UUID,
-        known_entities: List[Entity]
-    ) -> List[tuple[Relationship, EvidenceLink]]:
-        """Extract relationships from artifact."""
+        llm: Optional[LLMProvider] = None,
+        storage: Optional[StorageService] = None,
+        graph: Optional[Neo4jService] = None
+    ):
+        self.llm = llm or get_llm_provider()
+        self.storage = storage or get_storage_service()
+        self.graph = graph
 
-        known_people = "\n".join([
-            f"- {e.name} ({e.properties.get('email', 'no email')})"
-            for e in known_entities if e.entity_type == 'person'
-        ])
+    async def extract_from_raw(
+        self,
+        user_id: str,
+        raw_data: Dict[str, Any],
+        known_people: List[Dict] = None
+    ) -> List[Dict[str, str]]:
+        """Extract relationships from raw artifact."""
+        content = raw_data.get('raw_content', '')[:4000]
+
+        # Format known people for context
+        people_context = ""
+        if known_people:
+            people_context = "\n".join([
+                f"- {p.get('canonical_name')} ({p.get('current_company', 'unknown org')})"
+                for p in known_people[:20]
+            ])
+        else:
+            people_context = "(No known people yet)"
 
         prompt = RELATIONSHIP_EXTRACTION_PROMPT.format(
-            known_people=known_people or "No known people yet",
-            content=artifact.raw_content[:4000]
+            known_people=people_context,
+            content=content
         )
 
         response = await self.llm.generate(
             prompt=prompt,
-            system_prompt="You are a relationship extraction assistant. Return only valid JSON.",
+            system_prompt="You are a relationship analysis assistant. Return only valid JSON.",
             temperature=0.1
         )
 
@@ -301,110 +417,192 @@ class RelationshipExtractor:
                 return []
 
         results = []
-        entity_map = {e.name.lower(): e for e in known_entities}
-
         for rel_data in relationships:
-            # Find entity IDs
-            entity1 = entity_map.get(rel_data.get('person1', '').lower())
-            entity2 = entity_map.get(rel_data.get('person2', '').lower())
-
-            if not entity1 or not entity2:
-                continue  # Skip if entities not found
-
-            relationship = Relationship(
-                user_id=user_id,
-                source_entity_id=entity1.id,
-                target_entity_id=entity2.id,
-                relationship_type=rel_data.get('relationship_type', 'knows'),
-                properties={
-                    'context': rel_data.get('context'),
-                    'strength': rel_data.get('strength', 'moderate'),
-                },
-                confidence=rel_data.get('confidence', 0.5),
-                source_type='extracted',
-                created_at=datetime.utcnow()
+            paths = await self._create_relationship_with_provenance(
+                user_id, rel_data, raw_data
             )
-
-            evidence = EvidenceLink(
-                user_id=user_id,
-                relationship_id=None,  # Set after save
-                artifact_id=artifact.id,
-                excerpt=artifact.raw_content[:500],
-                context=rel_data.get('context', 'relationship inferred'),
-                confidence=rel_data.get('confidence', 0.5),
-                created_at=datetime.utcnow()
-            )
-
-            results.append((relationship, evidence))
+            if paths:
+                results.append(paths)
 
         return results
 
-    async def process_artifacts(
+    async def _create_relationship_with_provenance(
         self,
-        user_id: UUID,
-        batch_size: int = 10
-    ) -> int:
-        """Process artifacts for relationship extraction."""
-        async with get_session() as session:
-            # Get known entities first
-            from sqlalchemy import select
-            entities_result = await session.execute(
-                select(Entity).where(Entity.user_id == user_id)
+        user_id: str,
+        rel_data: Dict,
+        raw_data: Dict
+    ) -> Optional[Dict[str, str]]:
+        """Create Relationship record with evidence."""
+        now = datetime.utcnow().isoformat()
+        person_name = rel_data.get('person_name')
+
+        # Find the person in graph
+        person_id = None
+        if self.graph:
+            result = await self.graph.query(
+                """
+                MATCH (p:Person {user_id: $user_id})
+                WHERE toLower(p.canonical_name) CONTAINS toLower($name)
+                RETURN p.id as id
+                LIMIT 1
+                """,
+                {'user_id': user_id, 'name': person_name}
             )
-            known_entities = entities_result.scalars().all()
+            if result:
+                person_id = result[0].get('id')
 
-            # Get artifacts (already processed for entities)
-            artifacts_result = await session.execute(
-                select(RawArtifact)
-                .where(RawArtifact.user_id == user_id)
-                .where(RawArtifact.status == 'processed')
-                .limit(batch_size)
+        if not person_id:
+            # Person not found, skip relationship
+            return None
+
+        # Create Relationship record
+        relationship_id = create_urn('relationship')
+        relationship_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Relationship',
+            '@id': relationship_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'person': {'@ref': person_id},
+            'relationship_type': rel_data.get('relationship_type', 'acquaintance'),
+            'relationship_subtype': rel_data.get('relationship_subtype'),
+            'trust_level': rel_data.get('trust_level', 'unknown'),
+            'emotional_valence': rel_data.get('emotional_valence', 'neutral'),
+            'how_met': rel_data.get('how_met'),
+            'how_met_episode': None,
+            'first_interaction_date': None,
+            'last_interaction_date': raw_data.get('fetched_at'),
+            'interaction_count': 1,
+            'shared_contexts': [],
+            'confidence': rel_data.get('confidence', 0.5),
+            'is_verified': False,
+            'claims': [],
+            'evidence': []
+        }
+
+        # Create Evidence record
+        evidence_id = create_urn('evidence')
+        evidence_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Evidence',
+            '@id': evidence_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'source_type': raw_data.get('source_type'),
+            'source_integration': 'google',
+            'source_id': raw_data.get('source_id'),
+            'raw_data_ref': raw_data.get('@id'),
+            'extracted_text': rel_data.get('context', ''),
+            'occurred_at': raw_data.get('fetched_at', now),
+            'metadata': {}
+        }
+
+        # Link evidence to relationship
+        relationship_record['evidence'].append({
+            '@ref': evidence_id,
+            'type': raw_data.get('source_type')
+        })
+
+        # Write to storage
+        rel_path = await self.storage.write_raw_data(
+            user_id, 'relationship', relationship_id.split(':')[-1], relationship_record
+        )
+        ev_path = await self.storage.write_raw_data(
+            user_id, 'evidence', evidence_id.split(':')[-1], evidence_record
+        )
+
+        # Index in Neo4j with edge
+        if self.graph:
+            await self.graph.index_relationship(
+                user_id,
+                person_id,
+                relationship_record['relationship_type'],
+                {
+                    'trust_level': relationship_record['trust_level'],
+                    'confidence': relationship_record['confidence'],
+                    'is_verified': False
+                }
             )
-            artifacts = artifacts_result.scalars().all()
 
-            total = 0
-            for artifact in artifacts:
-                rels = await self.extract_from_artifact(artifact, user_id, known_entities)
-                for relationship, evidence in rels:
-                    session.add(relationship)
-                    await session.flush()
-                    evidence.relationship_id = relationship.id
-                    session.add(evidence)
-                    total += 1
+        return {'relationship': rel_path, 'evidence': ev_path}
 
-            await session.commit()
-            return total
+    async def process_for_user(self, user_id: str, batch_size: int = 10) -> int:
+        """Process raw files and extract relationships."""
+        # Get known people from graph
+        known_people = []
+        if self.graph:
+            result = await self.graph.query(
+                "MATCH (p:Person {user_id: $user_id}) RETURN p",
+                {'user_id': user_id}
+            )
+            known_people = [r.get('p') for r in result]
 
-3. Commit: "Add Relationship extraction agent"
+        # List raw files
+        raw_paths = await self.storage.list_memories(user_id, 'raw/email')
+
+        total = 0
+        for path in raw_paths[:batch_size]:
+            raw_data = await self.storage.read_raw_file(user_id, path)
+            if not raw_data:
+                continue
+
+            results = await self.extract_from_raw(user_id, raw_data, known_people)
+            total += len(results)
+
+        return total
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create Relationship extraction agent that identifies connections between the user and people.
+
+1. Read existing code:
+   - backend/extractors/person.py (patterns)
+   - backend/storage/interface.py
+   - backend/graph/service.py
+
+2. Create backend/extractors/relationship.py with:
+   - RelationshipExtractor class
+   - extract_from_raw() - extract relationships from raw JSON
+   - _create_relationship_with_provenance() - create Relationship + Evidence records
+   - process_for_user() - batch process for a user
+   - Uses known people from Neo4j for context
+   - Creates KNOWS edges in Neo4j
+
+3. Add tests in tests/extractors/test_relationship.py
+
+4. Commit: "Add Relationship extraction agent"
 ```
 
 ---
 
 ### Agent 3: Event Extractor
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Extract Episode/Event records from calendar and email data
 
-Create Event extraction agent for calendar events and meetings.
+**Files:**
+- `backend/extractors/event.py` (NEW)
 
-1. Read existing code:
-   - backend/agents/extractors/person.py (patterns)
-   - backend/db/models/event.py
-
-2. Create backend/agents/extractors/event.py:
-
-from typing import List, Optional
-from uuid import UUID
+**Deliverables:**
+```python
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 
-from backend.agents.llm_provider import get_llm_provider, LLMProvider
-from backend.db.models import Event, EvidenceLink, RawArtifact
-from backend.db.session import get_session
+from backend.llm.provider import get_llm_provider, LLMProvider
+from backend.storage.interface import StorageService, get_storage_service
+from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn
 
 EVENT_EXTRACTION_PROMPT = """
-Analyze the following content and extract event/meeting information.
+Analyze the following content and extract any significant events or episodes.
 
 Content:
 {content}
@@ -412,53 +610,173 @@ Content:
 Source type: {source_type}
 
 For each event, provide:
-- title: Event title
-- event_type: meeting, call, appointment, deadline, milestone, social
-- start_time: ISO datetime if available
-- end_time: ISO datetime if available
-- location: Physical or virtual location
-- participants: List of participant names
-- summary: Brief summary of what happened or will happen
+- event_type: meeting, conversation, milestone, experience
+- summary: Brief description of the event
+- occurred_at: When it happened (ISO format if available)
+- location: Where it happened
+- location_type: physical, virtual, unknown
+- participants: List of people involved
 - significance: major, moderate, minor
+- emotional_valence: positive, negative, neutral, mixed
 - confidence: 0.0-1.0
 
 Return JSON array:
 [
   {
-    "title": "Q4 Planning Meeting",
     "event_type": "meeting",
-    "start_time": "2024-01-15T14:00:00Z",
-    "end_time": "2024-01-15T15:00:00Z",
-    "location": "Conference Room A / Zoom",
+    "summary": "Project kickoff meeting for Atlas initiative",
+    "occurred_at": "2024-12-15T14:00:00Z",
+    "location": "Conference Room A",
+    "location_type": "physical",
     "participants": ["John Smith", "Jane Doe"],
-    "summary": "Quarterly planning session to review goals",
     "significance": "major",
+    "emotional_valence": "positive",
     "confidence": 0.9
   }
 ]
 """
 
 class EventExtractor:
-    """Extract Event entities from RawArtifacts."""
+    """Extract Episode records from raw artifacts."""
 
-    def __init__(self, llm: Optional[LLMProvider] = None):
-        self.llm = llm or get_llm_provider()
-
-    async def extract_from_artifact(
+    def __init__(
         self,
-        artifact: RawArtifact,
-        user_id: UUID
-    ) -> List[tuple[Event, EvidenceLink]]:
-        """Extract events from artifact."""
+        llm: Optional[LLMProvider] = None,
+        storage: Optional[StorageService] = None,
+        graph: Optional[Neo4jService] = None
+    ):
+        self.llm = llm or get_llm_provider()
+        self.storage = storage or get_storage_service()
+        self.graph = graph
+
+    async def extract_from_raw(
+        self,
+        user_id: str,
+        raw_data: Dict[str, Any]
+    ) -> List[Dict[str, str]]:
+        """Extract events from raw artifact."""
+        source_type = raw_data.get('source_type', 'unknown')
 
         # Calendar events have structured data
-        if artifact.content_type == 'calendar_event':
-            return self._extract_from_calendar(artifact, user_id)
+        if source_type == 'google_calendar':
+            return await self._extract_from_calendar(user_id, raw_data)
 
-        # For emails/other, use LLM
+        # Use LLM for unstructured content
+        return await self._extract_with_llm(user_id, raw_data)
+
+    async def _extract_from_calendar(
+        self,
+        user_id: str,
+        raw_data: Dict
+    ) -> List[Dict[str, str]]:
+        """Extract event from calendar data (structured)."""
+        meta = raw_data.get('metadata', {})
+        now = datetime.utcnow().isoformat()
+
+        # Parse participants
+        participants = []
+        for attendee in meta.get('attendees', []):
+            name = attendee.get('name') or attendee.get('email', '').split('@')[0]
+            participants.append({
+                'name': name,
+                'email': attendee.get('email'),
+                'role': 'organizer' if attendee.get('organizer') else 'attendee'
+            })
+
+        # Create Episode record
+        episode_id = create_urn('episode')
+        episode_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Episode',
+            '@id': episode_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'episode_type': 'meeting',
+            'occurred_at': self._parse_calendar_time(meta.get('start')),
+            'occurred_at_precision': 'exact',
+            'location': meta.get('location'),
+            'location_type': 'virtual' if 'zoom' in (meta.get('location') or '').lower() or 'meet' in (meta.get('location') or '').lower() else 'physical',
+            'summary': meta.get('summary', 'Untitled event'),
+            'detailed_narrative': meta.get('description'),
+            'participants': [],
+            'emotional_valence': None,
+            'significance_score': 0.5,
+            'claims': [],
+            'evidence': [],
+            'embedding': None
+        }
+
+        # Create Evidence record
+        evidence_id = create_urn('evidence')
+        evidence_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Evidence',
+            '@id': evidence_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'source_type': 'calendar',
+            'source_integration': 'google',
+            'source_id': raw_data.get('source_id'),
+            'raw_data_ref': raw_data.get('@id'),
+            'extracted_text': f"Calendar event: {meta.get('summary')}",
+            'occurred_at': episode_record['occurred_at'],
+            'metadata': {'html_link': meta.get('html_link')}
+        }
+
+        episode_record['evidence'].append({
+            '@ref': evidence_id,
+            'type': 'calendar'
+        })
+
+        # Write to storage
+        ep_path = await self.storage.write_raw_data(
+            user_id, 'episode', episode_id.split(':')[-1], episode_record
+        )
+        ev_path = await self.storage.write_raw_data(
+            user_id, 'evidence', evidence_id.split(':')[-1], evidence_record
+        )
+
+        # Index in Neo4j
+        if self.graph:
+            await self.graph.index_record_dict(user_id, 'Episode', episode_record)
+
+            # Link participants
+            for p in participants:
+                person_result = await self.graph.query(
+                    """
+                    MATCH (p:Person {user_id: $user_id})
+                    WHERE $email IN p.emails OR toLower(p.canonical_name) CONTAINS toLower($name)
+                    RETURN p.id as id
+                    LIMIT 1
+                    """,
+                    {'user_id': user_id, 'email': p.get('email'), 'name': p.get('name')}
+                )
+                if person_result:
+                    await self.graph.create_relationship(
+                        person_result[0]['id'],
+                        episode_id,
+                        'PARTICIPATED_IN',
+                        {'role': p.get('role')}
+                    )
+
+        return [{'episode': ep_path, 'evidence': ev_path}]
+
+    async def _extract_with_llm(
+        self,
+        user_id: str,
+        raw_data: Dict
+    ) -> List[Dict[str, str]]:
+        """Extract events using LLM for unstructured content."""
+        content = raw_data.get('raw_content', '')[:4000]
+        source_type = raw_data.get('source_type', 'unknown')
+
         prompt = EVENT_EXTRACTION_PROMPT.format(
-            content=artifact.raw_content[:4000],
-            source_type=artifact.source_type
+            content=content,
+            source_type=source_type
         )
 
         response = await self.llm.generate(
@@ -479,126 +797,162 @@ class EventExtractor:
 
         results = []
         for event_data in events:
-            event = Event(
-                user_id=user_id,
-                title=event_data.get('title', 'Untitled Event'),
-                event_type=event_data.get('event_type', 'event'),
-                start_time=self._parse_datetime(event_data.get('start_time')),
-                end_time=self._parse_datetime(event_data.get('end_time')),
-                location=event_data.get('location'),
-                description=event_data.get('summary'),
-                participants=event_data.get('participants', []),
-                significance_score=self._significance_to_score(event_data.get('significance')),
-                confidence=event_data.get('confidence', 0.5),
-                source_type='extracted',
-                created_at=datetime.utcnow()
-            )
-
-            evidence = EvidenceLink(
-                user_id=user_id,
-                event_id=None,
-                artifact_id=artifact.id,
-                excerpt=artifact.raw_content[:500],
-                context='event extracted',
-                confidence=event_data.get('confidence', 0.5),
-                created_at=datetime.utcnow()
-            )
-
-            results.append((event, evidence))
+            paths = await self._create_episode_from_llm(user_id, event_data, raw_data)
+            results.append(paths)
 
         return results
 
-    def _extract_from_calendar(
+    async def _create_episode_from_llm(
         self,
-        artifact: RawArtifact,
-        user_id: UUID
-    ) -> List[tuple[Event, EvidenceLink]]:
-        """Extract event from structured calendar data."""
-        meta = artifact.metadata or {}
+        user_id: str,
+        event_data: Dict,
+        raw_data: Dict
+    ) -> Dict[str, str]:
+        """Create Episode from LLM extraction."""
+        now = datetime.utcnow().isoformat()
 
-        # Parse attendees
-        participants = [a.get('name') or a.get('email') for a in meta.get('attendees', [])]
+        episode_id = create_urn('episode')
+        episode_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Episode',
+            '@id': episode_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'episode_type': event_data.get('event_type', 'experience'),
+            'occurred_at': event_data.get('occurred_at', now),
+            'occurred_at_precision': 'approximate',
+            'location': event_data.get('location'),
+            'location_type': event_data.get('location_type', 'unknown'),
+            'summary': event_data.get('summary', ''),
+            'detailed_narrative': None,
+            'participants': [],
+            'emotional_valence': event_data.get('emotional_valence'),
+            'significance_score': self._significance_to_score(event_data.get('significance')),
+            'claims': [],
+            'evidence': [],
+            'embedding': None
+        }
 
-        event = Event(
-            user_id=user_id,
-            title=meta.get('summary', 'Calendar Event'),
-            event_type='meeting' if participants else 'event',
-            start_time=self._parse_calendar_time(meta.get('start')),
-            end_time=self._parse_calendar_time(meta.get('end')),
-            location=meta.get('location'),
-            description=meta.get('description'),
-            participants=participants,
-            significance_score=0.5,  # Default, can be updated by user
-            confidence=0.95,  # High confidence from structured data
-            source_type='extracted',
-            created_at=datetime.utcnow()
+        evidence_id = create_urn('evidence')
+        evidence_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Evidence',
+            '@id': evidence_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'source_type': raw_data.get('source_type'),
+            'source_integration': 'google',
+            'source_id': raw_data.get('source_id'),
+            'raw_data_ref': raw_data.get('@id'),
+            'extracted_text': event_data.get('summary', ''),
+            'occurred_at': event_data.get('occurred_at', now),
+            'metadata': {}
+        }
+
+        episode_record['evidence'].append({'@ref': evidence_id, 'type': raw_data.get('source_type')})
+
+        ep_path = await self.storage.write_raw_data(
+            user_id, 'episode', episode_id.split(':')[-1], episode_record
+        )
+        ev_path = await self.storage.write_raw_data(
+            user_id, 'evidence', evidence_id.split(':')[-1], evidence_record
         )
 
-        evidence = EvidenceLink(
-            user_id=user_id,
-            event_id=None,
-            artifact_id=artifact.id,
-            excerpt=f"Calendar event: {meta.get('summary')}",
-            context='calendar sync',
-            confidence=0.95,
-            created_at=datetime.utcnow()
-        )
+        if self.graph:
+            await self.graph.index_record_dict(user_id, 'Episode', episode_record)
 
-        return [(event, evidence)]
+        return {'episode': ep_path, 'evidence': ev_path}
 
-    def _parse_datetime(self, dt_str: Optional[str]) -> Optional[datetime]:
-        if not dt_str:
-            return None
-        try:
-            return datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
-        except:
-            return None
-
-    def _parse_calendar_time(self, time_obj: Optional[dict]) -> Optional[datetime]:
+    def _parse_calendar_time(self, time_obj: Optional[Dict]) -> Optional[str]:
         if not time_obj:
             return None
-        dt_str = time_obj.get('dateTime') or time_obj.get('date')
-        return self._parse_datetime(dt_str)
+        return time_obj.get('dateTime') or time_obj.get('date')
 
     def _significance_to_score(self, sig: Optional[str]) -> float:
-        return {'major': 0.9, 'moderate': 0.5, 'minor': 0.2}.get(sig, 0.5)
+        return {'major': 0.9, 'moderate': 0.5, 'minor': 0.2}.get(sig or '', 0.5)
 
-3. Commit: "Add Event extraction agent"
+    async def process_calendar_files(self, user_id: str, batch_size: int = 20) -> int:
+        """Process calendar raw files."""
+        raw_paths = await self.storage.list_memories(user_id, 'raw/calendar')
+
+        total = 0
+        for path in raw_paths[:batch_size]:
+            raw_data = await self.storage.read_raw_file(user_id, path)
+            if not raw_data or raw_data.get('status') == 'processed':
+                continue
+
+            results = await self.extract_from_raw(user_id, raw_data)
+            total += len(results)
+
+            raw_data['status'] = 'processed'
+            await self.storage.write_raw_data(
+                user_id,
+                raw_data.get('source_type'),
+                raw_data.get('source_id'),
+                raw_data
+            )
+
+        return total
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create Event extraction agent that creates Episode records from calendar and email data.
+
+1. Read existing code:
+   - backend/extractors/person.py (patterns)
+   - backend/storage/interface.py
+   - backend/graph/service.py
+
+2. Create backend/extractors/event.py with:
+   - EventExtractor class
+   - extract_from_raw() - route to structured or LLM extraction
+   - _extract_from_calendar() - structured extraction from calendar JSON
+   - _extract_with_llm() - LLM extraction for unstructured content
+   - _create_episode_from_llm() - create Episode record
+   - process_calendar_files() - batch process calendar files
+   - Create PARTICIPATED_IN edges in Neo4j
+
+3. Add tests in tests/extractors/test_event.py
+
+4. Commit: "Add Event extraction agent"
 ```
 
 ---
 
 ### Agent 4: Fact Extractor (Semantic Knowledge)
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Extract semantic knowledge facts from content
 
-Create Fact extraction agent for semantic knowledge.
+**Files:**
+- `backend/extractors/fact.py` (NEW)
 
-1. Read existing code:
-   - backend/agents/extractors/person.py (patterns)
-   - backend/db/models/semantic.py
-
-2. Create backend/agents/extractors/fact.py:
-
-from typing import List, Optional
-from uuid import UUID
+**Deliverables:**
+```python
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 
-from backend.agents.llm_provider import get_llm_provider, LLMProvider
-from backend.db.models import SemanticKnowledge, EvidenceLink, RawArtifact
-from backend.db.session import get_session
+from backend.llm.provider import get_llm_provider, LLMProvider
+from backend.storage.interface import StorageService, get_storage_service
+from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn
 
 FACT_EXTRACTION_PROMPT = """
-Analyze the following content and extract factual knowledge that would be useful to remember about the user.
+Analyze the following content and extract factual knowledge about the user.
 
 Focus on:
-- Skills and expertise the user demonstrates
-- Projects they're working on
-- Topics they discuss frequently
-- Decisions or preferences mentioned
+- Skills and expertise demonstrated
+- Projects being worked on
+- Topics discussed frequently
+- Preferences mentioned
 - Professional or personal facts
 
 Content:
@@ -607,8 +961,8 @@ Content:
 For each fact, provide:
 - domain: technology, business, personal, health, finance, etc.
 - topic: Specific topic within domain
-- fact: The knowledge statement
-- fact_type: definition, relationship, procedure, preference, skill
+- fact: The knowledge statement (about the user)
+- fact_type: skill, preference, project, relationship, experience
 - confidence: 0.0-1.0
 
 Return JSON array:
@@ -621,24 +975,33 @@ Return JSON array:
     "confidence": 0.85
   }
 ]
+
+Only extract facts about the USER, not about other people.
+If no relevant facts, return empty array: []
 """
 
 class FactExtractor:
-    """Extract semantic knowledge from RawArtifacts."""
+    """Extract semantic knowledge from raw artifacts."""
 
-    def __init__(self, llm: Optional[LLMProvider] = None):
-        self.llm = llm or get_llm_provider()
-
-    async def extract_from_artifact(
+    def __init__(
         self,
-        artifact: RawArtifact,
-        user_id: UUID
-    ) -> List[tuple[SemanticKnowledge, EvidenceLink]]:
-        """Extract facts from artifact."""
+        llm: Optional[LLMProvider] = None,
+        storage: Optional[StorageService] = None,
+        graph: Optional[Neo4jService] = None
+    ):
+        self.llm = llm or get_llm_provider()
+        self.storage = storage or get_storage_service()
+        self.graph = graph
 
-        prompt = FACT_EXTRACTION_PROMPT.format(
-            content=artifact.raw_content[:4000]
-        )
+    async def extract_from_raw(
+        self,
+        user_id: str,
+        raw_data: Dict[str, Any]
+    ) -> List[Dict[str, str]]:
+        """Extract facts from raw artifact."""
+        content = raw_data.get('raw_content', '')[:4000]
+
+        prompt = FACT_EXTRACTION_PROMPT.format(content=content)
 
         response = await self.llm.generate(
             prompt=prompt,
@@ -658,35 +1021,117 @@ class FactExtractor:
 
         results = []
         for fact_data in facts:
-            knowledge = SemanticKnowledge(
-                user_id=user_id,
-                domain=fact_data.get('domain', 'general'),
-                topic=fact_data.get('topic', 'unknown'),
-                fact=fact_data.get('fact', ''),
-                fact_type=fact_data.get('fact_type', 'fact'),
-                confidence=fact_data.get('confidence', 0.5),
-                source_type='extracted',
-                is_verified=False,
-                created_at=datetime.utcnow()
+            paths = await self._create_knowledge_with_provenance(
+                user_id, fact_data, raw_data
             )
-
-            evidence = EvidenceLink(
-                user_id=user_id,
-                semantic_knowledge_id=None,
-                artifact_id=artifact.id,
-                excerpt=self._find_excerpt(artifact.raw_content, fact_data.get('fact', '')),
-                context='fact extraction',
-                confidence=fact_data.get('confidence', 0.5),
-                created_at=datetime.utcnow()
-            )
-
-            results.append((knowledge, evidence))
+            results.append(paths)
 
         return results
 
+    async def _create_knowledge_with_provenance(
+        self,
+        user_id: str,
+        fact_data: Dict,
+        raw_data: Dict
+    ) -> Dict[str, str]:
+        """Create SemanticKnowledge record with evidence."""
+        now = datetime.utcnow().isoformat()
+
+        # Check for similar existing knowledge
+        if self.graph:
+            existing = await self.graph.query(
+                """
+                MATCH (k:SemanticKnowledge {user_id: $user_id, domain: $domain, topic: $topic})
+                RETURN k.id as id, k.access_count as count, k.confidence as conf
+                LIMIT 1
+                """,
+                {
+                    'user_id': user_id,
+                    'domain': fact_data.get('domain'),
+                    'topic': fact_data.get('topic')
+                }
+            )
+            if existing:
+                # Reinforce existing knowledge
+                await self.graph.query(
+                    """
+                    MATCH (k:SemanticKnowledge {id: $id})
+                    SET k.access_count = k.access_count + 1,
+                        k.confidence = CASE WHEN k.confidence < 0.95 THEN k.confidence + 0.05 ELSE k.confidence END,
+                        k.last_accessed_at = $now
+                    """,
+                    {'id': existing[0]['id'], 'now': now}
+                )
+                return {'reinforced': existing[0]['id']}
+
+        # Create new SemanticKnowledge record
+        knowledge_id = create_urn('semantic-knowledge')
+        knowledge_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'SemanticKnowledge',
+            '@id': knowledge_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'domain': fact_data.get('domain', 'general'),
+            'topic': fact_data.get('topic', 'unknown'),
+            'fact': fact_data.get('fact', ''),
+            'fact_type': fact_data.get('fact_type', 'fact'),
+            'confidence': fact_data.get('confidence', 0.5),
+            'source_type': 'extracted',
+            'is_verified': False,
+            'related_knowledge': [],
+            'last_accessed_at': now,
+            'access_count': 1,
+            'claims': [],
+            'evidence': [],
+            'embedding': None
+        }
+
+        # Create Evidence record
+        evidence_id = create_urn('evidence')
+        evidence_record = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'Evidence',
+            '@id': evidence_id,
+            'user_id': user_id,
+            'created_at': now,
+            'updated_at': now,
+            'version': 1,
+            'source_type': raw_data.get('source_type'),
+            'source_integration': 'google',
+            'source_id': raw_data.get('source_id'),
+            'raw_data_ref': raw_data.get('@id'),
+            'extracted_text': self._find_excerpt(
+                raw_data.get('raw_content', ''),
+                fact_data.get('fact', '')
+            ),
+            'occurred_at': raw_data.get('fetched_at', now),
+            'metadata': {}
+        }
+
+        knowledge_record['evidence'].append({
+            '@ref': evidence_id,
+            'type': raw_data.get('source_type')
+        })
+
+        # Write to storage
+        k_path = await self.storage.write_raw_data(
+            user_id, 'semantic-knowledge', knowledge_id.split(':')[-1], knowledge_record
+        )
+        ev_path = await self.storage.write_raw_data(
+            user_id, 'evidence', evidence_id.split(':')[-1], evidence_record
+        )
+
+        # Index in Neo4j
+        if self.graph:
+            await self.graph.index_record_dict(user_id, 'SemanticKnowledge', knowledge_record)
+
+        return {'knowledge': k_path, 'evidence': ev_path}
+
     def _find_excerpt(self, content: str, fact: str, max_len: int = 300) -> str:
         """Find relevant excerpt that supports the fact."""
-        # Simple approach: find keywords from fact in content
         words = fact.lower().split()
         best_idx = 0
         best_score = 0
@@ -702,78 +1147,82 @@ class FactExtractor:
 
     async def process_artifacts(
         self,
-        user_id: UUID,
+        user_id: str,
         batch_size: int = 10
     ) -> int:
-        """Process artifacts for fact extraction."""
-        async with get_session() as session:
-            from sqlalchemy import select
+        """Process raw artifacts for fact extraction."""
+        raw_paths = await self.storage.list_memories(user_id, 'raw/email')
 
-            artifacts_result = await session.execute(
-                select(RawArtifact)
-                .where(RawArtifact.user_id == user_id)
-                .where(RawArtifact.status == 'processed')
-                .limit(batch_size)
-            )
-            artifacts = artifacts_result.scalars().all()
+        total = 0
+        for path in raw_paths[:batch_size]:
+            raw_data = await self.storage.read_raw_file(user_id, path)
+            if not raw_data:
+                continue
 
-            total = 0
-            for artifact in artifacts:
-                knowledge_items = await self.extract_from_artifact(artifact, user_id)
-                for knowledge, evidence in knowledge_items:
-                    # Check for duplicate facts
-                    existing = await self._find_similar(session, user_id, knowledge)
-                    if existing:
-                        # Reinforce existing knowledge
-                        existing.access_count += 1
-                        existing.confidence = min(1.0, existing.confidence + 0.05)
-                    else:
-                        session.add(knowledge)
-                        await session.flush()
-                        evidence.semantic_knowledge_id = knowledge.id
-                        session.add(evidence)
-                        total += 1
+            results = await self.extract_from_raw(user_id, raw_data)
+            total += len(results)
 
-            await session.commit()
-            return total
+        return total
+```
 
-    async def _find_similar(self, session, user_id: UUID, knowledge: SemanticKnowledge):
-        """Find similar existing knowledge."""
-        from sqlalchemy import select, and_
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
 
-        result = await session.execute(
-            select(SemanticKnowledge).where(
-                and_(
-                    SemanticKnowledge.user_id == user_id,
-                    SemanticKnowledge.domain == knowledge.domain,
-                    SemanticKnowledge.topic == knowledge.topic
-                )
-            )
-        )
-        return result.scalar_one_or_none()
+Create Fact extraction agent for semantic knowledge.
 
-3. Commit: "Add Fact extraction agent"
+1. Read existing code:
+   - backend/extractors/person.py (patterns)
+   - backend/storage/interface.py
+   - backend/graph/service.py
+   - backend/memory/schemas/semantic.py
+
+2. Create backend/extractors/fact.py with:
+   - FactExtractor class
+   - extract_from_raw() - extract facts from raw JSON
+   - _create_knowledge_with_provenance() - create SemanticKnowledge + Evidence
+   - _find_excerpt() - find supporting text
+   - process_artifacts() - batch process
+   - Reinforce existing knowledge if similar fact found
+   - Index in Neo4j
+
+3. Add tests in tests/extractors/test_fact.py
+
+4. Commit: "Add Fact extraction agent"
 ```
 
 ---
 
 ## Post-Completion
 
-```bash
-# Test extractors
-uv run pytest tests/agents/extractors/
+After all 4 agents complete:
 
-# Run extraction pipeline on existing artifacts
+```bash
+cd ../epic-cognitive-memory
+
+# Verify extractors created
+ls backend/extractors/
+# Should see: __init__.py, person.py, relationship.py, event.py, fact.py
+
+# Test extractors
+uv run pytest tests/extractors/
+
+# Test extraction pipeline
 uv run python -c "
-from backend.agents.extractors.person import PersonExtractor
+from backend.extractors.person import PersonExtractor
+from backend.storage import get_storage_service
 import asyncio
 
 async def test():
     extractor = PersonExtractor()
+    storage = get_storage_service()
     # Test with sample user
-    count = await extractor.process_pending_artifacts(user_id)
+    count = await extractor.process_pending_raw_files('test-user-id')
     print(f'Extracted {count} people')
 
 asyncio.run(test())
 "
+
+# Merge and continue to Week 7-8
 ```

@@ -1,8 +1,16 @@
 # Week 3-4: Google Sync Services
 
 ## Prerequisites
-- Week 1-2 complete (schema models exist, migrations applied)
+- Week 1-2 complete (schemas, storage service, Neo4j service)
 - Google OAuth working (already implemented)
+
+## Infrastructure
+
+**Raw Data Storage:** Supabase Storage (JSON files at `users/{user_id}/raw/`)
+**Sync State Tracking:** Supabase Postgres (data_sources table)
+**Graph Index:** Neo4j Aura (index raw data for discovery)
+
+---
 
 ## Launch 4 Parallel Agents
 
@@ -10,51 +18,44 @@
 
 ### Agent 1: Gmail Sync Service
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Fetch emails from Gmail and store as JSON files in canonical storage
 
-Create Gmail sync service that fetches emails and stores as RawArtifacts.
+**Files:**
+- `backend/integrations/google/gmail.py` (NEW)
 
-1. Read existing code:
-   - backend/integrations/google/auth.py (OAuth patterns)
-   - backend/db/models/raw_artifact.py (storage model)
-   - backend/db/models/data_source.py (source tracking)
-
-2. Create backend/integrations/google/gmail.py:
-
+**Deliverables:**
+```python
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import base64
 
-from backend.db.models import RawArtifact, DataSource
-from backend.integrations.google.auth import GoogleAuthService
+from backend.storage.interface import StorageService, get_storage_service
+from backend.memory.schemas.base import create_urn
 
 class GmailSyncService:
-    """Sync Gmail messages to RawArtifacts."""
+    """Sync Gmail messages to canonical storage as JSON files."""
 
     def __init__(self, user_id: str, credentials: Credentials):
         self.user_id = user_id
         self.service = build('gmail', 'v1', credentials=credentials)
+        self.storage: StorageService = get_storage_service()
 
     async def sync_messages(
         self,
         max_results: int = 100,
         after_date: Optional[datetime] = None,
         page_token: Optional[str] = None
-    ) -> tuple[List[RawArtifact], Optional[str]]:
+    ) -> tuple[List[str], Optional[str]]:
         """
-        Fetch messages and convert to RawArtifacts.
-        Returns (artifacts, next_page_token)
+        Fetch messages and store as JSON files.
+        Returns (list of storage paths, next_page_token)
         """
-        # Build query
         query = ""
         if after_date:
             query = f"after:{after_date.strftime('%Y/%m/%d')}"
 
-        # List messages
         results = self.service.users().messages().list(
             userId='me',
             q=query,
@@ -65,16 +66,16 @@ class GmailSyncService:
         messages = results.get('messages', [])
         next_token = results.get('nextPageToken')
 
-        artifacts = []
+        paths = []
         for msg in messages:
-            artifact = await self._message_to_artifact(msg['id'])
-            if artifact:
-                artifacts.append(artifact)
+            path = await self._store_message(msg['id'])
+            if path:
+                paths.append(path)
 
-        return artifacts, next_token
+        return paths, next_token
 
-    async def _message_to_artifact(self, message_id: str) -> Optional[RawArtifact]:
-        """Convert a Gmail message to RawArtifact."""
+    async def _store_message(self, message_id: str) -> Optional[str]:
+        """Fetch message and store as JSON in canonical storage."""
         msg = self.service.users().messages().get(
             userId='me',
             id=message_id,
@@ -82,17 +83,19 @@ class GmailSyncService:
         ).execute()
 
         headers = {h['name']: h['value'] for h in msg['payload']['headers']}
-
-        # Extract body
         body = self._extract_body(msg['payload'])
 
-        return RawArtifact(
-            user_id=self.user_id,
-            source_type='gmail',
-            source_id=message_id,
-            content_type='email',
-            raw_content=body,
-            metadata={
+        # Create raw artifact JSON
+        raw_data = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'RawEmail',
+            '@id': create_urn('raw-email', message_id),
+            'user_id': self.user_id,
+            'source_type': 'gmail',
+            'source_id': message_id,
+            'content_type': 'email',
+            'raw_content': body,
+            'metadata': {
                 'from': headers.get('From'),
                 'to': headers.get('To'),
                 'cc': headers.get('Cc'),
@@ -101,22 +104,30 @@ class GmailSyncService:
                 'thread_id': msg.get('threadId'),
                 'labels': msg.get('labelIds', []),
             },
-            fetched_at=datetime.utcnow(),
-            status='pending'
+            'fetched_at': datetime.utcnow().isoformat(),
+            'status': 'pending'
+        }
+
+        # Write to storage
+        path = f"users/{self.user_id}/raw/email/{message_id}.json"
+        await self.storage.write_raw_data(
+            self.user_id, 
+            'email', 
+            message_id, 
+            raw_data
         )
+
+        return path
 
     def _extract_body(self, payload: dict) -> str:
         """Extract text body from email payload."""
-        # Handle multipart
         if 'parts' in payload:
             for part in payload['parts']:
                 if part['mimeType'] == 'text/plain':
                     data = part['body'].get('data', '')
                     return base64.urlsafe_b64decode(data).decode('utf-8')
-            # Fallback to first part
             return self._extract_body(payload['parts'][0])
 
-        # Handle simple body
         data = payload['body'].get('data', '')
         if data:
             return base64.urlsafe_b64decode(data).decode('utf-8')
@@ -127,7 +138,7 @@ class GmailSyncService:
         profile = self.service.users().getProfile(userId='me').execute()
         return profile.get('historyId')
 
-    async def sync_incremental(self, start_history_id: str) -> List[RawArtifact]:
+    async def sync_incremental(self, start_history_id: str) -> List[str]:
         """Incremental sync using history API."""
         results = self.service.users().history().list(
             userId='me',
@@ -135,49 +146,68 @@ class GmailSyncService:
             historyTypes=['messageAdded']
         ).execute()
 
-        artifacts = []
+        paths = []
         for history in results.get('history', []):
             for msg in history.get('messagesAdded', []):
-                artifact = await self._message_to_artifact(msg['message']['id'])
-                if artifact:
-                    artifacts.append(artifact)
+                path = await self._store_message(msg['message']['id'])
+                if path:
+                    paths.append(path)
 
-        return artifacts
+        return paths
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create Gmail sync service that fetches emails and stores as JSON files in canonical storage.
+
+1. Read existing code:
+   - backend/integrations/google/auth.py (OAuth patterns)
+   - backend/storage/interface.py (storage service)
+   - backend/memory/schemas/base.py (URN creation)
+
+2. Create backend/integrations/google/gmail.py with:
+   - GmailSyncService class
+   - sync_messages() - fetch and store messages as JSON
+   - _store_message() - convert message to JSON and write to storage
+   - _extract_body() - extract text from email payload
+   - get_sync_token() - get history ID for incremental
+   - sync_incremental() - sync new messages since last sync
+   - Write JSON files to users/{user_id}/raw/email/{message_id}.json
 
 3. Add tests in tests/integrations/test_gmail.py
 
-4. Commit: "Add Gmail sync service"
+4. Commit: "Add Gmail sync service with canonical storage"
 ```
 
 ---
 
 ### Agent 2: Calendar Sync Service
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Fetch calendar events and store as JSON files in canonical storage
 
-Create Calendar sync service that fetches events and stores as RawArtifacts.
+**Files:**
+- `backend/integrations/google/calendar.py` (NEW)
 
-1. Read existing code:
-   - backend/integrations/google/auth.py
-   - backend/db/models/raw_artifact.py
-
-2. Create backend/integrations/google/calendar.py:
-
+**Deliverables:**
+```python
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 
-from backend.db.models import RawArtifact
+from backend.storage.interface import StorageService, get_storage_service
+from backend.memory.schemas.base import create_urn
 
 class CalendarSyncService:
-    """Sync Google Calendar events to RawArtifacts."""
+    """Sync Google Calendar events to canonical storage as JSON files."""
 
     def __init__(self, user_id: str, credentials: Credentials):
         self.user_id = user_id
         self.service = build('calendar', 'v3', credentials=credentials)
+        self.storage: StorageService = get_storage_service()
 
     async def sync_events(
         self,
@@ -186,15 +216,15 @@ class CalendarSyncService:
         time_max: Optional[datetime] = None,
         max_results: int = 100,
         page_token: Optional[str] = None
-    ) -> tuple[List[RawArtifact], Optional[str]]:
+    ) -> tuple[List[str], Optional[str]]:
         """
-        Fetch calendar events and convert to RawArtifacts.
-        Returns (artifacts, next_page_token)
+        Fetch calendar events and store as JSON files.
+        Returns (list of storage paths, next_page_token)
         """
         if not time_min:
-            time_min = datetime.utcnow() - timedelta(days=365)  # Last year
+            time_min = datetime.utcnow() - timedelta(days=365)
         if not time_max:
-            time_max = datetime.utcnow() + timedelta(days=30)   # Next month
+            time_max = datetime.utcnow() + timedelta(days=30)
 
         results = self.service.events().list(
             calendarId=calendar_id,
@@ -209,16 +239,15 @@ class CalendarSyncService:
         events = results.get('items', [])
         next_token = results.get('nextPageToken')
 
-        artifacts = []
+        paths = []
         for event in events:
-            artifact = self._event_to_artifact(event)
-            artifacts.append(artifact)
+            path = await self._store_event(event)
+            paths.append(path)
 
-        return artifacts, next_token
+        return paths, next_token
 
-    def _event_to_artifact(self, event: dict) -> RawArtifact:
-        """Convert a Calendar event to RawArtifact."""
-        # Extract attendees
+    async def _store_event(self, event: dict) -> str:
+        """Store calendar event as JSON in canonical storage."""
         attendees = []
         for attendee in event.get('attendees', []):
             attendees.append({
@@ -228,20 +257,22 @@ class CalendarSyncService:
                 'organizer': attendee.get('organizer', False)
             })
 
-        # Build content from event details
         content = f"Event: {event.get('summary', 'No title')}\n"
         if event.get('description'):
             content += f"\nDescription:\n{event['description']}\n"
         if event.get('location'):
             content += f"\nLocation: {event['location']}\n"
 
-        return RawArtifact(
-            user_id=self.user_id,
-            source_type='google_calendar',
-            source_id=event['id'],
-            content_type='calendar_event',
-            raw_content=content,
-            metadata={
+        raw_data = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'RawCalendarEvent',
+            '@id': create_urn('raw-calendar', event['id']),
+            'user_id': self.user_id,
+            'source_type': 'google_calendar',
+            'source_id': event['id'],
+            'content_type': 'calendar_event',
+            'raw_content': content,
+            'metadata': {
                 'summary': event.get('summary'),
                 'description': event.get('description'),
                 'location': event.get('location'),
@@ -249,112 +280,129 @@ class CalendarSyncService:
                 'end': event.get('end'),
                 'attendees': attendees,
                 'organizer': event.get('organizer'),
-                'recurring_event_id': event.get('recurringEventId'),
                 'status': event.get('status'),
+                'recurring_event_id': event.get('recurringEventId'),
                 'html_link': event.get('htmlLink'),
-                'conference_data': event.get('conferenceData'),
             },
-            fetched_at=datetime.utcnow(),
-            status='pending'
+            'fetched_at': datetime.utcnow().isoformat(),
+            'status': 'pending'
+        }
+
+        path = f"users/{self.user_id}/raw/calendar/{event['id']}.json"
+        await self.storage.write_raw_data(
+            self.user_id,
+            'calendar',
+            event['id'],
+            raw_data
         )
 
-    async def list_calendars(self) -> List[dict]:
-        """List all calendars accessible to user."""
-        results = self.service.calendarList().list().execute()
-        return results.get('items', [])
+        return path
 
-    async def sync_all_calendars(self) -> List[RawArtifact]:
+    async def sync_all_calendars(self) -> List[str]:
         """Sync events from all calendars."""
-        calendars = await self.list_calendars()
-        all_artifacts = []
+        calendars = self.service.calendarList().list().execute()
+        all_paths = []
 
-        for cal in calendars:
-            artifacts, _ = await self.sync_events(calendar_id=cal['id'])
-            all_artifacts.extend(artifacts)
+        for calendar in calendars.get('items', []):
+            paths, _ = await self.sync_events(calendar_id=calendar['id'])
+            all_paths.extend(paths)
 
-        return all_artifacts
+        return all_paths
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create Calendar sync service that fetches events and stores as JSON files.
+
+1. Read existing code:
+   - backend/integrations/google/auth.py
+   - backend/storage/interface.py
+   - backend/memory/schemas/base.py
+
+2. Create backend/integrations/google/calendar.py with:
+   - CalendarSyncService class
+   - sync_events() - fetch and store events as JSON
+   - _store_event() - convert event to JSON and write to storage
+   - sync_all_calendars() - sync from all user calendars
+   - Write JSON files to users/{user_id}/raw/calendar/{event_id}.json
 
 3. Add tests in tests/integrations/test_calendar.py
 
-4. Commit: "Add Calendar sync service"
+4. Commit: "Add Calendar sync service with canonical storage"
 ```
 
 ---
 
 ### Agent 3: Contacts Sync Service
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Fetch contacts and store as JSON files in canonical storage
 
-Create Contacts sync service that fetches contacts and stores as RawArtifacts.
+**Files:**
+- `backend/integrations/google/contacts.py` (NEW)
 
-1. Read existing code:
-   - backend/integrations/google/auth.py
-   - backend/db/models/raw_artifact.py
-
-2. Create backend/integrations/google/contacts.py:
-
+**Deliverables:**
+```python
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 
-from backend.db.models import RawArtifact
+from backend.storage.interface import StorageService, get_storage_service
+from backend.memory.schemas.base import create_urn
 
 class ContactsSyncService:
-    """Sync Google Contacts to RawArtifacts."""
+    """Sync Google Contacts to canonical storage as JSON files."""
 
     def __init__(self, user_id: str, credentials: Credentials):
         self.user_id = user_id
         self.service = build('people', 'v1', credentials=credentials)
+        self.storage: StorageService = get_storage_service()
 
     async def sync_contacts(
         self,
         page_size: int = 100,
         page_token: Optional[str] = None
-    ) -> tuple[List[RawArtifact], Optional[str]]:
+    ) -> tuple[List[str], Optional[str]]:
         """
-        Fetch contacts and convert to RawArtifacts.
-        Returns (artifacts, next_page_token)
+        Fetch contacts and store as JSON files.
+        Returns (list of storage paths, next_page_token)
         """
         results = self.service.people().connections().list(
             resourceName='people/me',
             pageSize=page_size,
             pageToken=page_token,
-            personFields='names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,photos,relations,memberships'
+            personFields='names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations,photos'
         ).execute()
 
         connections = results.get('connections', [])
         next_token = results.get('nextPageToken')
 
-        artifacts = []
+        paths = []
         for person in connections:
-            artifact = self._person_to_artifact(person)
-            artifacts.append(artifact)
+            path = await self._store_contact(person)
+            paths.append(path)
 
-        return artifacts, next_token
+        return paths, next_token
 
-    def _person_to_artifact(self, person: dict) -> RawArtifact:
-        """Convert a Google Contact to RawArtifact."""
-        # Extract primary name
+    async def _store_contact(self, person: dict) -> str:
+        """Store contact as JSON in canonical storage."""
         names = person.get('names', [{}])
         primary_name = names[0] if names else {}
         display_name = primary_name.get('displayName', 'Unknown')
 
-        # Extract emails
         emails = [
             {'email': e.get('value'), 'type': e.get('type')}
             for e in person.get('emailAddresses', [])
         ]
 
-        # Extract phones
         phones = [
             {'number': p.get('value'), 'type': p.get('type')}
             for p in person.get('phoneNumbers', [])
         ]
 
-        # Extract organizations
         orgs = [
             {
                 'name': o.get('name'),
@@ -364,7 +412,6 @@ class ContactsSyncService:
             for o in person.get('organizations', [])
         ]
 
-        # Build content
         content = f"Contact: {display_name}\n"
         if emails:
             content += f"Email: {emails[0]['email']}\n"
@@ -373,13 +420,19 @@ class ContactsSyncService:
             if orgs[0].get('title'):
                 content += f"Title: {orgs[0]['title']}\n"
 
-        return RawArtifact(
-            user_id=self.user_id,
-            source_type='google_contacts',
-            source_id=person.get('resourceName'),
-            content_type='contact',
-            raw_content=content,
-            metadata={
+        resource_name = person.get('resourceName', '')
+        contact_id = resource_name.replace('people/', '') if resource_name else str(hash(display_name))
+
+        raw_data = {
+            '@context': 'https://continuum.dev/schema/v1',
+            '@type': 'RawContact',
+            '@id': create_urn('raw-contact', contact_id),
+            'user_id': self.user_id,
+            'source_type': 'google_contacts',
+            'source_id': resource_name,
+            'content_type': 'contact',
+            'raw_content': content,
+            'metadata': {
                 'display_name': display_name,
                 'given_name': primary_name.get('givenName'),
                 'family_name': primary_name.get('familyName'),
@@ -392,54 +445,79 @@ class ContactsSyncService:
                 'relations': person.get('relations', []),
                 'photo_url': person.get('photos', [{}])[0].get('url') if person.get('photos') else None,
             },
-            fetched_at=datetime.utcnow(),
-            status='pending'
+            'fetched_at': datetime.utcnow().isoformat(),
+            'status': 'pending'
+        }
+
+        path = f"users/{self.user_id}/raw/contact/{contact_id}.json"
+        await self.storage.write_raw_data(
+            self.user_id,
+            'contact',
+            contact_id,
+            raw_data
         )
 
-    async def sync_all(self) -> List[RawArtifact]:
+        return path
+
+    async def sync_all(self) -> List[str]:
         """Sync all contacts with pagination."""
-        all_artifacts = []
+        all_paths = []
         page_token = None
 
         while True:
-            artifacts, page_token = await self.sync_contacts(page_token=page_token)
-            all_artifacts.extend(artifacts)
+            paths, page_token = await self.sync_contacts(page_token=page_token)
+            all_paths.extend(paths)
             if not page_token:
                 break
 
-        return all_artifacts
+        return all_paths
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create Contacts sync service that fetches contacts and stores as JSON files.
+
+1. Read existing code:
+   - backend/integrations/google/auth.py
+   - backend/storage/interface.py
+   - backend/memory/schemas/base.py
+
+2. Create backend/integrations/google/contacts.py with:
+   - ContactsSyncService class
+   - sync_contacts() - fetch and store contacts as JSON
+   - _store_contact() - convert contact to JSON and write to storage
+   - sync_all() - paginate through all contacts
+   - Write JSON files to users/{user_id}/raw/contact/{contact_id}.json
 
 3. Add tests in tests/integrations/test_contacts.py
 
-4. Commit: "Add Contacts sync service"
+4. Commit: "Add Contacts sync service with canonical storage"
 ```
 
 ---
 
 ### Agent 4: Background Sync Worker
 
-```
-Working in: /Users/donnadieu/Repos/continuum
-Branch: epic/cognitive-memory
+**Scope:** Background worker that orchestrates sync and triggers extraction
 
-Create background job runner for sync operations.
+**Files:**
+- `backend/services/sync_worker.py` (NEW)
+- `backend/api/v1/sync.py` (NEW)
 
-1. Read existing code:
-   - backend/integrations/google/*.py (sync services)
-   - backend/db/repositories/ (data access patterns)
-
-2. Create backend/services/sync_worker.py:
-
-from typing import Optional
+**Deliverables:**
+```python
+from typing import Optional, Dict, Any, List
 from datetime import datetime
 from uuid import UUID
 import asyncio
 import logging
 
-from backend.db.session import get_session
-from backend.db.models import DataSource, RawArtifact, User
-from backend.db.repositories.data_source import DataSourceRepository
-from backend.db.repositories.raw_artifact import RawArtifactRepository
+from supabase import create_client, Client
+from backend.config import settings
+from backend.storage.interface import get_storage_service
 from backend.integrations.google.auth import GoogleAuthService
 from backend.integrations.google.gmail import GmailSyncService
 from backend.integrations.google.calendar import CalendarSyncService
@@ -452,66 +530,66 @@ class SyncWorker:
 
     def __init__(self):
         self.google_auth = GoogleAuthService()
+        self.storage = get_storage_service()
+        self.supabase: Client = create_client(
+            settings.supabase_url,
+            settings.supabase_service_key
+        )
 
-    async def sync_user_sources(self, user_id: UUID) -> dict:
+    async def sync_user_sources(self, user_id: str) -> Dict[str, Any]:
         """Sync all data sources for a user."""
-        async with get_session() as session:
-            repo = DataSourceRepository(session)
-            sources = await repo.get_by_user(user_id)
+        # Get active sources from Postgres
+        response = self.supabase.table('data_sources').select('*').eq(
+            'user_id', user_id
+        ).eq('is_active', True).execute()
 
-            results = {
-                'synced': [],
-                'failed': [],
-                'total_artifacts': 0
-            }
+        sources = response.data
 
-            for source in sources:
-                try:
-                    count = await self._sync_source(user_id, source)
-                    results['synced'].append(source.source_type)
-                    results['total_artifacts'] += count
+        results = {
+            'synced': [],
+            'failed': [],
+            'total_files': 0
+        }
 
-                    # Update last_sync
-                    await repo.update(source.id, {'last_synced_at': datetime.utcnow()})
+        for source in sources:
+            try:
+                paths = await self._sync_source(user_id, source)
+                results['synced'].append(source['source_type'])
+                results['total_files'] += len(paths)
 
-                except Exception as e:
-                    logger.error(f"Sync failed for {source.source_type}: {e}")
-                    results['failed'].append({
-                        'source': source.source_type,
-                        'error': str(e)
-                    })
+                # Update last_sync in Postgres
+                self.supabase.table('data_sources').update({
+                    'last_synced_at': datetime.utcnow().isoformat(),
+                    'sync_cursor': source.get('sync_cursor')
+                }).eq('id', source['id']).execute()
 
-            return results
+            except Exception as e:
+                logger.error(f"Sync failed for {source['source_type']}: {e}")
+                results['failed'].append({
+                    'source': source['source_type'],
+                    'error': str(e)
+                })
 
-    async def _sync_source(self, user_id: UUID, source: DataSource) -> int:
-        """Sync a single data source. Returns artifact count."""
-        credentials = self.google_auth.get_credentials(source.credentials_encrypted)
+        return results
 
-        if source.source_type == 'gmail':
-            service = GmailSyncService(str(user_id), credentials)
-            artifacts, _ = await service.sync_messages()
-        elif source.source_type == 'google_calendar':
-            service = CalendarSyncService(str(user_id), credentials)
-            artifacts, _ = await service.sync_events()
-        elif source.source_type == 'google_contacts':
-            service = ContactsSyncService(str(user_id), credentials)
-            artifacts, _ = await service.sync_contacts()
+    async def _sync_source(self, user_id: str, source: Dict) -> List[str]:
+        """Sync a single data source. Returns list of storage paths."""
+        credentials = self.google_auth.get_credentials(source['credentials_encrypted'])
+
+        if source['source_type'] == 'gmail':
+            service = GmailSyncService(user_id, credentials)
+            paths, _ = await service.sync_messages()
+        elif source['source_type'] == 'google_calendar':
+            service = CalendarSyncService(user_id, credentials)
+            paths, _ = await service.sync_events()
+        elif source['source_type'] == 'google_contacts':
+            service = ContactsSyncService(user_id, credentials)
+            paths, _ = await service.sync_contacts()
         else:
-            logger.warning(f"Unknown source type: {source.source_type}")
-            return 0
+            logger.warning(f"Unknown source type: {source['source_type']}")
+            return []
 
-        # Save artifacts
-        async with get_session() as session:
-            artifact_repo = RawArtifactRepository(session)
-            for artifact in artifacts:
-                # Check for duplicates by source_id
-                existing = await artifact_repo.get_by_source_id(
-                    user_id, source.source_type, artifact.source_id
-                )
-                if not existing:
-                    await artifact_repo.create(artifact)
-
-        return len(artifacts)
+        return paths
 
     async def run_continuous(self, interval_minutes: int = 30):
         """Run sync worker continuously."""
@@ -519,17 +597,17 @@ class SyncWorker:
 
         while True:
             try:
-                async with get_session() as session:
-                    # Get all users with connected sources
-                    users = await session.execute(
-                        "SELECT DISTINCT user_id FROM data_sources WHERE is_active = true"
-                    )
-                    user_ids = [row[0] for row in users]
+                # Get all users with connected sources
+                response = self.supabase.table('data_sources').select(
+                    'user_id'
+                ).eq('is_active', True).execute()
+                
+                user_ids = list(set(row['user_id'] for row in response.data))
 
                 for user_id in user_ids:
                     try:
                         results = await self.sync_user_sources(user_id)
-                        logger.info(f"User {user_id}: synced {results['total_artifacts']} artifacts")
+                        logger.info(f"User {user_id}: synced {results['total_files']} files")
                     except Exception as e:
                         logger.error(f"Failed to sync user {user_id}: {e}")
 
@@ -546,14 +624,85 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+```
 
-3. Create backend/api/v1/sync.py with endpoints:
-   - POST /api/v1/sync/trigger - trigger manual sync
-   - GET /api/v1/sync/status - get sync status
+**API Endpoints:**
+```python
+# backend/api/v1/sync.py
+from fastapi import APIRouter, Depends, BackgroundTasks
+from backend.auth.dependencies import get_current_user
+from backend.services.sync_worker import SyncWorker
 
-4. Add RawArtifactRepository if not exists
+router = APIRouter(prefix="/sync", tags=["sync"])
 
-5. Commit: "Add background sync worker"
+@router.post("/trigger")
+async def trigger_sync(
+    background_tasks: BackgroundTasks,
+    user = Depends(get_current_user)
+):
+    """Trigger manual sync for current user."""
+    worker = SyncWorker()
+    background_tasks.add_task(worker.sync_user_sources, user.id)
+    return {"status": "sync_started"}
+
+@router.get("/status")
+async def get_sync_status(user = Depends(get_current_user)):
+    """Get sync status for current user."""
+    # Query data_sources table for status
+    pass
+```
+
+**Task Prompt:**
+```
+Working in worktree: ../epic-cognitive-memory/
+Branch: epic/cognitive-memory
+
+Create background sync worker for orchestrating data synchronization.
+
+1. Read existing code:
+   - backend/integrations/google/*.py (sync services)
+   - backend/storage/interface.py (storage service)
+   - backend/config.py (Supabase settings)
+
+2. Create backend/services/sync_worker.py with:
+   - SyncWorker class
+   - sync_user_sources() - sync all sources for a user
+   - _sync_source() - sync individual source type
+   - run_continuous() - continuous background sync
+   - Uses Supabase Postgres for sync state (data_sources table)
+   - Writes raw data to canonical storage
+
+3. Create backend/api/v1/sync.py with:
+   - POST /sync/trigger - trigger manual sync
+   - GET /sync/status - get sync status
+
+4. Commit: "Add background sync worker with canonical storage"
+```
+
+---
+
+## Database Schema (Supabase Postgres)
+
+The sync state tracking stays in Supabase Postgres:
+
+```sql
+-- Data source tracking (sync metadata, NOT memory data)
+CREATE TABLE data_sources (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES auth.users NOT NULL,
+    source_type TEXT NOT NULL,  -- gmail, google_calendar, google_contacts
+    credentials_encrypted TEXT,
+    last_synced_at TIMESTAMPTZ,
+    sync_cursor TEXT,  -- history ID or page token
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- RLS
+ALTER TABLE data_sources ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Users access own sources" ON data_sources
+    FOR ALL USING (auth.uid() = user_id);
 ```
 
 ---
@@ -565,15 +714,21 @@ After all 4 agents complete:
 ```bash
 cd ../epic-cognitive-memory
 
+# Verify files created
+ls backend/integrations/google/
+# Should see: gmail.py, calendar.py, contacts.py
+
+ls backend/services/
+# Should see: sync_worker.py
+
 # Test sync services
 uv run pytest tests/integrations/
 
-# Test manual sync
+# Test storage writes
 uv run python -c "
-from backend.services.sync_worker import SyncWorker
-import asyncio
-worker = SyncWorker()
-# Test with a user ID
+from backend.storage import get_storage_service
+storage = get_storage_service()
+print('Storage service connected')
 "
 
 # Merge and continue to Week 5-6
