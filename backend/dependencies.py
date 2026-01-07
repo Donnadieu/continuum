@@ -5,7 +5,6 @@ from typing import Annotated, AsyncGenerator
 import structlog
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import create_client, Client
 
@@ -58,22 +57,20 @@ async def get_current_user(
 
         supabase_user = user_response.user
 
-        # Get or create user in our database
-        result = await db.execute(
-            select(User).where(User.id == supabase_user.id)
-        )
-        user = result.scalar_one_or_none()
+        # Get or create user in our database using repository
+        from backend.db.repositories import UserRepository
+
+        user_repo = UserRepository(db)
+        user = await user_repo.get_by_id(supabase_user.id)
 
         if user is None:
             # Create new user record
-            user = User(
-                id=supabase_user.id,
+            user = await user_repo.create_user(
+                user_id=supabase_user.id,
                 email=supabase_user.email,
                 display_name=supabase_user.user_metadata.get("full_name"),
             )
-            db.add(user)
             await db.commit()
-            await db.refresh(user)
             logger.info("Created new user", user_id=str(user.id), email=user.email)
 
         return user

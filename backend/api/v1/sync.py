@@ -4,7 +4,6 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.sync import (
@@ -15,7 +14,6 @@ from backend.api.v1.schemas.sync import (
     SyncTriggerResponse,
 )
 from backend.core.enums import DataSourceType
-from backend.db.models.data_source import DataSource
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
@@ -121,11 +119,12 @@ async def get_sync_status(
     Returns the current sync state for each of the user's connected data
     sources, including when they were last synced and any error messages.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
     # Query all data sources for the user
-    result = await db.execute(
-        select(DataSource).where(DataSource.user_id == current_user.id)
-    )
-    data_sources = result.scalars().all()
+    data_sources = await repo.get_all_for_user(current_user.id)
 
     # Build response
     sources = []

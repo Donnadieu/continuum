@@ -8,7 +8,6 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.common import DeleteResponse, PaginationMetadata
@@ -84,11 +83,12 @@ async def list_integrations(
 
     Returns paginated results with metadata about total items and pages.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
     # Get total count
-    count_result = await db.execute(
-        select(func.count(DataSource.id)).where(DataSource.user_id == current_user.id)
-    )
-    total = count_result.scalar_one()
+    total = await repo.count(current_user.id)
 
     # Calculate pagination
     offset = (page - 1) * page_size
@@ -96,14 +96,7 @@ async def list_integrations(
     has_more = page < total_pages
 
     # Get paginated results
-    result = await db.execute(
-        select(DataSource)
-        .where(DataSource.user_id == current_user.id)
-        .order_by(DataSource.created_at.desc())
-        .offset(offset)
-        .limit(page_size)
-    )
-    sources = result.scalars().all()
+    sources = await repo.get_by_user(current_user.id, limit=page_size, offset=offset)
 
     items = [
         DataSourceResponse(
@@ -186,35 +179,30 @@ async def google_oauth_callback(
         # Encrypt credentials for storage
         encrypted_creds = auth_service.encrypt_credentials(credentials)
 
-        # Create data source records for each service
+        # Create data source records for each service using repository
+        from backend.db.repositories import DataSourceRepository
+
+        repo = DataSourceRepository(db)
+
         for service in services:
             source_type = SCOPE_TO_SOURCE_TYPE.get(service)
             if not source_type:
                 continue
 
             # Check if source already exists
-            result = await db.execute(
-                select(DataSource).where(
-                    DataSource.user_id == state_user_id,
-                    DataSource.source_type == source_type,
-                )
-            )
-            existing = result.scalar_one_or_none()
+            existing = await repo.get_by_type(state_user_id, source_type)
 
             if existing:
                 # Update existing source
-                existing.credentials_encrypted = encrypted_creds
-                existing.sync_status = "pending"
-                existing.sync_error = None
+                await repo.update_credentials(existing, encrypted_creds)
             else:
                 # Create new source
-                data_source = DataSource(
+                await repo.create_data_source(
                     user_id=state_user_id,
                     source_type=source_type,
                     credentials_encrypted=encrypted_creds,
                     sync_status="pending",
                 )
-                db.add(data_source)
 
         await db.commit()
 
@@ -260,33 +248,26 @@ async def import_linkedin_data(
 
     Users can paste their LinkedIn profile information or exported connections.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
     source_type = "linkedin_import"
 
     # Check if source already exists
-    result = await db.execute(
-        select(DataSource).where(
-            DataSource.user_id == current_user.id,
-            DataSource.source_type == source_type,
-        )
-    )
-    existing = result.scalar_one_or_none()
+    existing = await repo.get_by_type(current_user.id, source_type)
 
     if existing:
         # Update existing source
-        existing.sync_status = "completed"
-        existing.sync_error = None
-        data_source = existing
+        data_source = await repo.mark_sync_complete(existing)
     else:
         # Create new source
-        data_source = DataSource(
+        data_source = await repo.create_data_source(
             user_id=current_user.id,
             source_type=source_type,
             sync_status="completed",
         )
-        db.add(data_source)
 
     await db.commit()
-    await db.refresh(data_source)
 
     # TODO: Parse and store the LinkedIn content as RawArtifact
     logger.info(
@@ -316,33 +297,26 @@ async def add_manual_notes(
 
     Users can add personal notes, context, or any text information.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
     source_type = "manual_notes"
 
     # Check if source already exists
-    result = await db.execute(
-        select(DataSource).where(
-            DataSource.user_id == current_user.id,
-            DataSource.source_type == source_type,
-        )
-    )
-    existing = result.scalar_one_or_none()
+    existing = await repo.get_by_type(current_user.id, source_type)
 
     if existing:
         # Update existing source
-        existing.sync_status = "completed"
-        existing.sync_error = None
-        data_source = existing
+        data_source = await repo.mark_sync_complete(existing)
     else:
         # Create new source
-        data_source = DataSource(
+        data_source = await repo.create_data_source(
             user_id=current_user.id,
             source_type=source_type,
             sync_status="completed",
         )
-        db.add(data_source)
 
     await db.commit()
-    await db.refresh(data_source)
 
     # TODO: Store the content as RawArtifact for processing
     logger.info(
