@@ -38,6 +38,8 @@ dependencies = [
     "structlog>=24.1.0",
     "tenacity>=8.2.0",
     "greenlet>=3.3.0",
+    # Graph database
+    "neo4j>=5.14.0",
 ]
 
 [project.optional-dependencies]

@@ -1,7 +1,7 @@
 """Application configuration using Pydantic Settings."""
 
 from functools import lru_cache
-from typing import List
+from typing import List, Optional
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -71,6 +71,30 @@ class Settings(BaseSettings):
     # Frontend
     frontend_url: str = "http://localhost:5000"
     cors_origins: List[str] = ["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]
+
+    # Storage
+    storage_provider: str = Field(
+        default="supabase",
+        description="Storage provider for canonical JSON files: 'supabase' or 's3'"
+    )
+    storage_bucket: str = Field(
+        default="canonical",
+        description="Storage bucket name for canonical JSON files"
+    )
+
+    # Neo4j Graph Database
+    neo4j_uri: Optional[str] = Field(
+        default=None,
+        description="Neo4j connection URI (bolt:// or neo4j://)"
+    )
+    neo4j_username: str = Field(
+        default="neo4j",
+        description="Neo4j database username"
+    )
+    neo4j_password: Optional[str] = Field(
+        default=None,
+        description="Neo4j database password"
+    )
 
     @field_validator("cors_origins", mode="before")
     @classmethod
