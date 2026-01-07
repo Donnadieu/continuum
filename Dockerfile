@@ -16,8 +16,8 @@ RUN apt-get update && apt-get install -y \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy Python dependencies
-COPY pyproject.toml ./
+# Copy Python dependencies and readme (required by pyproject.toml)
+COPY pyproject.toml README.md ./
 
 # Install uv for fast dependency installation
 RUN pip install --no-cache-dir uv
@@ -35,16 +35,16 @@ WORKDIR /build
 # Copy package files
 COPY package.json package-lock.json* ./
 
-# Install dependencies
-RUN npm ci --only=production && npm cache clean --force
+# Install all dependencies (including devDependencies for build)
+RUN npm ci && npm cache clean --force
 
-# Copy frontend source
+# Copy frontend source (index.html is inside frontend/)
 COPY frontend/ ./frontend/
-COPY index.html ./
-COPY vite.config.ts* ./
-COPY tsconfig.json* ./
-COPY tailwind.config.js* ./
-COPY postcss.config.js* ./
+COPY vite.config.ts ./
+COPY tsconfig.json ./
+COPY tailwind.config.ts ./
+COPY postcss.config.js ./
+COPY components.json ./
 
 # Build frontend
 RUN npm run build
@@ -74,8 +74,8 @@ COPY --from=backend-builder /usr/local/bin /usr/local/bin
 COPY backend/ ./backend/
 COPY pyproject.toml ./
 
-# Copy frontend build
-COPY --from=frontend-builder /build/dist ./frontend/dist
+# Copy frontend build (vite outputs to dist/public)
+COPY --from=frontend-builder /build/dist/public ./static
 
 # Copy environment example (for reference)
 COPY .env.example ./
