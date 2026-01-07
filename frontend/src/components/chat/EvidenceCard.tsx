@@ -37,7 +37,7 @@ export function EvidenceCard({ evidence, onClose }: EvidenceCardProps) {
           <FileText className="w-4 h-4 text-primary" />
           Source Evidence
         </h3>
-        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose}>
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close evidence panel">
           <X className="w-4 h-4" />
         </Button>
       </div>
@@ -116,7 +116,7 @@ export function EvidenceCard({ evidence, onClose }: EvidenceCardProps) {
           </div>
 
           {/* Action Button */}
-          <Button variant="outline" size="sm" className="w-full gap-2 text-xs">
+          <Button variant="outline" size="sm" className="w-full gap-2 text-xs" aria-label="View full source">
             <ExternalLink className="w-3 h-3" />
             View Full Source
           </Button>

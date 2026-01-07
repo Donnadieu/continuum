@@ -44,6 +44,7 @@ export function ChatInput({
           size="icon"
           className="mb-1 shrink-0 text-muted-foreground hover:text-foreground"
           disabled={disabled}
+          aria-label="Attach file"
         >
           <Paperclip className="w-4 h-4" />
         </Button>
@@ -65,6 +66,7 @@ export function ChatInput({
           size="icon"
           className="mb-1 shrink-0 text-muted-foreground hover:text-foreground"
           disabled={disabled}
+          aria-label="Voice input"
         >
           <Mic className="w-4 h-4" />
         </Button>
@@ -75,6 +77,7 @@ export function ChatInput({
           size="icon"
           disabled={!input.trim() || disabled}
           className="mb-1 shrink-0"
+          aria-label="Send message"
         >
           <ArrowRight className="w-4 h-4" />
         </Button>

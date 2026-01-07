@@ -19,7 +19,7 @@ export function CitationPanel({ citation, onClose }: CitationPanelProps) {
           <FileText className="w-4 h-4 text-primary" />
           Source Provenance
         </h3>
-        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose}>
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close citation panel">
           <X className="w-4 h-4" />
         </Button>
       </div>
@@ -65,7 +65,7 @@ export function CitationPanel({ citation, onClose }: CitationPanelProps) {
               </div>
 
               {citation.source.externalId && (
-                <Button variant="outline" size="sm" className="w-full mt-4 gap-2 text-xs">
+                <Button variant="outline" size="sm" className="w-full mt-4 gap-2 text-xs" aria-label={`Open in ${citation.source.type}`}>
                   <ExternalLink className="w-3 h-3" />
                   Open in {citation.source.type}
                 </Button>
