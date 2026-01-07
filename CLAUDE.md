@@ -32,8 +32,15 @@ continuum/
 │   │   ├── models/         # SQLAlchemy models
 │   │   └── repositories/   # Data access layer
 │   ├── agents/             # AI agents for ingestion, retrieval
-│   └── integrations/       # External APIs (Google, etc.)
-├── frontend/               # React app
+│   ├── integrations/       # External APIs (Google, etc.)
+│   ├── memory/             # Cognitive memory layer
+│   │   └── schemas/        # JSON-LD canonical record schemas
+│   ├── graph/              # Neo4j knowledge graph integration
+│   ├── storage/            # Storage abstraction (Supabase/S3)
+│   ├── services/           # Business logic services
+│   ├── middleware/         # Security headers, rate limiting
+│   └── workers/            # Background task workers
+├── frontend/               # React + Vite app
 │   └── src/
 │       ├── components/     # UI components (shadcn/ui)
 │       ├── hooks/          # React hooks (useAuth, useQuery)
@@ -132,7 +139,7 @@ POST   /api/v1/onboarding/complete  # Mark onboarding complete
 
 ### Sync
 ```
-POST   /api/v1/sync/trigger  # Trigger manual sync
+POST   /api/v1/sync          # Trigger manual sync
 GET    /api/v1/sync/status   # Get sync status
 ```
 
@@ -231,13 +238,13 @@ Cognitive memory layer implementing JSON-LD canonical records per Technical Spec
   - Storage path generation for S3/Supabase
 
 - **Record Types**
-  - `ClaimRecord` - Factual claims with confidence scores
+  - `ClaimRecord` - Factual claims with confidence scores and verification status
   - `EvidenceRecord` - Source evidence backing claims
-  - `NarrativeRecord` - Generated summaries and insights
-  - `PreferenceRecord` - User preferences and settings
-  - `DecisionRecord` - Decision history with reasoning
-  - `ReasoningRecord` - Thought processes and inferences
-  - `SemanticRecord` - Semantic relationships
+  - `PreferenceRecord` / `CoreValueRecord` - User preferences and core values
+  - `SemanticKnowledgeRecord` / `KnowledgeDomainRecord` - Semantic knowledge and domains
+  - `AutobiographicalNarrativeRecord` / `NarrativeChapterRecord` - Generated narratives
+  - `ReasoningPatternRecord` / `CommunicationProfileRecord` - Reasoning and communication patterns
+  - `DecisionRecord` / `DecisionPatternRecord` - Decision history and patterns
 
 All records follow JSON-LD structure with @context, @type, @id fields and support user isolation via RLS.
 

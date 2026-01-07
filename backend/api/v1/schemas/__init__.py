@@ -17,6 +17,7 @@ from backend.api.v1.schemas.common import (
 from backend.api.v1.schemas.entities import (
     EntityAliasResponse,
     EntityBrief,
+    EntityListResponse,
     EntityResponse,
     RelationshipResponse,
 )
@@ -40,6 +41,7 @@ __all__ = [
     # Entities
     "EntityResponse",
     "EntityBrief",
+    "EntityListResponse",
     "EntityAliasResponse",
     "RelationshipResponse",
     # Evidence

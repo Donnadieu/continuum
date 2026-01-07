@@ -118,10 +118,14 @@ continuum/
 |----------|-------------|
 | `GET /health` | Health check |
 | `GET /api/v1/auth/me` | Get current user |
+| `POST /api/v1/auth/logout` | Logout current user |
+| `GET /api/v1/integrations` | List connected data sources |
 | `GET /api/v1/integrations/google/auth-url` | Start Google OAuth |
 | `POST /api/v1/chat` | Chat with evidence-backed responses |
 | `GET /api/v1/entities` | List extracted entities |
 | `GET /api/v1/entities/{id}/evidence` | Get evidence for an entity |
+| `POST /api/v1/sync` | Trigger manual sync |
+| `GET /api/v1/sync/status` | Get sync status |
 
 ## Architecture
 
@@ -191,7 +195,7 @@ uv run mypy backend
 - [ ] Phase 3: Entity System (extraction, resolution, evidence)
 - [ ] Phase 4: Relationships & Search (inference, vector search)
 - [ ] Phase 5: Conversational Interface (chat with provenance)
-- [ ] Phase 6: Demo Frontend (React/Next.js UI)
+- [ ] Phase 6: Demo Frontend (React + Vite UI)
 
 ## License
 

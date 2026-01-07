@@ -6,6 +6,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.entities import (
     EntityListResponse,
     EntityResponse,
@@ -34,12 +35,19 @@ async def list_entities(
     data sources.
     """
     # TODO: Implement with database query
+    total = 0
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
     return EntityListResponse(
         items=[],
-        total=0,
-        page=page,
-        page_size=page_size,
-        has_more=False,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
     )
 
 

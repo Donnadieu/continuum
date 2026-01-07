@@ -61,9 +61,22 @@ def create_app() -> FastAPI:
     )
 
     # 3. CORS (innermost - processes requests first)
+    # Uses effective_cors_origins which respects production settings
+    cors_origins = settings.effective_cors_origins
+
+    # Warn if production environment uses wildcard CORS patterns
+    if settings.is_production:
+        wildcard_origins = [o for o in cors_origins if "*" in o]
+        if wildcard_origins:
+            logger.warning(
+                "Production CORS configuration contains wildcard patterns",
+                wildcard_origins=wildcard_origins,
+                recommendation="Set CORS_ORIGINS_PRODUCTION to explicit domains",
+            )
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
