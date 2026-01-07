@@ -4,14 +4,16 @@ import os
 from pathlib import Path
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from backend.api.router import api_router
 from backend.config import get_settings
-from backend.middleware.rate_limit import RateLimitMiddleware
+from backend.middleware.rate_limit import limiter
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 
 # Configure structured logging
@@ -53,12 +55,11 @@ def create_app() -> FastAPI:
     # 1. Security headers (outermost - adds headers to all responses)
     app.add_middleware(SecurityHeadersMiddleware, environment=settings.app_env)
 
-    # 2. Rate limiting (before CORS)
-    app.add_middleware(
-        RateLimitMiddleware,
-        requests_per_minute=60,
-        auth_requests_per_minute=120,
-    )
+    # 2. Rate limiting via slowapi
+    # Attach limiter to app state for use in route decorators
+    app.state.limiter = limiter
+    # Add rate limit exceeded exception handler
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
     # 3. CORS (innermost - processes requests first)
     # Uses effective_cors_origins which respects production settings

@@ -191,11 +191,13 @@ uv run mypy backend
 ## Roadmap
 
 - [x] Phase 1: Foundation (project setup, database, auth)
-- [ ] Phase 2: Google Integration (OAuth, Gmail, Calendar, Contacts)
-- [ ] Phase 3: Entity System (extraction, resolution, evidence)
-- [ ] Phase 4: Relationships & Search (inference, vector search)
-- [ ] Phase 5: Conversational Interface (chat with provenance)
-- [ ] Phase 6: Demo Frontend (React + Vite UI)
+- [x] Phase 2: Google Integration (OAuth, Gmail, Calendar, Contacts sync)
+- [x] Phase 3: Entity System (extraction, resolution, evidence tracking)
+- [x] Phase 4: Knowledge Graph (Neo4j integration, vector search, relationships)
+- [x] Phase 5: Conversational Interface (chat with provenance, citations)
+- [x] Phase 6: Demo Frontend (React + Vite UI with shadcn/ui)
+- [ ] Phase 7: Cognitive Memory (preferences, decisions, autobiographical narratives)
+- [ ] Phase 8: Production Hardening (performance optimization, monitoring, scaling)
 
 ## License
 

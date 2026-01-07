@@ -4,7 +4,7 @@ from typing import Annotated, List, Optional
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from backend.api.v1.schemas.chat import (
     ChatRequest,
@@ -14,14 +14,17 @@ from backend.api.v1.schemas.chat import (
 from backend.api.v1.schemas.common import DeleteResponse
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
+from backend.middleware.rate_limit import limiter, RateLimitConfig
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 
 @router.post("", response_model=ChatResponse)
+@limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
 async def send_message(
-    request: ChatRequest,
+    request_obj: Request,
+    chat_request: ChatRequest,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ChatResponse:
     """

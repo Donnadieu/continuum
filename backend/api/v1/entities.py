@@ -99,14 +99,14 @@ async def get_entity_relationships(
     return []
 
 
-@router.post("/{entity_id}/merge")
+@router.post("/{entity_id}/merges")
 async def merge_entities(
     entity_id: UUID,
     merge_with: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EntityResponse:
     """
-    Merge two entities into one.
+    Create a merge operation to combine two entities into one.
 
     Use this when two entities represent the same real-world person/org.
     The entity specified by merge_with will be merged into entity_id.

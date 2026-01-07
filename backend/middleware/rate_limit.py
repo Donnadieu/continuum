@@ -1,120 +1,131 @@
-"""Rate limiting middleware for FastAPI."""
+"""Rate limiting middleware using slowapi for FastAPI."""
 
-from collections import defaultdict
-from datetime import datetime, timedelta
-from typing import Callable
+from typing import Optional
 
 import structlog
-from fastapi import HTTPException, Request, Response, status
-from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi import Request
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from jose import jwt, JWTError
+
+from backend.config import get_settings
 
 logger = structlog.get_logger()
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
+def get_rate_limit_key(request: Request) -> str:
     """
-    Simple in-memory rate limiting middleware.
+    Get a rate limit key based on user identity.
 
-    This is suitable for development and small-scale deployments.
-    For production at scale, use Redis-based rate limiting (e.g., slowapi).
+    For authenticated requests: uses user ID from JWT token
+    For unauthenticated requests: uses client IP address
 
-    Configuration:
-    - Requests per minute per IP
-    - Separate limits for authenticated vs anonymous users
-    - Whitelist for health checks and static assets
+    This ensures:
+    - Authenticated users get higher limits tied to their identity
+    - Unauthenticated requests are limited by IP to prevent abuse
     """
+    # Try to extract user ID from JWT token
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]  # Remove "Bearer " prefix
+        try:
+            # Decode token without verification to get user ID
+            # (verification happens in the actual auth dependency)
+            # We just need the user ID for rate limiting key
+            payload = jwt.get_unverified_claims(token)
+            user_id = payload.get("sub")
+            if user_id:
+                return f"user:{user_id}"
+        except JWTError:
+            # Token is invalid, fall back to IP-based limiting
+            pass
+        except Exception as e:
+            logger.debug("Failed to extract user ID from token", error=str(e))
 
-    def __init__(
-        self,
-        app,
-        requests_per_minute: int = 60,
-        auth_requests_per_minute: int = 120,
-    ):
-        super().__init__(app)
-        self.requests_per_minute = requests_per_minute
-        self.auth_requests_per_minute = auth_requests_per_minute
+    # Fall back to IP address for unauthenticated requests
+    return f"ip:{get_remote_address(request)}"
 
-        # Store: {ip_address: [(timestamp, is_auth), ...]}
-        self._request_log: dict[str, list[tuple[datetime, bool]]] = defaultdict(list)
 
-        # Paths that bypass rate limiting
-        self._whitelist = {"/health", "/api/health", "/docs", "/redoc", "/openapi.json"}
+def is_authenticated(request: Request) -> bool:
+    """Check if request has a valid-looking authentication token."""
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return False
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        """Apply rate limiting to incoming requests."""
-        # Skip rate limiting for whitelisted paths
-        if request.url.path in self._whitelist:
-            return await call_next(request)
+    token = auth_header[7:]
+    try:
+        # Just verify it's a parseable JWT
+        jwt.get_unverified_claims(token)
+        return True
+    except (JWTError, Exception):
+        return False
 
-        # Skip rate limiting for static assets
-        if request.url.path.startswith("/assets/"):
-            return await call_next(request)
 
-        # Get client IP
-        client_ip = self._get_client_ip(request)
+# Create the limiter instance with custom key function
+limiter = Limiter(
+    key_func=get_rate_limit_key,
+    default_limits=["100/minute"],  # Default for authenticated users
+    storage_uri="memory://",  # In-memory storage (use redis:// for production scale)
+    strategy="fixed-window",
+)
 
-        # Check if authenticated
-        is_authenticated = self._is_authenticated(request)
 
-        # Get applicable limit
-        limit = self.auth_requests_per_minute if is_authenticated else self.requests_per_minute
+# Rate limit configurations for different endpoint types
+class RateLimitConfig:
+    """Configuration for rate limits across different endpoint types."""
 
-        # Clean old entries and check limit
-        now = datetime.utcnow()
-        cutoff = now - timedelta(minutes=1)
+    # Default limits
+    AUTHENTICATED_DEFAULT = "100/minute"
+    UNAUTHENTICATED_DEFAULT = "20/minute"
 
-        # Clean entries older than 1 minute
-        self._request_log[client_ip] = [
-            (ts, auth) for ts, auth in self._request_log[client_ip] if ts > cutoff
-        ]
+    # Endpoint-specific limits (stricter for expensive operations)
+    SYNC_ENDPOINTS = "10/minute"  # Expensive sync operations
+    CHAT_ENDPOINTS = "30/minute"  # LLM API calls
 
-        # Count requests in the last minute
-        recent_requests = len(self._request_log[client_ip])
+    # Very restrictive for auth-related endpoints
+    AUTH_ENDPOINTS = "10/minute"
 
-        if recent_requests >= limit:
-            logger.warning(
-                "Rate limit exceeded",
-                client_ip=client_ip,
-                path=request.url.path,
-                requests=recent_requests,
-                limit=limit,
-                authenticated=is_authenticated,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Rate limit exceeded. Maximum {limit} requests per minute.",
-                headers={"Retry-After": "60"},
-            )
 
-        # Log this request
-        self._request_log[client_ip].append((now, is_authenticated))
+def get_dynamic_limit(request: Request) -> str:
+    """
+    Get dynamic rate limit based on authentication status and endpoint.
 
-        # Process request
-        response = await call_next(request)
+    This function is used as a callable limit that adjusts based on:
+    1. Whether the user is authenticated
+    2. Which endpoint is being accessed
+    """
+    path = request.url.path
 
-        # Add rate limit headers
-        response.headers["X-RateLimit-Limit"] = str(limit)
-        response.headers["X-RateLimit-Remaining"] = str(limit - recent_requests - 1)
-        response.headers["X-RateLimit-Reset"] = str(int((cutoff + timedelta(minutes=1)).timestamp()))
+    # Check for specific endpoint patterns
+    if "/api/v1/sync" in path:
+        return RateLimitConfig.SYNC_ENDPOINTS
+    if "/api/v1/chat" in path and request.method == "POST":
+        return RateLimitConfig.CHAT_ENDPOINTS
+    if "/api/v1/auth" in path:
+        return RateLimitConfig.AUTH_ENDPOINTS
 
-        return response
+    # Default limits based on authentication
+    if is_authenticated(request):
+        return RateLimitConfig.AUTHENTICATED_DEFAULT
+    return RateLimitConfig.UNAUTHENTICATED_DEFAULT
 
-    def _get_client_ip(self, request: Request) -> str:
-        """Extract client IP from request."""
-        # Check X-Forwarded-For header (for proxies)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
 
-        # Check X-Real-IP header
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip
+# Decorator shortcuts for applying rate limits to endpoints
+def sync_rate_limit():
+    """Rate limit decorator for sync endpoints (10/minute)."""
+    return limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
 
-        # Fall back to direct client
-        return request.client.host if request.client else "unknown"
 
-    def _is_authenticated(self, request: Request) -> bool:
-        """Check if request has authentication token."""
-        auth_header = request.headers.get("Authorization", "")
-        return auth_header.startswith("Bearer ")
+def chat_rate_limit():
+    """Rate limit decorator for chat endpoints (30/minute)."""
+    return limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
+
+
+def auth_rate_limit():
+    """Rate limit decorator for auth endpoints (10/minute)."""
+    return limiter.limit(RateLimitConfig.AUTH_ENDPOINTS)
+
+
+def default_rate_limit():
+    """Rate limit decorator using dynamic limits based on auth status."""
+    return limiter.limit(get_dynamic_limit)

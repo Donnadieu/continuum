@@ -44,13 +44,13 @@ async def get_onboarding_status(
     )
 
 
-@router.post("/complete", response_model=OnboardingCompleteResponse)
+@router.post("/completions", response_model=OnboardingCompleteResponse)
 async def complete_onboarding(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> OnboardingCompleteResponse:
     """
-    Mark onboarding as complete.
+    Create an onboarding completion record to mark onboarding as complete.
 
     Requires at least one data source to be connected.
     """

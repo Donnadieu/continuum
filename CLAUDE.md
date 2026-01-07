@@ -112,7 +112,7 @@ GET    /api/v1/entities                           # List entities
 GET    /api/v1/entities/{entity_id}               # Get entity details
 GET    /api/v1/entities/{entity_id}/evidence      # Get entity evidence
 GET    /api/v1/entities/{entity_id}/relationships # Get entity relationships
-POST   /api/v1/entities/{entity_id}/merge         # Merge duplicate entities
+POST   /api/v1/entities/{entity_id}/merges        # Merge duplicate entities
 PATCH  /api/v1/entities/{entity_id}               # Update entity
 ```
 
@@ -120,7 +120,7 @@ PATCH  /api/v1/entities/{entity_id}               # Update entity
 ```
 GET    /api/v1/evidence/{evidence_id}           # Get evidence by ID
 GET    /api/v1/evidence/artifact/{artifact_id}  # Get evidence for artifact
-POST   /api/v1/evidence/verify                  # Verify evidence claim
+POST   /api/v1/evidence/verifications           # Verify evidence claim
 ```
 
 ### Chat
@@ -133,14 +133,14 @@ DELETE /api/v1/chat/conversations/{id}           # Delete conversation
 
 ### Onboarding
 ```
-GET    /api/v1/onboarding/status    # Get onboarding status
-POST   /api/v1/onboarding/complete  # Mark onboarding complete
+GET    /api/v1/onboarding/status       # Get onboarding status
+POST   /api/v1/onboarding/completions  # Mark onboarding complete
 ```
 
 ### Sync
 ```
-POST   /api/v1/sync          # Trigger manual sync
-GET    /api/v1/sync/status   # Get sync status
+POST   /api/v1/sync         # Trigger manual sync (request body required)
+GET    /api/v1/sync/status  # Get sync status
 ```
 
 ## Key Patterns

@@ -1,0 +1,666 @@
+"""Tests for API endpoints including evidence and additional coverage."""
+
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.core.exceptions import AuthenticationError
+from backend.db.models.user import User
+from backend.main import app
+
+
+class TestEvidenceEndpoints:
+    """Tests for /api/v1/evidence endpoints."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return User(
+            id=uuid4(),
+            email="test@example.com",
+            display_name="Test User",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    @pytest.fixture
+    def evidence_id(self) -> UUID:
+        """Create a test evidence ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def artifact_id(self) -> UUID:
+        """Create a test artifact ID."""
+        return uuid4()
+
+    # GET /api/v1/evidence/{evidence_id}
+    def test_get_evidence_not_found(self, client, mock_user, evidence_id):
+        """Test getting non-existent evidence."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                f"/api/v1/evidence/{evidence_id}",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        # Currently returns 404 (not yet implemented)
+        assert response.status_code == 404
+        data = response.json()
+        assert "detail" in data
+        assert "not found" in data["detail"].lower()
+
+    def test_get_evidence_invalid_uuid(self, client, mock_user):
+        """Test getting evidence with invalid UUID."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                "/api/v1/evidence/not-a-uuid",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 422
+
+    def test_get_evidence_unauthorized(self, client, evidence_id):
+        """Test getting evidence without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.get(f"/api/v1/evidence/{evidence_id}")
+
+        assert response.status_code == 401
+
+    # GET /api/v1/evidence/artifact/{artifact_id}
+    def test_get_evidence_from_artifact_success(self, client, mock_user, artifact_id):
+        """Test getting evidence from artifact returns empty list."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                f"/api/v1/evidence/artifact/{artifact_id}",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, list)
+        assert len(data) == 0
+
+    def test_get_evidence_from_artifact_invalid_uuid(self, client, mock_user):
+        """Test getting evidence with invalid artifact UUID."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                "/api/v1/evidence/artifact/invalid-uuid",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 422
+
+    def test_get_evidence_from_artifact_unauthorized(self, client, artifact_id):
+        """Test getting artifact evidence without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.get(f"/api/v1/evidence/artifact/{artifact_id}")
+
+        assert response.status_code == 401
+
+    # POST /api/v1/evidence/verifications
+    def test_verify_claim_not_implemented(self, client, mock_user):
+        """Test claim verification returns not implemented."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                "/api/v1/evidence/verifications",
+                json={
+                    "claim": "John works at Acme Corp",
+                    "entity_ids": [str(uuid4())],
+                },
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 501
+        data = response.json()
+        assert "not yet implemented" in data["detail"].lower()
+
+    def test_verify_claim_empty_entities(self, client, mock_user):
+        """Test claim verification with empty entity list."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                "/api/v1/evidence/verifications",
+                json={"claim": "Some claim about something"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        # Should accept empty entity_ids (it has default_factory)
+        assert response.status_code == 501
+
+    def test_verify_claim_missing_claim_field(self, client, mock_user):
+        """Test verification request without claim field."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                "/api/v1/evidence/verifications",
+                json={"entity_ids": [str(uuid4())]},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 422
+
+    def test_verify_claim_unauthorized(self, client):
+        """Test claim verification without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.post(
+                "/api/v1/evidence/verifications",
+                json={"claim": "Test claim"},
+            )
+
+        assert response.status_code == 401
+
+
+class TestChatEndpoints:
+    """Tests for /api/v1/chat endpoints."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return User(
+            id=uuid4(),
+            email="test@example.com",
+            display_name="Test User",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    # POST /api/v1/chat
+    def test_chat_not_implemented(self, client, mock_user):
+        """Test sending a chat message returns not implemented."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                "/api/v1/chat",
+                json={"message": "Hello, how are you?"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        # Currently returns 501 (not yet implemented)
+        assert response.status_code == 501
+        data = response.json()
+        assert "not yet implemented" in data["detail"].lower()
+
+    def test_chat_missing_message(self, client, mock_user):
+        """Test chat without message field."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                "/api/v1/chat",
+                json={},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 422
+
+    def test_chat_unauthorized(self, client):
+        """Test chat without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.post(
+                "/api/v1/chat",
+                json={"message": "Hello"},
+            )
+
+        assert response.status_code == 401
+
+    # GET /api/v1/chat/conversations
+    def test_list_conversations_empty(self, client, mock_user):
+        """Test listing conversations returns empty list."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                "/api/v1/chat/conversations",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, list)
+        assert len(data) == 0
+
+    def test_list_conversations_unauthorized(self, client):
+        """Test listing conversations without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.get("/api/v1/chat/conversations")
+
+        assert response.status_code == 401
+
+    # GET /api/v1/chat/conversations/{conversation_id}
+    def test_get_conversation_not_found(self, client, mock_user):
+        """Test getting non-existent conversation."""
+        conversation_id = uuid4()
+
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                f"/api/v1/chat/conversations/{conversation_id}",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 404
+
+    def test_get_conversation_invalid_uuid(self, client, mock_user):
+        """Test getting conversation with invalid UUID."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                "/api/v1/chat/conversations/not-a-uuid",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 422
+
+    # DELETE /api/v1/chat/conversations/{conversation_id}
+    def test_delete_conversation_not_implemented(self, client, mock_user):
+        """Test deleting conversation returns not implemented."""
+        conversation_id = uuid4()
+
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.delete(
+                f"/api/v1/chat/conversations/{conversation_id}",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 501
+
+
+class TestOnboardingEndpoints:
+    """Tests for /api/v1/onboarding endpoints."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return User(
+            id=uuid4(),
+            email="test@example.com",
+            display_name="Test User",
+            onboarding_completed_at=None,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    # GET /api/v1/onboarding/status
+    def test_get_onboarding_status_incomplete(self, client, mock_user):
+        """Test getting onboarding status for incomplete user."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch("backend.api.v1.onboarding.get_db_session") as mock_get_db:
+                mock_session = AsyncMock()
+                mock_get_db.return_value = mock_session
+
+                with patch("backend.api.v1.onboarding.DataSourceRepository") as mock_ds:
+                    mock_ds_instance = MagicMock()
+                    mock_ds_instance.get_all_for_user = AsyncMock(return_value=[])
+                    mock_ds.return_value = mock_ds_instance
+
+                    with patch("backend.api.v1.onboarding.UserRepository") as mock_user_repo:
+                        mock_user_instance = MagicMock()
+                        mock_user_instance.is_onboarding_complete = AsyncMock(return_value=False)
+                        mock_user_repo.return_value = mock_user_instance
+
+                        response = client.get(
+                            "/api/v1/onboarding/status",
+                            headers={"Authorization": "Bearer test-token"},
+                        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "onboardingCompleted" in data
+        assert data["onboardingCompleted"] is False
+
+    def test_get_onboarding_status_unauthorized(self, client):
+        """Test getting onboarding status without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.get("/api/v1/onboarding/status")
+
+        assert response.status_code == 401
+
+    # POST /api/v1/onboarding/completions
+    def test_complete_onboarding_no_sources(self, client, mock_user):
+        """Test completing onboarding fails without data sources."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch("backend.api.v1.onboarding.get_db_session") as mock_get_db:
+                mock_session = AsyncMock()
+                mock_get_db.return_value = mock_session
+
+                with patch("backend.api.v1.onboarding.DataSourceRepository") as mock_ds:
+                    mock_ds_instance = MagicMock()
+                    mock_ds_instance.has_any_source = AsyncMock(return_value=False)
+                    mock_ds.return_value = mock_ds_instance
+
+                    response = client.post(
+                        "/api/v1/onboarding/completions",
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+        assert response.status_code == 400
+        data = response.json()
+        assert "data source" in data["detail"].lower()
+
+    def test_complete_onboarding_unauthorized(self, client):
+        """Test completing onboarding without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.post("/api/v1/onboarding/completions")
+
+        assert response.status_code == 401
+
+
+class TestIntegrationEndpoints:
+    """Tests for /api/v1/integrations endpoints."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return User(
+            id=uuid4(),
+            email="test@example.com",
+            display_name="Test User",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    @pytest.fixture
+    def source_id(self) -> UUID:
+        """Create a test data source ID."""
+        return uuid4()
+
+    # GET /api/v1/integrations
+    def test_list_integrations_success(self, client, mock_user):
+        """Test listing integrations."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
+                mock_session = AsyncMock()
+                mock_get_db.return_value = mock_session
+
+                with patch(
+                    "backend.api.v1.integrations.DataSourceRepository"
+                ) as mock_repo:
+                    mock_repo_instance = MagicMock()
+                    mock_repo_instance.count = AsyncMock(return_value=0)
+                    mock_repo_instance.get_by_user = AsyncMock(return_value=[])
+                    mock_repo.return_value = mock_repo_instance
+
+                    response = client.get(
+                        "/api/v1/integrations",
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        assert "pagination" in data
+        assert isinstance(data["items"], list)
+
+    def test_list_integrations_unauthorized(self, client):
+        """Test listing integrations without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.get("/api/v1/integrations")
+
+        assert response.status_code == 401
+
+    # GET /api/v1/integrations/google/auth-url
+    def test_get_google_auth_url(self, client, mock_user):
+        """Test getting Google OAuth URL."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch(
+                "backend.api.v1.integrations.get_google_auth_service"
+            ) as mock_get_auth:
+                mock_auth_instance = MagicMock()
+                mock_auth_instance.generate_auth_url.return_value = (
+                    "https://accounts.google.com/oauth...",
+                    "state_token",
+                )
+                mock_get_auth.return_value = mock_auth_instance
+
+                response = client.get(
+                    "/api/v1/integrations/google/auth-url",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "authUrl" in data
+        assert "https://accounts.google.com" in data["authUrl"]
+
+    # DELETE /api/v1/integrations/{source_id}
+    def test_delete_integration_not_implemented(self, client, mock_user, source_id):
+        """Test deleting integration returns not implemented."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.delete(
+                f"/api/v1/integrations/{source_id}",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 501
+
+    def test_delete_integration_unauthorized(self, client, source_id):
+        """Test deleting integration without authentication."""
+        with patch(
+            "backend.dependencies.get_current_user",
+            side_effect=AuthenticationError("No token"),
+        ):
+            response = client.delete(f"/api/v1/integrations/{source_id}")
+
+        assert response.status_code == 401
+
+    # GET /api/v1/integrations/{source_id}/status
+    def test_get_integration_status_not_implemented(self, client, mock_user, source_id):
+        """Test getting status returns not implemented."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.get(
+                f"/api/v1/integrations/{source_id}/status",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 501
+
+    # POST /api/v1/integrations/{source_id}/sync
+    def test_trigger_sync_not_implemented(self, client, mock_user, source_id):
+        """Test triggering sync returns not implemented."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            response = client.post(
+                f"/api/v1/integrations/{source_id}/sync",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        assert response.status_code == 501
+
+    # POST /api/v1/integrations/manual-notes
+    def test_add_manual_notes_success(self, client, mock_user):
+        """Test adding manual notes."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
+                mock_session = AsyncMock()
+                mock_get_db.return_value = mock_session
+
+                with patch(
+                    "backend.api.v1.integrations.DataSourceRepository"
+                ) as mock_repo:
+                    mock_repo_instance = MagicMock()
+                    mock_repo_instance.get_by_type = AsyncMock(return_value=None)
+                    mock_repo_instance.create_data_source = AsyncMock(
+                        return_value=MagicMock(
+                            id=uuid4(),
+                            source_type="manual_notes",
+                            last_sync_at=None,
+                            sync_status="completed",
+                            created_at=datetime.now(timezone.utc),
+                        )
+                    )
+                    mock_repo.return_value = mock_repo_instance
+
+                    response = client.post(
+                        "/api/v1/integrations/manual-notes",
+                        json={"content": "These are my manual notes about something important."},
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "id" in data
+        assert data["sourceType"] == "manual_notes"
+
+    # POST /api/v1/integrations/linkedin/import
+    def test_import_linkedin_success(self, client, mock_user):
+        """Test importing LinkedIn data."""
+        with patch("backend.dependencies.get_current_user", return_value=mock_user):
+            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
+                mock_session = AsyncMock()
+                mock_get_db.return_value = mock_session
+
+                with patch(
+                    "backend.api.v1.integrations.DataSourceRepository"
+                ) as mock_repo:
+                    mock_repo_instance = MagicMock()
+                    mock_repo_instance.get_by_type = AsyncMock(return_value=None)
+                    mock_repo_instance.create_data_source = AsyncMock(
+                        return_value=MagicMock(
+                            id=uuid4(),
+                            source_type="linkedin_import",
+                            last_sync_at=None,
+                            sync_status="completed",
+                            created_at=datetime.now(timezone.utc),
+                        )
+                    )
+                    mock_repo.return_value = mock_repo_instance
+
+                    response = client.post(
+                        "/api/v1/integrations/linkedin/import",
+                        json={"content": "John Doe - Software Engineer at Acme Corp"},
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "id" in data
+        assert data["sourceType"] == "linkedin_import"
+
+
+class TestHealthEndpoint:
+    """Tests for health check endpoint."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    def test_health_check(self, client):
+        """Test health check endpoint returns 200."""
+        response = client.get("/api/v1/health")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "status" in data
+        assert data["status"] == "healthy"
+
+    def test_health_check_no_auth_required(self, client):
+        """Test health check doesn't require authentication."""
+        response = client.get("/api/v1/health")
+
+        assert response.status_code == 200
+
+
+class TestAPISchemas:
+    """Tests for API schema validation."""
+
+    def test_evidence_link_response_schema(self):
+        """Test EvidenceLinkResponse schema."""
+        from backend.api.v1.schemas.evidence import EvidenceLinkResponse
+
+        # Verify schema exists and has expected fields
+        assert hasattr(EvidenceLinkResponse, "model_fields")
+        fields = EvidenceLinkResponse.model_fields
+        assert "id" in fields
+        assert "claim_type" in fields
+        assert "confidence_score" in fields
+
+    def test_evidence_verify_request_schema(self):
+        """Test EvidenceVerifyRequest schema."""
+        from backend.api.v1.schemas.evidence import EvidenceVerifyRequest
+
+        # Create valid request
+        request = EvidenceVerifyRequest(
+            claim="Test claim",
+            entity_ids=[uuid4(), uuid4()],
+        )
+
+        assert request.claim == "Test claim"
+        assert len(request.entity_ids) == 2
+
+    def test_evidence_verify_request_default_entities(self):
+        """Test EvidenceVerifyRequest with default empty entities."""
+        from backend.api.v1.schemas.evidence import EvidenceVerifyRequest
+
+        request = EvidenceVerifyRequest(claim="Test claim")
+
+        assert request.claim == "Test claim"
+        assert request.entity_ids == []
+
+    def test_entity_response_schema(self):
+        """Test EntityResponse schema exists."""
+        from backend.api.v1.schemas.entities import EntityResponse
+
+        assert EntityResponse is not None
+        assert hasattr(EntityResponse, "model_fields")
+
+    def test_sync_schemas(self):
+        """Test sync-related schemas."""
+        from backend.api.v1.schemas.sync import (
+            SyncTriggerRequest,
+            SyncTriggerResponse,
+            SourceSyncResult,
+            SyncStatusResponse,
+        )
+
+        # SyncTriggerRequest
+        request = SyncTriggerRequest()
+        assert request.source_types is None
+
+        request_with_types = SyncTriggerRequest(source_types=["google_gmail"])
+        assert request_with_types.source_types == ["google_gmail"]
+
+        # SourceSyncResult
+        result = SourceSyncResult(
+            source_type="google_calendar",
+            success=True,
+            items_synced=50,
+        )
+        assert result.source_type == "google_calendar"
+        assert result.success is True

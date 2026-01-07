@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(uv sync:*)",
+      "Bash(curl:*)",
+      "Bash(sh:*)",
+      "Bash(~/.local/bin/uv python install:*)",
+      "Bash(git reset:*)",
+      "Bash(git add:*)",
+      "Bash(git commit -m \"$\\(cat <<''EOF''\nchore: Project setup and configuration\n\n- Add pyproject.toml with Python dependencies \\(FastAPI, SQLAlchemy, Supabase, OpenAI\\)\n- Configure development tools \\(ruff, pytest, mypy\\)\n- Add .env.example with all required environment variables\n- Add .gitignore for Python, Node, and IDE files\n- Add .tool-versions for asdf version management\n\n🤖 Generated with [Claude Code]\\(https://claude.com/claude-code\\)\n\nCo-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>\nEOF\n\\)\")",
+      "Bash(git commit:*)",
+      "Bash(wc:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(uv run pytest:*)",
+      "Bash(pg_isready:*)",
+      "Bash(docker compose:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run test:run:*)",
+      "Bash(npm run build:*)",
+      "Bash(textutil:*)",
+      "Bash(git checkout:*)",
+      "Bash(git pull:*)",
+      "Bash(python3:*)"
+    ]
+  }
+}

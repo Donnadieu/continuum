@@ -49,13 +49,13 @@ async def get_evidence_from_artifact(
     return []
 
 
-@router.post("/verify", response_model=EvidenceVerifyResponse)
+@router.post("/verifications", response_model=EvidenceVerifyResponse)
 async def verify_claim(
     request: EvidenceVerifyRequest,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EvidenceVerifyResponse:
     """
-    Verify whether a claim is supported by evidence.
+    Create a verification for a claim to check if it is supported by evidence.
 
     This is the core of Continuum's no-hallucination guarantee.
     Given a claim about an entity, this endpoint searches for supporting
