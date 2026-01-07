@@ -141,20 +141,12 @@ class CalendarSyncService:
         # Convert to JSON-LD format
         jsonld_event = self._convert_to_jsonld(event, user_id, calendar_id)
 
-        # Serialize to JSON
-        json_content = json.dumps(jsonld_event, indent=2, default=str)
-        content_bytes = json_content.encode("utf-8")
-
-        # Write to storage using the underlying storage client
-        # Access the internal storage client for raw file writes
-        storage = self._storage._get_storage()
-        storage.upload(
-            path,
-            content_bytes,
-            file_options={
-                "content-type": "application/json",
-                "upsert": "true",
-            },
+        # Write to storage using write_raw_data
+        path = await self._storage.write_raw_data(
+            user_id=user_id,
+            data_type="calendar",
+            data_id=event_id,
+            data=jsonld_event,
         )
 
         logger.debug(

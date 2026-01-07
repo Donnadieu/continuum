@@ -262,38 +262,16 @@ class ContactsSyncService:
         contact_id = self._extract_contact_id(contact.google_resource_name)
 
         # Build storage path: users/{user_id}/raw/contact/{contact_id}.json
-        path = f"users/{user_id}/raw/contact/{contact_id}.json"
+        # Convert Pydantic model to dict for storage
+        contact_data = contact.model_dump(by_alias=True)
 
-        # Serialize to JSON with proper formatting
-        json_content = contact.model_dump_json(
-            indent=2,
-            by_alias=True,  # Use @context, @type, @id field names
+        # Write to storage using write_raw_data
+        path = await self._storage.write_raw_data(
+            user_id=user_id,
+            data_type="contact",
+            data_id=contact_id,
+            data=contact_data,
         )
-        content_bytes = json_content.encode('utf-8')
-
-        # Use the underlying storage mechanism
-        # Since StorageService uses a different path pattern, we'll write directly
-        storage = self._storage._get_storage() if hasattr(self._storage, '_get_storage') else None
-
-        if storage:
-            # Supabase storage
-            storage.upload(
-                path,
-                content_bytes,
-                file_options={
-                    'content-type': 'application/json',
-                    'upsert': 'true',
-                },
-            )
-        else:
-            # Fallback for other storage implementations
-            # We need to use the memory write method with custom path handling
-            await self._storage.write_memory(
-                user_id=user_id,
-                memory_type='raw/contact',
-                memory_id=UUID(contact_id) if len(contact_id) == 32 else UUID(int=hash(contact_id) & ((1 << 128) - 1)),
-                data=contact,
-            )
 
         logger.debug(
             "Stored contact",

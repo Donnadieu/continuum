@@ -197,16 +197,13 @@ class GmailSyncService:
                 "synced_at": datetime.now(timezone.utc).isoformat() + "Z",
             }
 
-            # Write to storage
-            # Path: users/{user_id}/raw/email/{message_id}.json
-            path = f"users/{self._user_id}/raw/email/{message_id}.json"
-            json_content = json.dumps(record, indent=2)
-            content_bytes = json_content.encode("utf-8")
-
-            # Use storage service to write
-            # Note: We're writing raw JSON here, not using write_memory
-            # because the path structure is different for raw artifacts
-            await self._write_raw_json(path, content_bytes)
+            # Write to storage using write_raw_data
+            path = await self._storage.write_raw_data(
+                user_id=self._user_id,
+                data_type="email",
+                data_id=message_id,
+                data=record,
+            )
 
             logger.debug(
                 "Stored email message",
@@ -222,40 +219,6 @@ class GmailSyncService:
                 operation="_store_message",
                 details={"message_id": message_id},
             ) from e
-
-    async def _write_raw_json(self, path: str, content: bytes) -> None:
-        """Write raw JSON content to storage.
-
-        This is a helper method that abstracts the storage write operation
-        for raw email JSON files.
-
-        Args:
-            path: The storage path.
-            content: The JSON content as bytes.
-        """
-        # For now, we use the event log path pattern which allows arbitrary paths
-        # This could be extended to support a dedicated raw storage method
-        # The storage service implementation should handle this appropriately
-        from pydantic import BaseModel
-
-        class RawEmailRecord(BaseModel):
-            """Temporary wrapper for raw email JSON storage."""
-
-            data: dict
-
-        # Parse the JSON content to extract the data
-        data = json.loads(content.decode("utf-8"))
-
-        # Generate a UUID from the message ID for storage
-        message_id = data.get("messageId", str(uuid4()))
-        memory_id = UUID(int=hash(message_id) % (2**128))
-
-        # Write using the storage service's event log capability
-        await self._storage.write_event_log(
-            user_id=self._user_id,
-            event_type="email_sync",
-            event_data={"path": path, "record": data},
-        )
 
     def _extract_body(self, payload: dict) -> str:
         """Extract text body from email payload.
