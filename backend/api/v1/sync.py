@@ -14,11 +14,12 @@ from backend.api.v1.schemas.sync import (
     SyncTriggerRequest,
     SyncTriggerResponse,
 )
+from backend.core.enums import DataSourceType
 from backend.db.models.data_source import DataSource
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
-from backend.services.sync_worker import SyncWorker, get_sync_worker
+from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
 
 logger = structlog.get_logger()
 router = APIRouter()

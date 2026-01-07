@@ -1,0 +1,135 @@
+"""Gmail synchronization logic."""
+
+from typing import Optional, List
+from uuid import UUID, uuid4
+
+import structlog
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+
+from backend.api.v1.schemas.sync import GmailMessage
+from backend.storage.interface import StorageService
+
+logger = structlog.get_logger()
+
+
+async def sync_gmail(
+    user_id: UUID,
+    credentials: Credentials,
+    storage: StorageService,
+    cursor: Optional[str] = None,
+) -> tuple[int, Optional[str]]:
+    """Sync Gmail messages.
+
+    Args:
+        user_id: The user's UUID.
+        credentials: Google OAuth credentials.
+        storage: Storage service for writing data.
+        cursor: Optional history ID for incremental sync.
+
+    Returns:
+        Tuple of (items_synced, new_cursor).
+    """
+    # Build Gmail service
+    service = build("gmail", "v1", credentials=credentials)
+
+    items_synced = 0
+    new_cursor = cursor
+
+    # Get profile for historyId
+    profile = service.users().getProfile(userId="me").execute()
+    current_history_id = profile.get("historyId")
+
+    if cursor:
+        # Incremental sync using history API
+        try:
+            history = (
+                service.users()
+                .history()
+                .list(userId="me", startHistoryId=cursor, historyTypes=["messageAdded"])
+                .execute()
+            )
+
+            message_ids = []
+            for record in history.get("history", []):
+                for msg in record.get("messagesAdded", []):
+                    message_ids.append(msg["message"]["id"])
+
+            # Fetch full message details
+            for msg_id in message_ids[:100]:  # Limit per sync
+                msg = (
+                    service.users()
+                    .messages()
+                    .get(userId="me", id=msg_id, format="metadata")
+                    .execute()
+                )
+
+                # Extract headers
+                headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
+
+                message_data = GmailMessage(
+                    id=msg["id"],
+                    thread_id=msg.get("threadId", ""),
+                    snippet=msg.get("snippet", ""),
+                    subject=headers.get("Subject"),
+                    from_email=headers.get("From"),
+                    to_email=headers.get("To"),
+                    date=headers.get("Date"),
+                    labels=msg.get("labelIds", []),
+                )
+
+                await storage.write_memory(
+                    user_id=user_id,
+                    memory_type="gmail_message",
+                    memory_id=uuid4(),
+                    data=message_data,
+                )
+                items_synced += 1
+
+        except Exception as e:
+            if "notFound" in str(e) or "historyId" in str(e).lower():
+                # History expired, do full sync
+                cursor = None
+            else:
+                raise
+
+    if not cursor:
+        # Full sync - get recent messages
+        messages = (
+            service.users()
+            .messages()
+            .list(userId="me", maxResults=50)
+            .execute()
+        )
+
+        for msg_summary in messages.get("messages", []):
+            msg = (
+                service.users()
+                .messages()
+                .get(userId="me", id=msg_summary["id"], format="metadata")
+                .execute()
+            )
+
+            headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
+
+            message_data = GmailMessage(
+                id=msg["id"],
+                thread_id=msg.get("threadId", ""),
+                snippet=msg.get("snippet", ""),
+                subject=headers.get("Subject"),
+                from_email=headers.get("From"),
+                to_email=headers.get("To"),
+                date=headers.get("Date"),
+                labels=msg.get("labelIds", []),
+            )
+
+            await storage.write_memory(
+                user_id=user_id,
+                memory_type="gmail_message",
+                memory_id=uuid4(),
+                data=message_data,
+            )
+            items_synced += 1
+
+    new_cursor = current_history_id
+    return items_synced, new_cursor

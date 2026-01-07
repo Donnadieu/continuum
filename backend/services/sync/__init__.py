@@ -1,0 +1,320 @@
+"""Background sync worker for orchestrating data synchronization.
+
+This module provides a SyncWorker class that manages synchronization of data
+from various sources (Gmail, Calendar, Contacts) for users. It coordinates
+fetching data from Google APIs and storing it in canonical storage.
+"""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+from uuid import UUID
+
+import structlog
+from google.auth.transport.requests import Request
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.config import Settings, get_settings
+from backend.core.enums import DataSourceType, SyncStatus
+from backend.db.models.data_source import DataSource
+from backend.db.session import get_session_factory
+from backend.integrations.google.auth import GoogleAuthService
+from backend.storage.interface import StorageService, get_storage_service
+
+from .models import SyncResult
+from .gmail_sync import sync_gmail
+from .calendar_sync import sync_calendar
+from .contacts_sync import sync_contacts
+
+logger = structlog.get_logger()
+
+# Source type to Google API service mapping
+SOURCE_API_MAP = {
+    DataSourceType.GOOGLE_GMAIL: ("gmail", "v1"),
+    DataSourceType.GOOGLE_CALENDAR: ("calendar", "v3"),
+    DataSourceType.GOOGLE_CONTACTS: ("people", "v1"),
+}
+
+
+class SyncWorker:
+    """Background worker for synchronizing user data from connected sources.
+
+    The SyncWorker handles:
+    - Syncing all sources for a user
+    - Individual source type synchronization (gmail, calendar, contacts)
+    - Continuous background sync loop
+    - State management via Postgres (data_sources table)
+    - Writing raw data to canonical storage
+    """
+
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        storage: Optional[StorageService] = None,
+    ):
+        """Initialize the sync worker.
+
+        Args:
+            settings: Application settings. Uses get_settings() if not provided.
+            storage: Storage service for writing data. Uses get_storage_service() if not provided.
+        """
+        self.settings = settings or get_settings()
+        self.storage = storage or get_storage_service()
+        self.auth_service = GoogleAuthService(self.settings)
+        self._running = False
+
+    async def sync_user_sources(
+        self,
+        user_id: UUID,
+        session: AsyncSession,
+        source_types: Optional[List[str]] = None,
+    ) -> List[SyncResult]:
+        """Sync all connected sources for a user.
+
+        Args:
+            user_id: The user's UUID.
+            session: Database session.
+            source_types: Optional list of specific source types to sync.
+                         If None, syncs all connected sources.
+
+        Returns:
+            List of SyncResult objects for each source.
+        """
+        logger.info("Starting user sync", user_id=str(user_id), source_types=source_types)
+
+        # Get user's connected data sources
+        query = select(DataSource).where(DataSource.user_id == user_id)
+        if source_types:
+            query = query.where(DataSource.source_type.in_(source_types))
+
+        result = await session.execute(query)
+        data_sources = result.scalars().all()
+
+        if not data_sources:
+            logger.info("No data sources found for user", user_id=str(user_id))
+            return []
+
+        results = []
+        for data_source in data_sources:
+            sync_result = await self._sync_source(user_id, data_source, session)
+            results.append(sync_result)
+
+        logger.info(
+            "Completed user sync",
+            user_id=str(user_id),
+            sources_synced=len(results),
+            successful=[r.source_type for r in results if r.success],
+            failed=[r.source_type for r in results if not r.success],
+        )
+
+        return results
+
+    async def _sync_source(
+        self,
+        user_id: UUID,
+        data_source: DataSource,
+        session: AsyncSession,
+    ) -> SyncResult:
+        """Sync an individual data source.
+
+        Args:
+            user_id: The user's UUID.
+            data_source: The DataSource model instance.
+            session: Database session.
+
+        Returns:
+            SyncResult indicating success/failure and items synced.
+        """
+        source_type = data_source.source_type
+        logger.info(
+            "Syncing source",
+            user_id=str(user_id),
+            source_type=source_type,
+            last_sync=data_source.last_sync_at,
+        )
+
+        # Update sync status to syncing
+        await session.execute(
+            update(DataSource)
+            .where(DataSource.id == data_source.id)
+            .values(sync_status=SyncStatus.SYNCING.value, sync_error=None)
+        )
+        await session.commit()
+
+        try:
+            # Decrypt credentials
+            if not data_source.credentials_encrypted:
+                raise ValueError("No credentials stored for data source")
+
+            credentials = self.auth_service.decrypt_credentials(
+                data_source.credentials_encrypted
+            )
+
+            # Refresh token if needed
+            if credentials.expired and credentials.refresh_token:
+                credentials.refresh(Request())
+
+            # Dispatch to appropriate sync method
+            if source_type == DataSourceType.GOOGLE_GMAIL.value:
+                items_synced, new_cursor = await sync_gmail(
+                    user_id, credentials, self.storage, data_source.sync_cursor
+                )
+            elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
+                items_synced, new_cursor = await sync_calendar(
+                    user_id, credentials, self.storage, data_source.sync_cursor
+                )
+            elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
+                items_synced, new_cursor = await sync_contacts(
+                    user_id, credentials, self.storage, data_source.sync_cursor
+                )
+            else:
+                raise ValueError(f"Unknown source type: {source_type}")
+
+            # Update sync state on success
+            await session.execute(
+                update(DataSource)
+                .where(DataSource.id == data_source.id)
+                .values(
+                    sync_status=SyncStatus.COMPLETED.value,
+                    last_sync_at=datetime.now(timezone.utc),
+                    sync_cursor=new_cursor,
+                    sync_error=None,
+                )
+            )
+            await session.commit()
+
+            # Log sync event to storage
+            await self.storage.write_event_log(
+                user_id=user_id,
+                event_type="sync_completed",
+                event_data={
+                    "source_type": source_type,
+                    "items_synced": items_synced,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+
+            return SyncResult(
+                source_type=source_type,
+                success=True,
+                items_synced=items_synced,
+                new_cursor=new_cursor,
+            )
+
+        except Exception as e:
+            error_msg = str(e)
+            logger.error(
+                "Sync failed",
+                user_id=str(user_id),
+                source_type=source_type,
+                error=error_msg,
+            )
+
+            # Update sync state on failure
+            await session.execute(
+                update(DataSource)
+                .where(DataSource.id == data_source.id)
+                .values(
+                    sync_status=SyncStatus.ERROR.value,
+                    sync_error=error_msg[:1000],  # Truncate long errors
+                )
+            )
+            await session.commit()
+
+            return SyncResult(
+                source_type=source_type,
+                success=False,
+                error=error_msg,
+            )
+
+    async def run_continuous(
+        self,
+        interval_seconds: int = 300,
+        max_users_per_cycle: int = 10,
+    ) -> None:
+        """Run continuous background sync loop.
+
+        This method runs indefinitely, periodically syncing data for users
+        whose sources need updating.
+
+        Args:
+            interval_seconds: Seconds between sync cycles. Default 5 minutes.
+            max_users_per_cycle: Maximum users to sync per cycle.
+        """
+        logger.info(
+            "Starting continuous sync",
+            interval_seconds=interval_seconds,
+            max_users_per_cycle=max_users_per_cycle,
+        )
+
+        self._running = True
+
+        while self._running:
+            try:
+                await self._run_sync_cycle(max_users_per_cycle)
+            except Exception as e:
+                logger.error("Sync cycle failed", error=str(e))
+
+            # Wait for next cycle
+            await asyncio.sleep(interval_seconds)
+
+    async def _run_sync_cycle(self, max_users: int) -> None:
+        """Run a single sync cycle.
+
+        Args:
+            max_users: Maximum number of users to sync.
+        """
+        logger.debug("Starting sync cycle")
+
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            # Find data sources that need syncing
+            # Priority: never synced > error > oldest last_sync
+            stale_threshold = datetime.now(timezone.utc) - timedelta(hours=1)
+
+            query = (
+                select(DataSource)
+                .where(
+                    (DataSource.last_sync_at.is_(None))
+                    | (DataSource.sync_status == SyncStatus.ERROR.value)
+                    | (DataSource.last_sync_at < stale_threshold)
+                )
+                .order_by(
+                    DataSource.last_sync_at.is_(None).desc(),
+                    DataSource.last_sync_at.asc(),
+                )
+                .limit(max_users * 3)  # Account for multiple sources per user
+            )
+
+            result = await session.execute(query)
+            sources_to_sync = result.scalars().all()
+
+            # Group by user and sync
+            users_synced = set()
+            for source in sources_to_sync:
+                if len(users_synced) >= max_users:
+                    break
+
+                if source.user_id not in users_synced:
+                    await self.sync_user_sources(source.user_id, session)
+                    users_synced.add(source.user_id)
+
+            logger.debug(
+                "Sync cycle complete",
+                users_synced=len(users_synced),
+            )
+
+    def stop(self) -> None:
+        """Stop the continuous sync loop."""
+        logger.info("Stopping continuous sync")
+        self._running = False
+
+
+def get_sync_worker() -> SyncWorker:
+    """Factory function to create a SyncWorker instance."""
+    return SyncWorker()
+
+
+# Export for backward compatibility
+__all__ = ["SyncWorker", "SyncResult", "get_sync_worker"]

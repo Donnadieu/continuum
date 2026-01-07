@@ -5,6 +5,7 @@ from typing import Annotated, AsyncGenerator
 import structlog
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import create_client, Client
 
@@ -58,8 +59,6 @@ async def get_current_user(
         supabase_user = user_response.user
 
         # Get or create user in our database
-        from sqlalchemy import select
-
         result = await db.execute(
             select(User).where(User.id == supabase_user.id)
         )

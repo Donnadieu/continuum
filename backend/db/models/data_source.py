@@ -8,6 +8,7 @@ from sqlalchemy import ForeignKey, String, LargeBinary, DateTime, UniqueConstrai
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from backend.core.enums import SyncStatus
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ class DataSource(Base, UUIDMixin, TimestampMixin):
     )
     sync_status: Mapped[str] = mapped_column(
         String(20),
-        default="pending",
+        default=SyncStatus.PENDING.value,
     )  # 'pending', 'syncing', 'completed', 'error'
     sync_cursor: Mapped[Optional[str]] = mapped_column(
         String(500),
