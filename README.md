@@ -26,7 +26,7 @@ Unlike generic AI assistants that start every conversation from zero, Continuum 
 | Auth | Supabase Auth |
 | Storage | Supabase Storage |
 | LLM | OpenAI GPT-4 + text-embedding-3-small |
-| Frontend | React + Next.js |
+| Frontend | React + Vite |
 
 ## Getting Started
 
@@ -58,14 +58,14 @@ cp .env.example .env
 
 Run the migration script in your Supabase SQL Editor:
 ```bash
-cat migrations/001_initial_schema.sql
+cat supabase/migrations/001_initial_schema.sql
 # Copy and paste into Supabase SQL Editor
 ```
 
 4. **Start the development server**
 
 ```bash
-uv run uvicorn continuum.main:app --reload
+uv run uvicorn backend.main:app --reload
 ```
 
 5. **Visit the API docs**
@@ -76,17 +76,40 @@ Open http://localhost:8000/docs
 
 ```
 continuum/
-├── src/continuum/
-│   ├── main.py              # FastAPI app entry
-│   ├── config.py            # Settings management
-│   ├── api/v1/              # API endpoints
-│   ├── db/models/           # SQLAlchemy models
-│   ├── agents/              # AI agents
-│   ├── integrations/        # External connectors
-│   └── core/                # Core domain logic
-├── migrations/              # SQL migrations
-├── tests/                   # Test suite
-└── frontend/                # React frontend (coming soon)
+├── backend/                 # Python FastAPI backend
+│   ├── main.py             # FastAPI app entry
+│   ├── config.py           # Settings management
+│   ├── api/v1/             # API endpoints
+│   │   └── schemas/        # Pydantic request/response models
+│   ├── db/
+│   │   ├── models/         # SQLAlchemy models
+│   │   └── repositories/   # Data access layer
+│   ├── agents/             # AI agents for ingestion
+│   │   └── providers/      # LLM provider abstractions
+│   ├── integrations/       # External API connectors
+│   │   └── google/         # Gmail, Calendar, Contacts
+│   ├── memory/             # Cognitive memory schemas
+│   │   └── schemas/        # JSON-LD canonical records
+│   ├── graph/              # Neo4j graph service
+│   ├── storage/            # Storage abstraction layer
+│   ├── services/           # Business logic services
+│   ├── core/               # Core domain logic
+│   └── workers/            # Background task workers
+├── frontend/               # React + Vite frontend
+│   └── src/
+│       ├── components/     # UI components (shadcn/ui)
+│       ├── hooks/          # React hooks
+│       ├── lib/            # Utilities (supabase client)
+│       ├── pages/          # Page components
+│       └── types/          # TypeScript types
+├── supabase/
+│   └── migrations/         # SQL migrations for Supabase
+└── tests/                  # Python test suite
+    ├── test_api/           # API endpoint tests
+    ├── test_agents/        # Agent tests
+    ├── test_db/            # Database tests
+    ├── integration/        # Integration tests
+    └── unit/               # Unit tests
 ```
 
 ## API Endpoints
@@ -145,7 +168,7 @@ uv run ruff format .
 ### Type Checking
 
 ```bash
-uv run mypy src/continuum
+uv run mypy backend
 ```
 
 ## Environment Variables
