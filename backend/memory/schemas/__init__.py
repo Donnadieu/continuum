@@ -1,7 +1,11 @@
 """Canonical schemas for memory records with JSON-LD support."""
 
 from backend.memory.schemas.base import (
+    SCHEMA_CONTEXT,
+    create_urn,
+    extract_id_from_urn,
     RefLink,
+    EvidenceRefLink,
     CanonicalRecord,
 )
 from backend.memory.schemas.preference import (
@@ -16,10 +20,22 @@ from backend.memory.schemas.narrative import (
     AutobiographicalNarrativeRecord,
     NarrativeChapterRecord,
 )
+from backend.memory.schemas.reasoning import (
+    ReasoningPatternRecord,
+    CommunicationProfileRecord,
+)
+from backend.memory.schemas.decision import (
+    DecisionRecord,
+    DecisionPatternRecord,
+)
 
 __all__ = [
-    # Base schemas
+    # Base schemas and utilities
+    "SCHEMA_CONTEXT",
+    "create_urn",
+    "extract_id_from_urn",
     "RefLink",
+    "EvidenceRefLink",
     "CanonicalRecord",
     # Preference layer
     "PreferenceRecord",
@@ -30,4 +46,10 @@ __all__ = [
     # Narrative layer
     "AutobiographicalNarrativeRecord",
     "NarrativeChapterRecord",
+    # Reasoning layer
+    "ReasoningPatternRecord",
+    "CommunicationProfileRecord",
+    # Decision layer
+    "DecisionRecord",
+    "DecisionPatternRecord",
 ]
