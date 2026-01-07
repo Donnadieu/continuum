@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID
 
-from sqlalchemy import String, DateTime, func
+from sqlalchemy import String, DateTime
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -14,11 +14,6 @@ if TYPE_CHECKING:
     from backend.db.models.data_source import DataSource
     from backend.db.models.entity import Entity
     from backend.db.models.conversation import Conversation
-    from backend.db.models.semantic import SemanticKnowledge, KnowledgeDomain
-    from backend.db.models.decision import Decision, DecisionPattern
-    from backend.db.models.narrative import AutobiographicalNarrative
-    from backend.db.models.reasoning import CommunicationProfile, ReasoningPattern
-    from backend.db.models.preference import Preference, CoreValue
 
 
 class User(Base, TimestampMixin):
@@ -26,6 +21,10 @@ class User(Base, TimestampMixin):
     User model - extends Supabase Auth.
 
     The id matches the Supabase auth.users(id) for seamless integration.
+
+    Note: Cognitive memory data (decisions, preferences, narratives, etc.)
+    is now stored in Supabase Storage as JSON-LD files, not in PostgreSQL.
+    See backend/memory/schemas/ for the Pydantic schemas.
     """
 
     __tablename__ = "users"
@@ -45,7 +44,7 @@ class User(Base, TimestampMixin):
         default=None,
     )
 
-    # Relationships
+    # Relationships (PostgreSQL-backed only)
     data_sources: Mapped[List["DataSource"]] = relationship(
         "DataSource",
         back_populates="user",
@@ -58,52 +57,6 @@ class User(Base, TimestampMixin):
     )
     conversations: Mapped[List["Conversation"]] = relationship(
         "Conversation",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    decisions: Mapped[List["Decision"]] = relationship(
-        "Decision",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    decision_patterns: Mapped[List["DecisionPattern"]] = relationship(
-        "DecisionPattern",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    semantic_knowledge: Mapped[List["SemanticKnowledge"]] = relationship(
-        "SemanticKnowledge",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    knowledge_domains: Mapped[List["KnowledgeDomain"]] = relationship(
-        "KnowledgeDomain",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    narratives: Mapped[List["AutobiographicalNarrative"]] = relationship(
-        "AutobiographicalNarrative",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    reasoning_patterns: Mapped[List["ReasoningPattern"]] = relationship(
-        "ReasoningPattern",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    communication_profile: Mapped[Optional["CommunicationProfile"]] = relationship(
-        "CommunicationProfile",
-        back_populates="user",
-        uselist=False,
-        cascade="all, delete-orphan",
-    )
-    preferences: Mapped[List["Preference"]] = relationship(
-        "Preference",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    core_values: Mapped[List["CoreValue"]] = relationship(
-        "CoreValue",
         back_populates="user",
         cascade="all, delete-orphan",
     )

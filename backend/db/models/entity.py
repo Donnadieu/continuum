@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from backend.db.models.user import User
     from backend.db.models.raw_artifact import RawArtifact
     from backend.db.models.relationship import Relationship
-    from backend.db.models.evidence import EvidenceLink
 
 
 class Entity(Base, UUIDMixin, TimestampMixin):

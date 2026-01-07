@@ -79,14 +79,17 @@ async def get_current_user(
 
         return user
 
-    except AuthenticationError:
+    except AuthenticationError as e:
+        logger.error("AuthenticationError", error=str(e))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     except Exception as e:
-        logger.error("Authentication error", error=str(e))
+        logger.error("Authentication error", error=str(e), error_type=type(e).__name__)
+        import traceback
+        logger.error("Traceback", tb=traceback.format_exc())
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication failed",

@@ -1,7 +1,7 @@
 """Raw artifact model for original data from sources."""
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, String, DateTime, Text, UniqueConstraint
@@ -11,9 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
-    from backend.db.models.user import User
     from backend.db.models.data_source import DataSource
-    from backend.db.models.evidence import EvidenceLink
 
 
 class RawArtifact(Base, UUIDMixin, TimestampMixin):
@@ -76,11 +74,6 @@ class RawArtifact(Base, UUIDMixin, TimestampMixin):
     data_source: Mapped["DataSource"] = relationship(
         "DataSource",
         back_populates="artifacts",
-    )
-    evidence_links: Mapped[List["EvidenceLink"]] = relationship(
-        "EvidenceLink",
-        back_populates="source_artifact",
-        cascade="all, delete-orphan",
     )
 
     def __repr__(self) -> str:
