@@ -12,6 +12,7 @@ from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
     from backend.db.models.data_source import DataSource
+    from backend.db.models.user import User
 
 
 class RawArtifact(Base, UUIDMixin, TimestampMixin):
@@ -71,6 +72,10 @@ class RawArtifact(Base, UUIDMixin, TimestampMixin):
     )  # Path in Supabase Storage for large content
 
     # Relationships
+    user: Mapped["User"] = relationship(
+        "User",
+        back_populates="raw_artifacts",
+    )
     data_source: Mapped["DataSource"] = relationship(
         "DataSource",
         back_populates="artifacts",

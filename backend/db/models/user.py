@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from backend.db.models.data_source import DataSource
     from backend.db.models.entity import Entity
     from backend.db.models.conversation import Conversation
+    from backend.db.models.raw_artifact import RawArtifact
 
 
 class User(Base, TimestampMixin):
@@ -57,6 +58,11 @@ class User(Base, TimestampMixin):
     )
     conversations: Mapped[List["Conversation"]] = relationship(
         "Conversation",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    raw_artifacts: Mapped[List["RawArtifact"]] = relationship(
+        "RawArtifact",
         back_populates="user",
         cascade="all, delete-orphan",
     )
