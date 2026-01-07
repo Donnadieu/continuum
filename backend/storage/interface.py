@@ -113,6 +113,35 @@ class StorageService(ABC, Generic[T]):
         pass
 
     @abstractmethod
+    async def write_raw_data(
+        self,
+        user_id: UUID,
+        data_type: str,
+        data_id: str,
+        data: dict,
+    ) -> str:
+        """Write raw sync data to storage.
+
+        Used for storing raw data from external sources (Gmail, Calendar, Contacts)
+        before extraction processing.
+
+        Path pattern: users/{user_id}/raw/{data_type}/{data_id}.json
+
+        Args:
+            user_id: The user's UUID.
+            data_type: Type of raw data (e.g., "email", "calendar", "contact").
+            data_id: External ID from the source system.
+            data: Dictionary containing the raw data.
+
+        Returns:
+            The storage path where the data was written.
+
+        Raises:
+            StorageError: If the write operation fails.
+        """
+        pass
+
+    @abstractmethod
     async def write_event_log(
         self,
         user_id: UUID,
@@ -175,6 +204,24 @@ class StorageService(ABC, Generic[T]):
             Storage path string.
         """
         return f"users/{user_id}/memories/{memory_type}/{memory_id}.json"
+
+    def _build_raw_data_path(
+        self,
+        user_id: UUID,
+        data_type: str,
+        data_id: str,
+    ) -> str:
+        """Build the storage path for raw sync data.
+
+        Args:
+            user_id: The user's UUID.
+            data_type: Type of raw data.
+            data_id: External ID from source system.
+
+        Returns:
+            Storage path string.
+        """
+        return f"users/{user_id}/raw/{data_type}/{data_id}.json"
 
     def _build_events_prefix(
         self,
