@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 5000
+    port: int = 8000
 
     # Supabase
     supabase_url: str = Field(default="", description="Supabase project URL")
@@ -64,9 +64,24 @@ class Settings(BaseSettings):
     )
 
     # Security
-    encryption_key: str = Field(..., description="Fernet encryption key for tokens - generate with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'")
+    encryption_key: str = Field(
+        ...,
+        description="Fernet encryption key for tokens. REQUIRED. Generate with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
+    )
     jwt_secret: str = Field(default="", description="JWT secret (Supabase handles this)")
     jwt_algorithm: str = "HS256"
+
+    @field_validator("encryption_key")
+    @classmethod
+    def validate_encryption_key(cls, v: str) -> str:
+        """Validate encryption key is properly formatted."""
+        if not v or v == "your-fernet-encryption-key":
+            raise ValueError(
+                "ENCRYPTION_KEY environment variable is required and must be set to a valid Fernet key.\n"
+                "Generate one with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'\n"
+                "Then add it to your .env file: ENCRYPTION_KEY=your-generated-key"
+            )
+        return v
 
     # Frontend
     frontend_url: str = "http://localhost:5000"

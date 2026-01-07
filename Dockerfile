@@ -1,0 +1,97 @@
+# ===========================================
+# Multi-stage Dockerfile for Continuum
+# Production deployment with backend + frontend
+# ===========================================
+
+# ===========================================
+# Stage 1: Backend Builder
+# ===========================================
+FROM python:3.11-slim AS backend-builder
+
+WORKDIR /build
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy Python dependencies
+COPY pyproject.toml ./
+
+# Install uv for fast dependency installation
+RUN pip install --no-cache-dir uv
+
+# Install dependencies
+RUN uv pip install --system --no-cache .
+
+# ===========================================
+# Stage 2: Frontend Builder
+# ===========================================
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /build
+
+# Copy package files
+COPY package.json package-lock.json* ./
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy frontend source
+COPY frontend/ ./frontend/
+COPY index.html ./
+COPY vite.config.ts* ./
+COPY tsconfig.json* ./
+COPY tailwind.config.js* ./
+COPY postcss.config.js* ./
+
+# Build frontend
+RUN npm run build
+
+# ===========================================
+# Stage 3: Production Runtime
+# ===========================================
+FROM python:3.11-slim
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    postgresql-client \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN useradd -m -s /bin/bash continuum
+
+# Set working directory
+WORKDIR /app
+
+# Copy Python dependencies from builder
+COPY --from=backend-builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=backend-builder /usr/local/bin /usr/local/bin
+
+# Copy backend application
+COPY backend/ ./backend/
+COPY pyproject.toml ./
+
+# Copy frontend build
+COPY --from=frontend-builder /build/dist ./frontend/dist
+
+# Copy environment example (for reference)
+COPY .env.example ./
+
+# Change ownership to non-root user
+RUN chown -R continuum:continuum /app
+
+# Switch to non-root user
+USER continuum
+
+# Expose port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Run application
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
