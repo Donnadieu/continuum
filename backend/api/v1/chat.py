@@ -23,7 +23,7 @@ router = APIRouter()
 @router.post("", response_model=ChatResponse)
 @limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
 async def send_message(
-    request_obj: Request,
+    request: Request,
     chat_request: ChatRequest,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ChatResponse:
