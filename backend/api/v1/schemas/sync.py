@@ -1,0 +1,68 @@
+"""Sync-related Pydantic schemas."""
+
+from datetime import datetime
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
+
+
+class SyncTriggerRequest(BaseModel):
+    """Request to trigger a manual sync."""
+
+    source_types: Optional[List[str]] = Field(
+        default=None,
+        description="Optional list of source types to sync. "
+        "Valid values: google_gmail, google_calendar, google_contacts. "
+        "If not provided, syncs all connected sources.",
+    )
+
+
+class SourceSyncResult(BaseModel):
+    """Result of syncing a single source."""
+
+    source_type: str = Field(..., description="The type of source synced")
+    success: bool = Field(..., description="Whether the sync succeeded")
+    items_synced: int = Field(default=0, description="Number of items synced")
+    error: Optional[str] = Field(default=None, description="Error message if sync failed")
+
+
+class SyncTriggerResponse(BaseModel):
+    """Response from triggering a sync."""
+
+    message: str = Field(..., description="Human-readable status message")
+    sources_synced: int = Field(..., description="Number of sources that were synced")
+    results: List[SourceSyncResult] = Field(
+        default_factory=list,
+        description="Results for each source synced",
+    )
+
+
+class SourceStatusResponse(BaseModel):
+    """Status of a single data source."""
+
+    source_type: str = Field(..., description="The type of source")
+    sync_status: str = Field(
+        ...,
+        description="Current sync status: pending, syncing, completed, error",
+    )
+    last_sync_at: Optional[datetime] = Field(
+        default=None,
+        description="When this source was last synced",
+    )
+    sync_error: Optional[str] = Field(
+        default=None,
+        description="Error message from last sync attempt",
+    )
+
+
+class SyncStatusResponse(BaseModel):
+    """Response containing sync status for all user sources."""
+
+    sources: List[SourceStatusResponse] = Field(
+        default_factory=list,
+        description="Status of each connected source",
+    )
+    total_sources: int = Field(..., description="Total number of connected sources")
+    sources_synced: int = Field(..., description="Number of sources successfully synced")
+    sources_pending: int = Field(..., description="Number of sources pending sync")
+    sources_error: int = Field(..., description="Number of sources with sync errors")
