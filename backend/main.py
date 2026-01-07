@@ -11,6 +11,8 @@ from fastapi.responses import FileResponse
 
 from backend.api.router import api_router
 from backend.config import get_settings
+from backend.middleware.rate_limit import RateLimitMiddleware
+from backend.middleware.security_headers import SecurityHeadersMiddleware
 
 # Configure structured logging
 structlog.configure(
@@ -47,7 +49,18 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.debug else None,
     )
 
-    # Configure CORS
+    # Add security middleware (order matters - LIFO)
+    # 1. Security headers (outermost - adds headers to all responses)
+    app.add_middleware(SecurityHeadersMiddleware, environment=settings.app_env)
+
+    # 2. Rate limiting (before CORS)
+    app.add_middleware(
+        RateLimitMiddleware,
+        requests_per_minute=60,
+        auth_requests_per_minute=120,
+    )
+
+    # 3. CORS (innermost - processes requests first)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
