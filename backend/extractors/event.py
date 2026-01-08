@@ -126,14 +126,14 @@ class EventExtractor:
             List of extracted EpisodeRecord instances
         """
         if source_type == "calendar":
-            return self._extract_from_calendar(raw_data, user_id)
+            return await self._extract_from_calendar(raw_data, user_id)
         elif source_type in ("email", "gmail"):
             return await self._extract_with_llm(raw_data, source_type, user_id)
         else:
             # Default to LLM extraction for unknown types
             return await self._extract_with_llm(raw_data, source_type, user_id)
 
-    def _extract_from_calendar(
+    async def _extract_from_calendar(
         self,
         calendar_data: Dict[str, Any],
         user_id: str,

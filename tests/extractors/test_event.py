@@ -22,7 +22,8 @@ from backend.memory.schemas.episode import (
 class TestExtractFromCalendar:
     """Tests for _extract_from_calendar method."""
 
-    def test_extract_single_event(self):
+    @pytest.mark.asyncio
+    async def test_extract_single_event(self):
         """Test extraction of a single calendar event."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -39,7 +40,7 @@ class TestExtractFromCalendar:
             ],
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         episode = episodes[0]
@@ -53,7 +54,8 @@ class TestExtractFromCalendar:
         assert "Bob Jones" in episode.participant_names
         assert episode.confidence == 0.95
 
-    def test_extract_multiple_events(self):
+    @pytest.mark.asyncio
+    async def test_extract_multiple_events(self):
         """Test extraction of multiple calendar events."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -76,14 +78,15 @@ class TestExtractFromCalendar:
             ]
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 2
         assert episodes[0].summary == "Morning Meeting"
         assert episodes[1].summary == "Lunch with Client"
         assert episodes[1].location == "Restaurant XYZ"
 
-    def test_extract_virtual_meeting(self):
+    @pytest.mark.asyncio
+    async def test_extract_virtual_meeting(self):
         """Test extraction of virtual meeting (with conference data)."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -98,12 +101,13 @@ class TestExtractFromCalendar:
             },
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         assert episodes[0].location_type == LocationType.VIRTUAL
 
-    def test_extract_zoom_meeting(self):
+    @pytest.mark.asyncio
+    async def test_extract_zoom_meeting(self):
         """Test detection of Zoom meeting from location."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -116,12 +120,13 @@ class TestExtractFromCalendar:
             "location": "https://zoom.us/j/123456789",
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         assert episodes[0].location_type == LocationType.VIRTUAL
 
-    def test_extract_all_day_event(self):
+    @pytest.mark.asyncio
+    async def test_extract_all_day_event(self):
         """Test extraction of all-day event (date instead of dateTime)."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -133,7 +138,7 @@ class TestExtractFromCalendar:
             "end": {"date": "2024-12-26"},
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         episode = episodes[0]
@@ -142,7 +147,8 @@ class TestExtractFromCalendar:
         assert episode.occurred_at.day == 25
         assert episode.occurred_at.month == 12
 
-    def test_skip_cancelled_events(self):
+    @pytest.mark.asyncio
+    async def test_skip_cancelled_events(self):
         """Test that cancelled events are skipped."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -165,12 +171,13 @@ class TestExtractFromCalendar:
             ]
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         assert episodes[0].summary == "Active Meeting"
 
-    def test_extract_significant_meeting(self):
+    @pytest.mark.asyncio
+    async def test_extract_significant_meeting(self):
         """Test significance detection for important meetings."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -183,13 +190,14 @@ class TestExtractFromCalendar:
             "attendees": [{"email": f"user{i}@example.com"} for i in range(15)],
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         # Should be major due to "kickoff" in title and many attendees
         assert episodes[0].significance == Significance.MAJOR
 
-    def test_exclude_self_from_participants(self):
+    @pytest.mark.asyncio
+    async def test_exclude_self_from_participants(self):
         """Test that organizer marked as 'self' is excluded."""
         extractor = EventExtractor()
         user_id = str(uuid4())
@@ -210,7 +218,7 @@ class TestExtractFromCalendar:
             ],
         }
 
-        episodes = extractor._extract_from_calendar(calendar_data, user_id)
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
 
         assert len(episodes) == 1
         assert "Me" not in episodes[0].participant_names
