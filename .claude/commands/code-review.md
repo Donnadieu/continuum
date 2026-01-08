@@ -1,11 +1,11 @@
 ---
-allowed-tools: Task, Read, Write, Bash, Glob
+allowed-tools: Task, TaskOutput, Read, Write, Bash, Glob, TodoWrite
 ---
 
 # Code Review Command
 
-Perform comprehensive code review as a principal engineer using Andela project
-standards and skill references.
+Perform comprehensive code review using parallel specialized agents for deep
+analysis across backend (Rails), frontend (React/TypeScript), and architecture.
 
 ## Usage
 
@@ -19,8 +19,9 @@ This command will:
 2. Rebase current branch onto main
 3. Generate git diff against main (includes uncommitted and new files)
 4. Save diff to `tmp/git-diffs/[branch-name]-diff.txt` (incrementing if exists)
-5. Perform thorough code review using specialized agents
-6. Save review to `tmp/code-reviews/[branch-name]-review.md` (incrementing if
+5. Launch 4 parallel specialized agents for deep analysis
+6. Orchestrate findings into comprehensive review
+7. Save review to `tmp/code-reviews/[branch-name]-review.md` (incrementing if
    exists)
 
 ## Instructions
@@ -133,15 +134,12 @@ done
 
 # Generate diff against main (includes uncommitted and new files)
 echo "✅ Generating diff against $base_branch..."
-# Use git diff with HEAD to capture all uncommitted changes plus commits
 git diff $base_branch HEAD -- . ':(exclude).claude/**' > "$diff_file"
 
 # If there are uncommitted changes, append them
 if ! git diff-index --quiet HEAD -- || [ -n "$(git ls-files --others --exclude-standard)" ]; then
   echo "  Including uncommitted and new files..."
-  # Append uncommitted changes (staged and unstaged)
   git diff HEAD -- . ':(exclude).claude/**' >> "$diff_file"
-  # Append new untracked files
   git ls-files --others --exclude-standard -- . ':(exclude).claude/**' | while read file; do
     echo "diff --git a/$file b/$file" >> "$diff_file"
     echo "new file" >> "$diff_file"
@@ -168,173 +166,314 @@ if [ "$lines_changed" -eq 0 ]; then
   exit 0
 fi
 
-# Output success with file paths for script consumer
 echo "SUCCESS:$diff_file:$review_file"
 ```
 
-After the script completes, extract the file paths from output:
+### 1. Load Project Standards and Discover Context
 
-```bash
-output=$(bash /path/to/script.sh)
-if [[ $output == SUCCESS:* ]]; then
-    # Extract diff_file and review_file from output
-    # Format: SUCCESS:path/to/diff.txt:path/to/review.md
-    paths="${output#SUCCESS:}"
-    diff_file="${paths%%:*}"
-    review_file="${paths#*:}"
-else
-    echo "❌ Failed to prepare code review"
-    exit 1
-fi
+Before launching agents, gather project context:
+
+1. **Core Documentation**:
+   - Read `CLAUDE.md` if it exists at project root
+
+2. **Skills Discovery** (graceful fallback if not present):
+   - Check if `.claude/skills/` directory exists
+   - If present, read `SKILL.md` files for relevant domains (backend, frontend)
+   - These define project-specific patterns and conventions
+
+3. **Agents Discovery** (graceful fallback if not present):
+   - Check if `.claude/agents/` directory exists
+   - If present, read agent definitions so sub-agents know what specialized
+     agents are available to spawn if needed
+
+If skills/agents directories don't exist, proceed without them - the review
+will still work.
+
+### 2. Launch Parallel Specialized Agents
+
+Launch **4 agents in parallel** using a single message with multiple Task tool
+calls. All agents run in the background simultaneously.
+
+**IMPORTANT**: You MUST launch all 4 agents in a SINGLE message with multiple
+Task tool calls to ensure they run in parallel.
+
+#### Agent 1: Backend API/Controllers Agent
+
+```yaml
+Task:
+  description: "Review backend API endpoints and controllers deep dive"
+  subagent_type: "general-purpose"
+  run_in_background: true
+  prompt: |
+    You are a senior Ruby on Rails engineer doing a deep-dive code review of API endpoints and controllers.
+
+    ## Your Focus
+    Review backend files in depth:
+    - `backend/app/api/**/*.rb` - Grape API endpoints
+    - `backend/app/controllers/**/*.rb` - Rails controllers
+    - `backend/app/entities/**/*.rb` - Grape entities (serializers)
+    - `backend/app/validators/**/*.rb` - Custom validators
+    Also read the diff at `{diff_file}` to understand what changed.
+
+    ## Review Criteria
+    For each file, analyze:
+
+    1. **Rails/Grape Patterns**
+       - Proper use of Grape DSL (params, helpers, etc.)
+       - Correct HTTP status codes and response formats
+       - Proper use of entities for serialization
+       - Strong parameters and param validation
+
+    2. **Error Handling**
+       - Are all failure modes covered?
+       - Are errors logged with sufficient context?
+       - Are user-facing error messages appropriate?
+       - Are exceptions rescued too broadly or too narrowly?
+
+    3. **Security**
+       - Input validation and sanitization
+       - Authorization checks (Pundit policies if used)
+       - Secure handling of credentials/tokens
+       - SQL injection prevention (parameterized queries)
+
+    4. **Edge Cases & Bugs**
+       - Nil safety
+       - N+1 query issues
+       - What happens if external services fail?
+
+    5. **Code Quality**
+       - Single responsibility
+       - Method size and complexity
+       - DRY violations
+       - Consistent code style per project config
+
+    ## Output Format
+    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
+    For each issue, include:
+    - File path and line number
+    - The problematic code snippet (3-5 lines with context)
+    - What's wrong and why it matters
+    - Suggested fix (with code if applicable)
+
+    Also include positive findings (what's done well) and a summary of issue counts.
 ```
 
-### 1. Load Project Skills and Standards
+#### Agent 2: Backend Infrastructure Agent
 
-Before reviewing, read the relevant skill files based on what files are changed
-in the diff:
-
-**Always read:**
-
-- `CLAUDE.md` - Project-wide code style and testing preferences
-
-**For backend changes** (files in `backend/`):
-
-- `.claude/skills/backend/SKILL.md` - Backend development patterns
-- `.claude/skills/backend/references/service-objects.md` - ServiceActor patterns
-  (for actor changes)
-- `.claude/skills/backend/references/api-development.md` - Grape API patterns
-  (for API changes)
-- `.claude/skills/backend/references/testing-patterns.md` - RSpec patterns (for
-  test changes)
-
-**For frontend changes** (files in `frontend/`):
-
-- `.claude/skills/frontend/SKILL.md` - Frontend development patterns
-- `.claude/skills/frontend/references/core-patterns.md` - React/TypeScript
-  patterns
-- `.claude/skills/frontend/references/testing.md` - Vitest/RTL patterns (for
-  test changes)
-- `.claude/skills/frontend/references/data-fetching.md` - API integration
-  patterns
-
-### 2. Perform Code Review
-
-Review the diff at `{diff_file}` against the patterns from the skill files.
-
-````yaml
+```yaml
 Task:
-  description: 'Analyze git diff for code review'
-  subagent_type: 'code-analyzer'
+  description: "Review backend infrastructure"
+  subagent_type: "general-purpose"
+  run_in_background: true
   prompt: |
-    You are a principal software engineer performing a code review.
+    You are a senior Ruby on Rails infrastructure engineer doing a deep-dive code review.
 
-    Please analyze the git diff at `{diff_file}` and provide a comprehensive code review. Be constructive and helpful in your feedback.
+    ## Your Focus
+    Review these areas:
+    - `backend/app/jobs/**/*.rb` - ActiveJob/Sidekiq background jobs
+    - `backend/app/actors/**/*.rb` - Actor pattern implementations
+    - `backend/app/lib/**/*.rb` - Library/utility code
+    - `backend/app/models/**/*.rb` - ActiveRecord models
+    - `backend/app/mailers/**/*.rb` - ActionMailer classes
+    - `backend/app/channels/**/*.rb` - ActionCable channels
+    - `backend/db/migrate/*.rb` - Database migrations
+    - `backend/config/**/*.rb` - Configuration files
+    - `.github/workflows/*.yml` - CI/CD changes
+    - `backend/spec/**/*.rb` - RSpec test files
 
-    ## Required Reading Before Review
+    Also read the diff at `{diff_file}` to understand what changed.
 
-    Read these files completely to understand project standards:
+    ## Review Criteria
 
-    **Always read:**
-    1. **CLAUDE.md** - Code style preferences, testing approach, and development workflow
+    1. **Background Jobs**: Error handling, retries, idempotency, failure handling, queue configuration
+    2. **ActiveRecord Models**: Schema design, indexes, associations, validations, callbacks, scopes
+    3. **Database Migrations**: Migration safety, rollback capability (reversible), index needs, data migrations
+    4. **Actors**: Proper use of actor pattern, error handling, state management
+    5. **External Services**: Error handling, timeouts, rate limiting
+    6. **CI/CD**: Environment variables, secrets management, deployment configuration
+    7. **Tests**: Coverage, test quality, proper mocking, factory usage (FactoryBot)
 
-    **For backend changes** (if diff contains `backend/` files):
-    2. **`.claude/skills/backend/SKILL.md`** - Backend patterns overview
-    3. **`.claude/skills/backend/references/service-objects.md`** - ServiceActor patterns
-       - Key: Use `fail!(error:)` not `fail!(errors:)` for actor failures
-       - Key: Input/output declarations, memoization patterns
-    4. **`.claude/skills/backend/references/api-development.md`** - Grape API patterns
-       - Key: Response helpers (`ok()`, `created()`, `validation_error!()`)
-       - Key: Entity auto-representation
-    5. **`.claude/skills/backend/references/testing-patterns.md`** - RSpec patterns
+    ## Output Format
+    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
+    For each issue, include:
+    - File path and line number
+    - The problematic code snippet (3-5 lines with context)
+    - What's wrong and why it matters
+    - Suggested fix (with code if applicable)
 
-    **For frontend changes** (if diff contains `frontend/` files):
-    2. **`.claude/skills/frontend/SKILL.md`** - Frontend patterns overview
-    3. **`.claude/skills/frontend/references/core-patterns.md`** - React/TypeScript patterns
-    4. **`.claude/skills/frontend/references/data-fetching.md`** - API integration patterns
-    5. **`.claude/skills/frontend/references/testing.md`** - Testing patterns
+    Also include positive findings (what's done well) and a summary of issue counts.
+```
 
-    Use the skill files as the source of truth for Andela-specific patterns and conventions.
+#### Agent 3: Frontend Agent
 
-    ## Review Focus Areas:
+```yaml
+Task:
+  description: "Review frontend components"
+  subagent_type: "general-purpose"
+  run_in_background: true
+  prompt: |
+    You are a senior frontend engineer doing a deep-dive code review.
 
-    Verify adherence to patterns and rules defined in the skill files. Focus on:
+    ## Your Focus
+    Review React + TypeScript frontend files:
 
-    ### Critical Review Areas
-    1. **Security & Authorization**
-       - Authentication and authorization properly implemented
-       - No SQL injection risks (string interpolation in SQL)
-       - Proper error handling and validation
-       - Sensitive data protection
+    **React (frontend/src/):**
+    - `pages/**/*.tsx` - Page components
+    - `components/**/*.tsx` - Reusable components
+    - `hooks/**/*.ts` - Custom hooks
+    - `contexts/**/*.tsx` - React context providers
+    - `layouts/**/*.tsx` - Layout components
+    - `services/**/*.ts` - API service functions
+    - `utils/**/*.ts` - Utility functions
+    - `types/**/*.ts` - TypeScript type definitions
+    - `router.tsx` - React Router configuration
 
-    2. **Potential Bugs**
-       - Logic errors and uncovered edge cases
-       - Race conditions and concurrency issues
-       - Nil/null safety gaps
-       - Boundary conditions
+    Also read the diff at `{diff_file}` to understand what changed.
 
-    3. **Performance Issues**
-       - N+1 queries (check for missing includes/joins)
-       - Inefficient database queries or missing indexes
-       - Unnecessary eager loading
-       - Missing pagination for large datasets
+    ## Review Criteria
 
-    4. **Code Quality Standards (from CLAUDE.md and skill files)**
-       - Complex logic extracted into utility functions
-       - TypeScript strict mode (no `any` types)
-       - Guard clauses and early returns used
-       - Functions are small and single-purpose
-       - Tests are focused and use meaningful data
+    1. **React Patterns**: Hook usage, useEffect dependencies, state management, context usage
+    2. **TypeScript**: Type safety (no `any`), proper exports, null handling, avoid `as` assertions
+    3. **TanStack Query**: Proper query/mutation usage, cache invalidation (if used)
+    4. **Error Handling**: API errors, loading states, error boundaries
+    5. **Performance**: Unnecessary re-renders, memoization needs (useMemo, useCallback)
+    6. **UX Issues**: Race conditions in UI, loading/error state coverage
+    7. **Code Quality**: Console.log statements, dead code, naming clarity
+    8. **Accessibility**: Proper ARIA attributes, keyboard navigation, semantic HTML
 
-    5. **Project-Specific Patterns (from skill files)**
-       - Backend: ServiceActor patterns (`fail!(error:)`, input/output declarations)
-       - Backend: Grape API patterns (response helpers, entity serialization)
-       - Frontend: React patterns (component structure, hooks usage)
-       - Frontend: Data fetching patterns (API client usage)
+    ## Output Format
+    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
+    For each issue, include:
+    - File path and line number
+    - The problematic code snippet (3-5 lines with context)
+    - What's wrong and why it matters
+    - Suggested fix (with code if applicable)
 
-    ### Review Categories:
+    Also include positive findings (what's done well) and a summary of issue counts.
+```
 
-    Classify each issue as:
+#### Agent 4: Architecture Agent
 
-    **🚫 BLOCKING**: Must be fixed before merge
-    - Security vulnerabilities
-    - Missing test coverage
-    - Failing tests
-    - Requirements not met
-    - Framework convention violations (Rails/React)
-    - Performance issues in production code
-    - Code not formatted with `pnpm run format`
+```yaml
+Task:
+  description: "Architecture review"
+  subagent_type: "general-purpose"
+  run_in_background: true
+  prompt: |
+    You are a principal software architect doing an architectural review.
 
-    **⚠️ NON-BLOCKING**: Should be addressed (create TODO or tech debt ticket)
-    - Confusing naming
-    - Performance issues behind feature flags
-    - Code style issues
-    - Missing E2E test coverage
-    - Code organization improvements
+    Read the diff at `{diff_file}` to understand the full scope of changes.
 
-    **💡 SUGGESTIONS**: Nice to have (discretionary)
-    - Alternative approaches
-    - Minor optimizations
-    - Style preferences (use "nit:")
-    - Additional comments for maintainability
+    ## Your Focus
+    Review the ARCHITECTURE and DESIGN, not line-by-line code:
 
-    ## Approach:
+    1. **Data Flow Analysis**: Trace complete flows from user action to database and back. Are there gaps?
 
-    Use the **Socratic method** with an **empathetic approach**:
-    - Ask questions rather than demand changes: "Could we consider...?", "What would happen if...?", "Is this intentional?"
-    - Acknowledge what's done well before critiquing
-    - Emphasize collaboration and learning
-    - Provide context for suggestions
-    - Include code examples where helpful
+    2. **State Machine Correctness**: If there are status/state fields, are all transitions valid? Can the system get stuck?
 
-    ## Output Format:
+    3. **Concurrency & Race Conditions**: What if multiple operations happen simultaneously? What if connections drop mid-operation?
 
-    Structure your review as:
+    4. **Error Recovery**: How does the system recover from failures? Are there orphaned states?
+
+    5. **API Contract**: Are contracts between frontend/backend clear and consistent?
+
+    6. **Security Architecture**: Authentication flows, authorization, token handling
+
+    7. **Scalability Concerns**: Will this work at scale? Bottlenecks?
+
+    ## Output Format
+    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
+    For each architectural issue, include:
+    - Affected files/components
+    - What's the concern and why it matters
+    - Suggested approach to address it
+
+    Also include:
+    - Data flow diagram (text-based)
+    - State machine analysis (if applicable)
+    - List of race conditions with risk levels
+    - Security assessment
+    - Positive findings (good architectural decisions)
+    - Summary of issue counts
+```
+
+### 3. Wait for All Agents to Complete
+
+Use TaskOutput to retrieve results from all 4 agents. Wait for each to complete.
+
+### 4. Launch Formatter Agent
+
+After all 4 analysis agents complete, launch a **Formatter Agent** to transform
+the raw findings into a polished, Socratic code review.
+
+```yaml
+Task:
+  description: "Format code review findings with Socratic tone"
+  subagent_type: "general-purpose"
+  prompt: |
+    You are a code review formatter. Your job is to take raw findings from
+    4 analysis agents and format them into a polished, Socratic code review.
+
+    ## Input - Raw Findings from Analysis Agents
+
+    ### Backend API Agent Findings:
+    {agent1_output}
+
+    ### Backend Infrastructure Agent Findings:
+    {agent2_output}
+
+    ### Frontend Agent Findings:
+    {agent3_output}
+
+    ### Architecture Agent Findings:
+    {agent4_output}
+
+    ## Your Task
+
+    1. **Preserve ALL issues** - Do not drop any findings. Every issue from
+       every agent must appear in the final review.
+
+    2. **Re-categorize severity**:
+       - CRITICAL + HIGH → **🚫 BLOCKING** (must fix before merge)
+       - MEDIUM → **⚠️ NON-BLOCKING** (should address or create TODO)
+       - LOW → **💡 SUGGESTIONS** (nice to have)
+
+    3. **For each issue**, format with:
+       - Clear title
+       - File location with line number: `file:line`
+       - Code snippet showing the problem (use the snippets from agents)
+       - Socratic question (e.g., "Could we consider...?", "What would happen if...?")
+       - Context explaining why it matters
+       - Suggested fix with actual code
+
+    4. **Add these sections**:
+       - Executive summary table (Blocking/Non-Blocking/Suggestions by category)
+       - "✅ What I Really Liked" (consolidate positive findings from all agents)
+       - "❓ Questions for Discussion" (product/business questions that arose)
+       - Architecture diagrams (from Architecture agent)
+       - Summary checklists with file locations
+
+    ## Output Format
+
+    Use this exact structure:
 
     ```markdown
     # Code Review: [Feature Name]
 
     ## Overview
-    [Empathetic summary - acknowledge good work, provide context]
+    [Empathetic summary - acknowledge good work first, then provide context]
+
+    ---
+
+    ## Executive Summary
+
+    | Category      | Blocking | Non-Blocking | Suggestions |
+    | ------------- | -------- | ------------ | ----------- |
+    | Backend API   | X        | X            | X           |
+    | Backend Infra | X        | X            | X           |
+    | Frontend      | X        | X            | X           |
+    | Architecture  | X        | X            | X           |
+    | **Total**     | **X**    | **X**        | **X**       |
 
     ---
 
@@ -343,9 +482,19 @@ Task:
     ### 1. [Issue Title]
     **Location**: `file:line`
 
+    **Current Code**:
+    ```[language]
+    // the problematic code
+    ```
+
     **Question**: [Socratic question]
+
     **Context**: [Why this matters]
-    **Request**: [What needs to change]
+
+    **Suggested Fix**:
+    ```[language]
+    // the fix
+    ```
 
     ---
 
@@ -355,42 +504,56 @@ Task:
     ---
 
     ## 💡 Suggestions
-    [Same format]
+    [Same format, can be more concise]
 
     ---
 
     ## ✅ What I Really Liked
-    [List positive aspects]
+    [Specific examples of good patterns, clean code, thoughtful design]
 
     ---
 
-    ## Questions for Discussion
-    [Product/business questions to align on]
+    ## ❓ Questions for Discussion
+    [Product/business questions that arose during review]
+
+    ---
+
+    ## Architecture Diagram
+    [Include diagrams from Architecture agent]
 
     ---
 
     ## Summary
-    **Must Address Before Merge**: [Checklist]
-    **Should Address**: [Checklist]
-    **Nice to Have**: [Checklist]
+
+    **Must Address Before Merge:**
+    - [ ] Issue 1 (`file:line`)
+    - [ ] Issue 2 (`file:line`)
+
+    **Should Address (or create TODO):**
+    - [ ] Issue 1
+    - [ ] Issue 2
+
+    **Nice to Have:**
+    - [ ] Suggestion 1
+    - [ ] Suggestion 2
     ```
 
-    Return the complete review in markdown format. Be thorough but concise.
-````
+    Remember: Your job is to FORMAT, not to filter. Include ALL issues from
+    ALL agents. The analysis agents did the hard work of finding issues -
+    you're making them presentable and actionable.
+```
 
-### 3. Write Review Output
+### 5. Write Review Output
 
-Write the agent's review output to the branch-specific review file:
+Write the Formatter Agent's output to the review file:
 
 ```yaml
 Write:
-  file_path: '{review_file}'
-  content: '{agent_review_output}'
+  file_path: "{review_file}"
+  content: "{formatter_agent_output}"
 ```
 
-### 4. Inform User
-
-Provide summary to user:
+### 6. Inform User
 
 ```
 ✅ Code review complete!
@@ -398,110 +561,95 @@ Provide summary to user:
 📄 Diff saved to: {diff_file}
 📄 Review saved to: {review_file}
 
-Summary:
-- Blocking issues: {count}
-- Non-blocking issues: {count}
-- Suggestions: {count}
+## Results Summary
+
+| Category      | Blocking | Non-Blocking | Suggestions |
+|---------------|----------|--------------|-------------|
+| Backend API   | X        | X            | X           |
+| Backend Infra | X        | X            | X           |
+| Frontend      | X        | X            | X           |
+| Architecture  | X        | X            | X           |
+| **Total**     | **X**    | **X**        | **X**       |
+
+## Top Blocking Issues
+1. [Issue 1] - `file:line`
+2. [Issue 2] - `file:line`
+3. [Issue 3] - `file:line`
 
 Next steps:
 1. Review the detailed feedback in {review_file}
-2. Address blocking issues before requesting PR approval
-3. Consider non-blocking issues and suggestions
-4. Discuss any questions with your team
-```
-
-### 5. Optional: Post to GitHub PR
-
-If you want to post the review as a PR comment, run:
-
-```bash
-gh pr comment --body-file {review_file}
-```
-
-Or ask the user:
-
-```yaml
-AskUserQuestion:
-  questions:
-    - question: 'Post this review as a PR comment?'
-      header: 'GitHub PR'
-      multiSelect: false
-      options:
-        - label: 'Yes, post to PR'
-          description: 'Comment will be visible to all reviewers'
-        - label: 'No, keep local only'
-          description: 'Review stays in tmp/ directory'
-```
-
-If user selects "Yes", verify gh CLI is available and run:
-
-```bash
-# Check if gh CLI is installed
-if ! command -v gh &> /dev/null; then
-    echo "❌ GitHub CLI (gh) is not installed."
-    echo "Install: https://cli.github.com/"
-    exit 1
-fi
-
-# Verify there's an active PR
-if ! gh pr view &> /dev/null; then
-    echo "❌ No pull request found for current branch."
-    echo "Create one first: gh pr create"
-    exit 1
-fi
-
-# Post the review
-gh pr comment --body-file {review_file}
+2. Address BLOCKING issues before requesting PR approval
+3. Consider NON-BLOCKING issues (or create TODOs)
+4. Discuss questions with your team
 ```
 
 ## Tips
 
+- **Parallel execution**: All 4 analysis agents run simultaneously
+- **Deep analysis**: Each agent focuses on a specific domain
+- **Architecture review**: Catches systemic issues that line-by-line review misses
+- **Formatter Agent**: Transforms raw findings into Socratic, actionable review
+- **No issue loss**: Formatter preserves ALL findings from analysis agents
 - **Rebase strategy**: Uses `git rebase` to keep clean linear history with main
-- **Includes everything**: Captures committed changes, uncommitted changes, AND
-  new untracked files
-- **Incremental file naming**: Automatically creates `-diff-1.txt`,
-  `-diff-2.txt`, etc. to avoid overwriting previous reviews
-- **Stash protection**: Automatically stashes/restores uncommitted work during
-  rebase
-- **Conflict detection**: Stops if rebase conflicts occur with clear resolution
-  instructions
-- **Specialized agents**: Uses code-analyzer for deep analysis and context
-  management
-- **Safe operations**: Returns to your feature branch after updating main
+- **Incremental file naming**: Automatically creates `-diff-1.txt`, `-diff-2.txt`
+- **Dynamic discovery**: Loads project skills and agents if available
 
-## Workflow Summary
+## Agent Architecture
 
 ```
-Current Branch (feature/add-login)
-    ↓
-Stash uncommitted changes (if any)
-    ↓
-Checkout & Update main from origin
-    ↓
-Return to feature branch & restore stash
-    ↓
-Rebase feature/add-login onto main
-    ↓
-Generate Diff (main vs HEAD + uncommitted + new files)
-    ↓
-Save to tmp/git-diffs/feature-add-login-diff.txt
-(or -diff-1.txt, -diff-2.txt if file exists)
-    ↓
-AI Code Review via code-analyzer agent
-    ↓
-Save to tmp/code-reviews/feature-add-login-review.md
-(or -review-1.md, -review-2.md if file exists)
+┌─────────────────────────────────────────────────────────────┐
+│                    Code Review Orchestrator                  │
+├─────────────────────────────────────────────────────────────┤
+│  Step 1: Discover skills/agents (graceful fallback)         │
+├─────────────┬─────────────┬─────────────┬──────────────────┤
+│  Backend    │  Backend    │  Frontend   │   Architecture   │
+│  API Agent  │  Infra      │  Agent      │   Agent          │
+│             │  Agent      │             │                  │
+├─────────────┼─────────────┼─────────────┼──────────────────┤
+│ - Grape API │ - Jobs      │ - Pages     │ - Data flow      │
+│ - Controllers│ - Actors   │ - Hooks     │ - State machine  │
+│ - Entities  │ - Models    │ - Context   │ - Race conditions│
+│ - Validators│ - Migrations│ - Components│ - Security       │
+│ - Error     │ - CI/CD     │ - Types     │ - Scalability    │
+│   handling  │ - Tests     │ - Services  │ - API contracts  │
+│             │ - Mailers   │ - Utils     │                  │
+└─────────────┴─────────────┴─────────────┴──────────────────┘
+                              │
+                              │ (Raw findings: CRITICAL/HIGH/MEDIUM/LOW)
+                              ▼
+                    ┌─────────────────┐
+                    │ Formatter Agent │
+                    │ - Re-categorize │
+                    │ - Socratic tone │
+                    │ - Code snippets │
+                    │ - Suggested fix │
+                    └─────────────────┘
+                              │
+                              │ (Formatted: BLOCKING/NON-BLOCKING/SUGGESTIONS)
+                              ▼
+                    ┌─────────────────┐
+                    │  Final Review   │
+                    │  (Socratic +    │
+                    │   Empathetic)   │
+                    └─────────────────┘
 ```
 
 ## Note on Review Quality
 
 This command provides a principal engineer-level review using:
 
-- **Skill-based review**: Reads backend/frontend skill files for project-specific patterns
-- **Project standards**: CLAUDE.md code style and testing preferences
-- **Pattern enforcement**: ServiceActor conventions, Grape API patterns, React patterns
-- **Socratic method**: Collaborative, question-based feedback
-- **Empathetic approach**: Constructive, learning-focused communication
+- **Parallel specialized agents**: 4 analysis agents with domain expertise run
+  simultaneously to find ALL issues
+- **Formatter Agent**: Transforms raw findings into polished Socratic review
+  without losing any issues
+- **Deep analysis**: Each agent thoroughly reviews its domain (not surface-level
+  scanning)
+- **Architecture review**: Dedicated agent for systemic issues, race conditions,
+  and design
+- **Comprehensive coverage**: Rails backend, React frontend, and architecture
+- **Socratic method**: Questions like "Could we consider...?" instead of demands
+- **Empathetic tone**: Acknowledges good work before providing constructive feedback
+- **Prioritized findings**: BLOCKING → NON-BLOCKING → SUGGESTIONS
 
-The review aims to maintain high code quality while fostering a positive,
-educational environment for all team members.
+The two-stage approach (analysis → formatting) catches significantly more issues
+than single-pass review while producing polished, actionable output.
