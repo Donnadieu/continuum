@@ -15,6 +15,8 @@ def mock_storage_service():
     """Create a mock storage service."""
     storage = MagicMock()
     storage._get_storage.return_value = MagicMock()
+    storage.write_raw_data = AsyncMock(return_value="test/path.json")
+    storage.write_event_log = AsyncMock(return_value="test/event.json")
     return storage
 
 
@@ -203,11 +205,13 @@ class TestSyncEvents:
             )
 
         assert len(paths) == 1
-        assert f"users/{user_id}/raw/calendar/test_event_123.json" in paths[0]
 
-        # Verify storage was called
-        storage_client = mock_storage_service._get_storage.return_value
-        storage_client.upload.assert_called_once()
+        # Verify storage was called with correct arguments
+        mock_storage_service.write_raw_data.assert_called_once()
+        call_kwargs = mock_storage_service.write_raw_data.call_args[1]
+        assert call_kwargs["user_id"] == user_id
+        assert call_kwargs["data_type"] == "calendar"
+        assert call_kwargs["data_id"] == "test_event_123"
 
     @pytest.mark.asyncio
     async def test_sync_events_with_pagination(
@@ -253,8 +257,7 @@ class TestSyncEvents:
         assert len(paths) == 2
 
         # Verify storage was called twice
-        storage_client = mock_storage_service._get_storage.return_value
-        assert storage_client.upload.call_count == 2
+        assert mock_storage_service.write_raw_data.call_count == 2
 
     @pytest.mark.asyncio
     async def test_sync_events_with_time_bounds(

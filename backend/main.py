@@ -86,18 +86,11 @@ def create_app() -> FastAPI:
     # Include API routes
     app.include_router(api_router, prefix="/api")
 
-    # Serve static frontend files in production
-    static_dir = Path(__file__).parent.parent / "dist" / "public"
-    if static_dir.exists():
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
-        
-        @app.get("/{full_path:path}")
-        async def serve_spa(full_path: str):
-            """Serve SPA frontend for all non-API routes."""
-            file_path = static_dir / full_path
-            if file_path.exists() and file_path.is_file():
-                return FileResponse(file_path)
-            return FileResponse(static_dir / "index.html")
+    # Health check endpoint (must be defined before catch-all route)
+    @app.get("/health")
+    async def health_check() -> dict:
+        """Health check endpoint."""
+        return {"status": "healthy", "app": settings.app_name}
 
     @app.on_event("startup")
     async def startup_event() -> None:
@@ -114,10 +107,18 @@ def create_app() -> FastAPI:
         """Run on application shutdown."""
         logger.info("Shutting down Continuum")
 
-    @app.get("/health")
-    async def health_check() -> dict:
-        """Health check endpoint."""
-        return {"status": "healthy", "app": settings.app_name}
+    # Serve static frontend files in production (must be last due to catch-all route)
+    static_dir = Path(__file__).parent.parent / "dist" / "public"
+    if static_dir.exists():
+        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str):
+            """Serve SPA frontend for all non-API routes."""
+            file_path = static_dir / full_path
+            if file_path.exists() and file_path.is_file():
+                return FileResponse(file_path)
+            return FileResponse(static_dir / "index.html")
 
     return app
 

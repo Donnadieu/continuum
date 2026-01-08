@@ -48,11 +48,13 @@ def mock_settings_no_neo4j():
 
 
 @pytest.fixture
-def mock_driver():
+def mock_driver(mock_session):
     """Create a mock Neo4j async driver."""
     driver = AsyncMock()
     driver.verify_connectivity = AsyncMock()
     driver.close = AsyncMock()
+    # session() should return the mock_session directly (not a coroutine)
+    driver.session = MagicMock(return_value=mock_session)
     return driver
 
 
@@ -263,7 +265,6 @@ class TestNeo4jServiceIndexSetup:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -293,7 +294,6 @@ class TestNeo4jServiceIndexSetup:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 # Simulate some indexes already existing
                 mock_session.run = AsyncMock(
                     side_effect=[Exception("Index already exists")] * 4 + [None] * 4
@@ -314,7 +314,6 @@ class TestNeo4jServiceIndexSetup:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -360,7 +359,6 @@ class TestNeo4jServiceIndexRecord:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -386,7 +384,6 @@ class TestNeo4jServiceIndexRecord:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -414,7 +411,6 @@ class TestNeo4jServiceIndexRecord:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -440,7 +436,6 @@ class TestNeo4jServiceIndexRecord:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -470,7 +465,6 @@ class TestNeo4jServiceIndexRecord:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -518,7 +512,6 @@ class TestNeo4jServiceCreateRelationship:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -546,7 +539,6 @@ class TestNeo4jServiceCreateRelationship:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -573,7 +565,6 @@ class TestNeo4jServiceCreateRelationship:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -625,7 +616,6 @@ class TestNeo4jServiceQuery:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
                     {"n": {"id": "1", "name": "Entity 1"}},
@@ -649,7 +639,6 @@ class TestNeo4jServiceQuery:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
 
@@ -694,7 +683,6 @@ class TestNeo4jServiceSemanticSearch:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
                     {"result": {"id": "1", "name": "Entity 1", "score": 0.95}},
@@ -725,7 +713,6 @@ class TestNeo4jServiceSemanticSearch:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
 
@@ -781,7 +768,6 @@ class TestNeo4jServiceRebuildFromStorage:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -822,7 +808,6 @@ class TestNeo4jServiceRebuildFromStorage:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -844,7 +829,6 @@ class TestNeo4jServiceRebuildFromStorage:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
 
                 service = Neo4jService()
                 await service.connect()
@@ -897,7 +881,6 @@ class TestNeo4jServiceGetEntityWithEpisodes:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
                     {
@@ -935,7 +918,6 @@ class TestNeo4jServiceGetEntityWithEpisodes:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
 
@@ -967,7 +949,6 @@ class TestNeo4jServiceFindPath:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
                     {
@@ -1003,7 +984,6 @@ class TestNeo4jServiceFindPath:
 
             with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
-                mock_driver.session.return_value = mock_session
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
 

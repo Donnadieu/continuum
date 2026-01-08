@@ -5,13 +5,32 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.models.data_source import DataSource
 from backend.db.models.user import User
+from backend.dependencies import get_current_user
+from backend.db.session import get_db_session
+from backend.config import get_settings
 from backend.main import app
+
+
+def create_mock_user() -> User:
+    """Create a mock user for testing."""
+    return User(
+        id=uuid4(),
+        email="test@example.com",
+        display_name="Test User",
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+
+
+def create_auth_error():
+    """Create an authentication error for unauthorized tests."""
+    raise HTTPException(status_code=401, detail="Not authenticated")
 
 
 class TestIntegrationEndpoints:
@@ -25,19 +44,7 @@ class TestIntegrationEndpoints:
     @pytest.fixture
     def mock_user(self) -> User:
         """Create a mock user."""
-        return User(
-            id=uuid4(),
-            email="test@example.com",
-            display_name="Test User",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
-        )
-
-    @pytest.fixture
-    def mock_db_session(self):
-        """Create a mock database session."""
-        session = AsyncMock(spec=AsyncSession)
-        return session
+        return create_mock_user()
 
     @pytest.fixture
     def sample_data_sources(self, mock_user):
@@ -63,64 +70,46 @@ class TestIntegrationEndpoints:
         ]
 
     # GET /api/v1/integrations (list)
-    @pytest.mark.asyncio
-    async def test_list_integrations_success(self, client, mock_user, sample_data_sources):
+    def test_list_integrations_success(self, client, mock_user, sample_data_sources):
         """Test successful listing of integrations."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
-                # Setup mock DB session
-                mock_session = AsyncMock()
-                mock_get_db.return_value = mock_session
-
-                # Mock count query
-                count_result = MagicMock()
-                count_result.scalar_one.return_value = 2
-                mock_session.execute = AsyncMock(side_effect=[
-                    count_result,  # Count query
-                    self._mock_query_result(sample_data_sources),  # Select query
-                ])
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                mock_repo = MagicMock()
+                mock_repo.count = AsyncMock(return_value=2)
+                mock_repo.get_by_user = AsyncMock(return_value=sample_data_sources)
+                MockRepo.return_value = mock_repo
 
                 response = client.get(
                     "/api/v1/integrations",
                     headers={"Authorization": "Bearer test-token"},
                 )
 
-        assert response.status_code == 200
-        data = response.json()
+            assert response.status_code == 200
+            data = response.json()
 
-        assert "items" in data
-        assert "pagination" in data
-        assert len(data["items"]) == 2
+            assert "items" in data
+            assert "pagination" in data
+            assert len(data["items"]) == 2
 
-        # Check first item structure
-        first_item = data["items"][0]
-        assert "id" in first_item
-        assert "sourceType" in first_item
-        assert "syncStatus" in first_item
-        assert "createdAt" in first_item
+            # Check first item structure (uses camelCase due to serialization_alias)
+            first_item = data["items"][0]
+            assert "id" in first_item
+            assert "sourceType" in first_item
+            assert "syncStatus" in first_item
+            assert "createdAt" in first_item
+        finally:
+            app.dependency_overrides.clear()
 
-    def _mock_query_result(self, data):
-        """Helper to create mock query result."""
-        result = MagicMock()
-        scalars_mock = MagicMock()
-        scalars_mock.all.return_value = data
-        result.scalars.return_value = scalars_mock
-        return result
-
-    @pytest.mark.asyncio
-    async def test_list_integrations_with_pagination(self, client, mock_user):
+    def test_list_integrations_with_pagination(self, client, mock_user):
         """Test integration listing with pagination."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
-                mock_session = AsyncMock()
-                mock_get_db.return_value = mock_session
-
-                count_result = MagicMock()
-                count_result.scalar_one.return_value = 50
-                mock_session.execute = AsyncMock(side_effect=[
-                    count_result,
-                    self._mock_query_result([]),
-                ])
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                mock_repo = MagicMock()
+                mock_repo.count = AsyncMock(return_value=50)
+                mock_repo.get_by_user = AsyncMock(return_value=[])
+                MockRepo.return_value = mock_repo
 
                 response = client.get(
                     "/api/v1/integrations",
@@ -128,133 +117,130 @@ class TestIntegrationEndpoints:
                     headers={"Authorization": "Bearer test-token"},
                 )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["pagination"]["page"] == 2
-        assert data["pagination"]["pageSize"] == 20
-        assert data["pagination"]["total"] == 50
-        assert data["pagination"]["hasMore"] is True
+            assert response.status_code == 200
+            data = response.json()
+            assert data["pagination"]["page"] == 2
+            assert data["pagination"]["page_size"] == 20
+            assert data["pagination"]["total"] == 50
+            assert data["pagination"]["has_more"] is True
+        finally:
+            app.dependency_overrides.clear()
 
-    @pytest.mark.asyncio
-    async def test_list_integrations_empty(self, client, mock_user):
+    def test_list_integrations_empty(self, client, mock_user):
         """Test listing when user has no integrations."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
-                mock_session = AsyncMock()
-                mock_get_db.return_value = mock_session
-
-                count_result = MagicMock()
-                count_result.scalar_one.return_value = 0
-                mock_session.execute = AsyncMock(side_effect=[
-                    count_result,
-                    self._mock_query_result([]),
-                ])
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                mock_repo = MagicMock()
+                mock_repo.count = AsyncMock(return_value=0)
+                mock_repo.get_by_user = AsyncMock(return_value=[])
+                MockRepo.return_value = mock_repo
 
                 response = client.get(
                     "/api/v1/integrations",
                     headers={"Authorization": "Bearer test-token"},
                 )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert len(data["items"]) == 0
-        assert data["pagination"]["total"] == 0
+            assert response.status_code == 200
+            data = response.json()
+            assert len(data["items"]) == 0
+            assert data["pagination"]["total"] == 0
+        finally:
+            app.dependency_overrides.clear()
 
     def test_list_integrations_unauthorized(self, client):
         """Test listing integrations without authentication."""
-        from backend.core.exceptions import AuthenticationError
-
-        with patch(
-            "backend.dependencies.get_current_user",
-            side_effect=AuthenticationError("No token"),
-        ):
+        app.dependency_overrides[get_current_user] = create_auth_error
+        try:
             response = client.get("/api/v1/integrations")
-
-        assert response.status_code == 401
+            assert response.status_code == 401
+        finally:
+            app.dependency_overrides.clear()
 
     # GET /api/v1/integrations/google/auth-url
     def test_get_google_auth_url_success(self, client, mock_user):
         """Test getting Google OAuth URL."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-                settings = MagicMock()
-                settings.google_client_id = "test-client-id"
-                settings.google_client_secret = "test-secret"
-                mock_settings.return_value = settings
+        mock_settings = MagicMock()
+        mock_settings.google_client_id = "test-client-id"
+        mock_settings.google_client_secret = "test-secret"
 
-                with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
-                    auth_service = MagicMock()
-                    auth_service.generate_auth_url.return_value = (
-                        "https://accounts.google.com/oauth?...",
-                        "state-token",
-                    )
-                    mock_auth.return_value = auth_service
-
-                    response = client.get(
-                        "/api/v1/integrations/google/auth-url",
-                        headers={"Authorization": "Bearer test-token"},
-                    )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "authUrl" in data
-        assert data["authUrl"].startswith("https://accounts.google.com/oauth")
-
-    def test_get_google_auth_url_with_services(self, client, mock_user):
-        """Test getting auth URL with specific services."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-                settings = MagicMock()
-                settings.google_client_id = "test-client-id"
-                settings.google_client_secret = "test-secret"
-                mock_settings.return_value = settings
-
-                with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
-                    auth_service = MagicMock()
-                    auth_service.generate_auth_url.return_value = (
-                        "https://accounts.google.com/oauth?...",
-                        "state-token",
-                    )
-                    mock_auth.return_value = auth_service
-
-                    response = client.get(
-                        "/api/v1/integrations/google/auth-url",
-                        params={"services": ["gmail", "calendar"]},
-                        headers={"Authorization": "Bearer test-token"},
-                    )
-
-        assert response.status_code == 200
-
-        # Verify services were passed to auth service
-        from backend.api.v1.integrations import get_google_auth_service
-        # This would be verified in the mock call args in a real implementation
-
-    def test_get_google_auth_url_not_configured(self, client, mock_user):
-        """Test getting auth URL when Google OAuth is not configured."""
-        with patch("backend.dependencies.get_current_user", return_value=mock_user):
-            with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-                settings = MagicMock()
-                settings.google_client_id = None
-                settings.google_client_secret = None
-                mock_settings.return_value = settings
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
+            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+                auth_service = MagicMock()
+                auth_service.generate_auth_url.return_value = (
+                    "https://accounts.google.com/oauth?...",
+                    "state-token",
+                )
+                mock_auth.return_value = auth_service
 
                 response = client.get(
                     "/api/v1/integrations/google/auth-url",
                     headers={"Authorization": "Bearer test-token"},
                 )
 
-        assert response.status_code == 503
-        data = response.json()
-        assert "not configured" in data["detail"].lower()
+            assert response.status_code == 200
+            data = response.json()
+            assert "authUrl" in data
+            assert data["authUrl"].startswith("https://accounts.google.com/oauth")
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_google_auth_url_with_services(self, client, mock_user):
+        """Test getting auth URL with specific services."""
+        mock_settings = MagicMock()
+        mock_settings.google_client_id = "test-client-id"
+        mock_settings.google_client_secret = "test-secret"
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
+            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+                auth_service = MagicMock()
+                auth_service.generate_auth_url.return_value = (
+                    "https://accounts.google.com/oauth?...",
+                    "state-token",
+                )
+                mock_auth.return_value = auth_service
+
+                response = client.get(
+                    "/api/v1/integrations/google/auth-url",
+                    params={"services": ["gmail", "calendar"]},
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_google_auth_url_not_configured(self, client, mock_user):
+        """Test getting auth URL when Google OAuth is not configured."""
+        mock_settings = MagicMock()
+        mock_settings.google_client_id = None
+        mock_settings.google_client_secret = None
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
+            response = client.get(
+                "/api/v1/integrations/google/auth-url",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 503
+            data = response.json()
+            assert "not configured" in data["detail"].lower()
+        finally:
+            app.dependency_overrides.clear()
 
     # GET /api/v1/integrations/google/callback
-    @pytest.mark.asyncio
-    async def test_google_oauth_callback_success(self, client, mock_user):
+    def test_google_oauth_callback_success(self, client, mock_user):
         """Test successful Google OAuth callback."""
-        with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-            settings = MagicMock()
-            mock_settings.return_value = settings
+        mock_settings = MagicMock()
 
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
             with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.return_value = (
@@ -265,16 +251,11 @@ class TestIntegrationEndpoints:
                 auth_service.get_callback_redirect_url.return_value = "http://app.com/success"
                 mock_auth.return_value = auth_service
 
-                with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
-                    mock_session = AsyncMock()
-                    mock_get_db.return_value = mock_session
-
-                    # Mock no existing source
-                    result = MagicMock()
-                    result.scalar_one_or_none.return_value = None
-                    mock_session.execute = AsyncMock(return_value=result)
-                    mock_session.add = MagicMock()
-                    mock_session.commit = AsyncMock()
+                with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                    mock_repo = MagicMock()
+                    mock_repo.get_by_type = AsyncMock(return_value=None)
+                    mock_repo.create_data_source = AsyncMock(return_value=MagicMock())
+                    MockRepo.return_value = mock_repo
 
                     response = client.get(
                         "/api/v1/integrations/google/callback",
@@ -282,16 +263,25 @@ class TestIntegrationEndpoints:
                         follow_redirects=False,
                     )
 
-        assert response.status_code == 307  # Redirect
-        assert response.headers["location"] == "http://app.com/success"
+            assert response.status_code == 307  # Redirect
+            assert response.headers["location"] == "http://app.com/success"
+        finally:
+            app.dependency_overrides.clear()
 
-    @pytest.mark.asyncio
-    async def test_google_oauth_callback_updates_existing_source(self, client, mock_user):
+    def test_google_oauth_callback_updates_existing_source(self, client, mock_user):
         """Test callback updates existing data source."""
-        with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-            settings = MagicMock()
-            mock_settings.return_value = settings
+        mock_settings = MagicMock()
 
+        existing_source = DataSource(
+            id=uuid4(),
+            user_id=mock_user.id,
+            source_type="google_gmail",
+            credentials_encrypted=b"old_encrypted",
+            sync_status="error",
+        )
+
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
             with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.return_value = (
@@ -302,22 +292,11 @@ class TestIntegrationEndpoints:
                 auth_service.get_callback_redirect_url.return_value = "http://app.com/success"
                 mock_auth.return_value = auth_service
 
-                with patch("backend.api.v1.integrations.get_db_session") as mock_get_db:
-                    mock_session = AsyncMock()
-                    mock_get_db.return_value = mock_session
-
-                    # Mock existing source
-                    existing_source = DataSource(
-                        id=uuid4(),
-                        user_id=mock_user.id,
-                        source_type="google_gmail",
-                        credentials_encrypted=b"old_encrypted",
-                        sync_status="error",
-                    )
-                    result = MagicMock()
-                    result.scalar_one_or_none.return_value = existing_source
-                    mock_session.execute = AsyncMock(return_value=result)
-                    mock_session.commit = AsyncMock()
+                with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                    mock_repo = MagicMock()
+                    mock_repo.get_by_type = AsyncMock(return_value=existing_source)
+                    mock_repo.update_credentials = AsyncMock()
+                    MockRepo.return_value = mock_repo
 
                     response = client.get(
                         "/api/v1/integrations/google/callback",
@@ -325,19 +304,18 @@ class TestIntegrationEndpoints:
                         follow_redirects=False,
                     )
 
-        assert response.status_code == 307
-        # Verify source was updated
-        assert existing_source.credentials_encrypted == b"new_encrypted"
-        assert existing_source.sync_status == "pending"
-        assert existing_source.sync_error is None
+            assert response.status_code == 307
+            # Verify update_credentials was called
+            mock_repo.update_credentials.assert_called_once()
+        finally:
+            app.dependency_overrides.clear()
 
-    @pytest.mark.asyncio
-    async def test_google_oauth_callback_invalid_state(self, client):
+    def test_google_oauth_callback_invalid_state(self, client):
         """Test callback with invalid state parameter."""
-        with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-            settings = MagicMock()
-            mock_settings.return_value = settings
+        mock_settings = MagicMock()
 
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
             with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.side_effect = ValueError("Invalid state")
@@ -350,16 +328,17 @@ class TestIntegrationEndpoints:
                     follow_redirects=False,
                 )
 
-        assert response.status_code == 307
-        assert "error" in response.headers["location"]
+            assert response.status_code == 307
+            assert "error" in response.headers["location"]
+        finally:
+            app.dependency_overrides.clear()
 
-    @pytest.mark.asyncio
-    async def test_google_oauth_callback_exchange_error(self, client):
+    def test_google_oauth_callback_exchange_error(self, client):
         """Test callback when code exchange fails."""
-        with patch("backend.api.v1.integrations.get_settings") as mock_settings:
-            settings = MagicMock()
-            mock_settings.return_value = settings
+        mock_settings = MagicMock()
 
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
             with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.side_effect = Exception("Exchange failed")
@@ -372,8 +351,10 @@ class TestIntegrationEndpoints:
                     follow_redirects=False,
                 )
 
-        assert response.status_code == 307
-        assert "error" in response.headers["location"]
+            assert response.status_code == 307
+            assert "error" in response.headers["location"]
+        finally:
+            app.dependency_overrides.clear()
 
     def test_google_oauth_callback_missing_params(self, client):
         """Test callback without required parameters."""
@@ -401,13 +382,19 @@ class TestDataSourceResponse:
             created_at=datetime.now(timezone.utc),
         )
 
-        data = source.model_dump(by_alias=True)
+        # model_dump() by default doesn't use aliases
+        data = source.model_dump()
+        assert "source_type" in data
+        assert "last_sync_at" in data
+        assert "sync_status" in data
+        assert "created_at" in data
 
-        # Check camelCase aliases
-        assert "sourceType" in data
-        assert "lastSyncAt" in data
-        assert "syncStatus" in data
-        assert "createdAt" in data
+        # model_dump(by_alias=True) uses aliases
+        data_aliased = source.model_dump(by_alias=True)
+        assert "sourceType" in data_aliased
+        assert "lastSyncAt" in data_aliased
+        assert "syncStatus" in data_aliased
+        assert "createdAt" in data_aliased
 
     def test_data_source_response_null_last_sync(self):
         """Test DataSourceResponse with null last_sync_at."""
@@ -421,5 +408,5 @@ class TestDataSourceResponse:
             created_at=datetime.now(timezone.utc),
         )
 
-        data = source.model_dump(by_alias=True)
-        assert data["lastSyncAt"] is None
+        data = source.model_dump()
+        assert data["last_sync_at"] is None

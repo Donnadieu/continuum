@@ -113,6 +113,8 @@ def mock_storage_service():
     """Create a mock storage service."""
     storage = MagicMock()
     storage._get_storage.return_value = MagicMock()
+    storage.write_raw_data = AsyncMock(return_value="test/path.json")
+    storage.write_event_log = AsyncMock(return_value="test/event.json")
     return storage
 
 
@@ -265,6 +267,10 @@ class TestContactsSyncService:
     @pytest.mark.asyncio
     async def test_store_contact(self, test_user_id: UUID, mock_storage_service):
         """Test storing a contact to storage."""
+        # Set up mock to return expected path
+        expected_path = f'users/{test_user_id}/raw/contact/c123.json'
+        mock_storage_service.write_raw_data = AsyncMock(return_value=expected_path)
+
         service = ContactsSyncService(storage_service=mock_storage_service)
 
         contact = ContactRecord(
@@ -277,13 +283,15 @@ class TestContactsSyncService:
         # Call store
         path = await service._store_contact(contact, test_user_id)
 
-        # Verify storage was called
-        mock_storage_service._get_storage.assert_called()
-        storage_client = mock_storage_service._get_storage()
-        storage_client.upload.assert_called_once()
+        # Verify storage was called with correct arguments
+        mock_storage_service.write_raw_data.assert_called_once()
+        call_kwargs = mock_storage_service.write_raw_data.call_args[1]
+        assert call_kwargs["user_id"] == test_user_id
+        assert call_kwargs["data_type"] == "contact"
+        assert call_kwargs["data_id"] == "c123"
 
         # Verify path format
-        assert f'users/{test_user_id}/raw/contact/c123.json' == path
+        assert expected_path == path
 
     @pytest.mark.asyncio
     async def test_sync_contacts_success(
@@ -333,14 +341,14 @@ class TestContactsSyncService:
         # Make storage fail on second contact
         call_count = 0
 
-        def side_effect(*args, **kwargs):
+        async def side_effect(*args, **kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 2:
                 raise Exception("Storage error")
+            return "test/path.json"
 
-        storage_client = mock_storage_service._get_storage()
-        storage_client.upload.side_effect = side_effect
+        mock_storage_service.write_raw_data = AsyncMock(side_effect=side_effect)
 
         mock_response = {
             'connections': [SAMPLE_GOOGLE_CONTACT, SAMPLE_GOOGLE_CONTACT_MINIMAL],

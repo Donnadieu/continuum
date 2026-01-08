@@ -146,6 +146,9 @@ class GoogleAuthService:
 
         except (json.JSONDecodeError, KeyError) as e:
             raise ValueError(f"Invalid state token: {e}")
+        except ValueError:
+            # Re-raise ValueError (including "State token expired" and "Invalid state payload")
+            raise
         except Exception as e:
             # Fernet decryption failures (InvalidToken) or other errors
             logger.warning("Failed to decrypt OAuth state token", error=str(e))
