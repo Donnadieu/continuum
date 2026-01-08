@@ -6,11 +6,11 @@
 Read these files in order, then execute:
 1. .claude/plans/cognitive-memory-architecture.md (full roadmap)
 2. Execute the phase you're on:
-   - Week 1-2:  .claude/plans/week1-parallel-agents.md (7 agents)
-   - Week 3-4:  .claude/plans/week3-4-google-sync.md (4 agents)
-   - Week 5-6:  .claude/plans/week5-6-extractors.md (4 agents)
-   - Week 7-8:  .claude/plans/week7-8-query-api.md (4 agents)
-   - Week 9-10: .claude/plans/week9-10-progressive-capture.md (3 agents)
+   - Week 1-2:  .claude/plans/weekly/week1-parallel-agents.md (7 agents)
+   - Week 3-4:  .claude/plans/weekly/week3-4-google-sync.md (4 agents)
+   - Week 5-6:  .claude/plans/weekly/week5-6-extractors.md (4 agents)
+   - Week 7-8:  .claude/plans/weekly/week7-8-query-api.md (4 agents)
+   - Week 9-10: .claude/plans/weekly/week9-10-progressive-capture.md (3 agents)
 ```
 
 ## All Phase Plans
@@ -554,4 +554,4 @@ uv run alembic upgrade head
 - `.claude/prds/Continuum PRD v2.md` - Product requirements
 - `/Users/donnadieu/Downloads/Continuum Technical Spec.docx` - Technical specification with 7 memory layers
 - `.claude/plans/cognitive-memory-architecture.md` - Full implementation roadmap
-- `.claude/plans/week1-parallel-agents.md` - Detailed agent specifications
+- `.claude/plans/weekly/week1-parallel-agents.md` - Detailed agent specifications

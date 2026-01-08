@@ -1,0 +1,613 @@
+"""Tests for PersonExtractor entity extraction."""
+
+import json
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from backend.extractors.person import PersonExtractor, PERSON_EXTRACTION_PROMPT
+from backend.memory.schemas.claim import VerificationStatus
+
+
+@pytest.fixture
+def mock_llm():
+    """Create a mock LLM provider."""
+    llm = AsyncMock()
+    llm.generate = AsyncMock()
+    llm.embed = AsyncMock(return_value=[0.1] * 1536)
+    return llm
+
+
+@pytest.fixture
+def mock_storage():
+    """Create a mock storage service."""
+    storage = AsyncMock()
+    storage.write_raw_data = AsyncMock(return_value="users/test/raw/person/test.json")
+    storage.write_memory = AsyncMock(return_value="users/test/memories/person/test.json")
+    return storage
+
+
+@pytest.fixture
+def mock_graph():
+    """Create a mock Neo4j service."""
+    graph = AsyncMock()
+    graph.is_connected = True
+    graph.index_record = AsyncMock()
+    graph.create_relationship = AsyncMock()
+    return graph
+
+
+@pytest.fixture
+def extractor(mock_llm, mock_storage, mock_graph):
+    """Create a PersonExtractor with mocked dependencies."""
+    return PersonExtractor(
+        llm=mock_llm,
+        storage=mock_storage,
+        graph=mock_graph,
+    )
+
+
+@pytest.fixture
+def sample_email_raw_data():
+    """Sample raw email data for testing."""
+    return {
+        "source_type": "email",
+        "source_integration": "gmail",
+        "subject": "Project Update Meeting",
+        "from": "john.smith@acme.com",
+        "to": "jane.doe@company.com",
+        "body": "Hi Jane,\n\nI wanted to follow up on our project discussion. John Smith from Acme Corp will be joining us as the new Product Manager. His email is john.smith@acme.com.\n\nBest regards,\nMike Johnson\nEngineering Lead",
+        "date": "2024-01-15T10:30:00Z",
+    }
+
+
+@pytest.fixture
+def sample_calendar_raw_data():
+    """Sample raw calendar event data for testing."""
+    return {
+        "source_type": "calendar",
+        "source_integration": "google_calendar",
+        "title": "Team Sync Meeting",
+        "description": "Weekly team sync with Sarah Chen (Tech Lead) and Bob Williams (Designer)",
+        "attendees": [
+            {"email": "sarah.chen@company.com", "name": "Sarah Chen"},
+            {"email": "bob.williams@company.com", "name": "Bob Williams"},
+        ],
+        "date": "2024-01-16T14:00:00Z",
+    }
+
+
+@pytest.fixture
+def llm_response_single_person():
+    """LLM response with a single person."""
+    return json.dumps([
+        {
+            "name": "John Smith",
+            "email": "john.smith@acme.com",
+            "role": "Product Manager",
+            "organization": "Acme Corp",
+            "context": "mentioned in email",
+            "confidence": 0.95,
+        }
+    ])
+
+
+@pytest.fixture
+def llm_response_multiple_people():
+    """LLM response with multiple people."""
+    return json.dumps([
+        {
+            "name": "Sarah Chen",
+            "email": "sarah.chen@company.com",
+            "role": "Tech Lead",
+            "organization": None,
+            "context": "meeting attendee",
+            "confidence": 0.9,
+        },
+        {
+            "name": "Bob Williams",
+            "email": "bob.williams@company.com",
+            "role": "Designer",
+            "organization": None,
+            "context": "meeting attendee",
+            "confidence": 0.9,
+        },
+    ])
+
+
+class TestExtractFromRaw:
+    """Tests for extract_from_raw method."""
+
+    @pytest.mark.asyncio
+    async def test_extract_single_person(
+        self, extractor, mock_llm, sample_email_raw_data, llm_response_single_person
+    ):
+        """Test extracting a single person from email."""
+        mock_llm.generate.return_value = llm_response_single_person
+        user_id = str(uuid4())
+
+        result = await extractor.extract_from_raw(user_id, sample_email_raw_data)
+
+        assert len(result) == 1
+        assert result[0]["name"] == "John Smith"
+        assert result[0]["email"] == "john.smith@acme.com"
+        assert result[0]["role"] == "Product Manager"
+        assert result[0]["organization"] == "Acme Corp"
+        assert result[0]["confidence"] == 0.95
+
+    @pytest.mark.asyncio
+    async def test_extract_multiple_people(
+        self, extractor, mock_llm, sample_calendar_raw_data, llm_response_multiple_people
+    ):
+        """Test extracting multiple people from calendar event."""
+        mock_llm.generate.return_value = llm_response_multiple_people
+        user_id = str(uuid4())
+
+        result = await extractor.extract_from_raw(user_id, sample_calendar_raw_data)
+
+        assert len(result) == 2
+        assert result[0]["name"] == "Sarah Chen"
+        assert result[1]["name"] == "Bob Williams"
+
+    @pytest.mark.asyncio
+    async def test_extract_empty_result(self, extractor, mock_llm):
+        """Test handling when no people are found."""
+        mock_llm.generate.return_value = "[]"
+        user_id = str(uuid4())
+        raw_data = {"body": "This is a message with no people mentioned."}
+
+        result = await extractor.extract_from_raw(user_id, raw_data)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_extract_empty_raw_data(self, extractor):
+        """Test handling empty raw data."""
+        user_id = str(uuid4())
+
+        with pytest.raises(ValueError, match="raw_data cannot be empty"):
+            await extractor.extract_from_raw(user_id, {})
+
+    @pytest.mark.asyncio
+    async def test_extract_handles_llm_error(self, extractor, mock_llm, sample_email_raw_data):
+        """Test graceful handling of LLM errors."""
+        mock_llm.generate.side_effect = Exception("LLM API error")
+        user_id = str(uuid4())
+
+        result = await extractor.extract_from_raw(user_id, sample_email_raw_data)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_extract_handles_invalid_json(self, extractor, mock_llm, sample_email_raw_data):
+        """Test handling invalid JSON response from LLM."""
+        mock_llm.generate.return_value = "This is not valid JSON"
+        user_id = str(uuid4())
+
+        result = await extractor.extract_from_raw(user_id, sample_email_raw_data)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_extract_handles_markdown_wrapped_json(
+        self, extractor, mock_llm, sample_email_raw_data
+    ):
+        """Test handling JSON wrapped in markdown code blocks."""
+        mock_llm.generate.return_value = """```json
+[{"name": "Test Person", "email": "test@example.com", "confidence": 0.8}]
+```"""
+        user_id = str(uuid4())
+
+        result = await extractor.extract_from_raw(user_id, sample_email_raw_data)
+
+        assert len(result) == 1
+        assert result[0]["name"] == "Test Person"
+
+
+class TestGetExcerpt:
+    """Tests for _get_excerpt method."""
+
+    @pytest.fixture
+    def extractor_instance(self, mock_llm, mock_storage):
+        """Create extractor for excerpt tests."""
+        return PersonExtractor(llm=mock_llm, storage=mock_storage)
+
+    def test_excerpt_with_name_in_middle(self, extractor_instance):
+        """Test excerpt extraction when name is in the middle of content."""
+        content = "A" * 200 + "John Smith is the project lead" + "B" * 200
+        result = extractor_instance._get_excerpt(content, "John Smith", context_chars=50)
+
+        assert "John Smith" in result
+        assert result.startswith("...")
+        assert result.endswith("...")
+
+    def test_excerpt_with_name_at_start(self, extractor_instance):
+        """Test excerpt extraction when name is at the start."""
+        content = "John Smith is the project lead and will be joining us for the meeting."
+        result = extractor_instance._get_excerpt(content, "John Smith", context_chars=50)
+
+        assert "John Smith" in result
+        assert not result.startswith("...")
+
+    def test_excerpt_with_name_not_found(self, extractor_instance):
+        """Test excerpt extraction when name is not found."""
+        content = "This content does not contain the person's name anywhere."
+        result = extractor_instance._get_excerpt(content, "Jane Doe", context_chars=20)
+
+        # Should return beginning of content
+        assert result.startswith("This content")
+
+    def test_excerpt_with_empty_content(self, extractor_instance):
+        """Test excerpt extraction with empty content."""
+        result = extractor_instance._get_excerpt("", "John Smith")
+        assert result == ""
+
+    def test_excerpt_with_empty_name(self, extractor_instance):
+        """Test excerpt extraction with empty name."""
+        content = "Some content here"
+        result = extractor_instance._get_excerpt(content, "", context_chars=50)
+        assert result == content
+
+    def test_excerpt_case_insensitive(self, extractor_instance):
+        """Test that excerpt extraction is case-insensitive."""
+        content = "We had a meeting with JOHN SMITH yesterday about the project."
+        result = extractor_instance._get_excerpt(content, "john smith", context_chars=50)
+
+        # Should still find the name
+        assert "JOHN SMITH" in result
+
+
+class TestCreatePersonWithProvenance:
+    """Tests for _create_person_with_provenance method."""
+
+    @pytest.mark.asyncio
+    async def test_creates_all_record_types(self, extractor, sample_email_raw_data):
+        """Test that all record types are created."""
+        user_id = str(uuid4())
+        person_data = {
+            "name": "John Smith",
+            "email": "john@example.com",
+            "role": "Manager",
+            "organization": "Acme",
+            "context": "email sender",
+            "confidence": 0.9,
+        }
+
+        result = await extractor._create_person_with_provenance(
+            user_id=user_id,
+            person_data=person_data,
+            raw_data=sample_email_raw_data,
+            source_id="source123",
+        )
+
+        assert "person" in result
+        assert "evidence" in result
+        assert "claim" in result
+
+    @pytest.mark.asyncio
+    async def test_person_record_structure(self, extractor, sample_email_raw_data):
+        """Test the structure of the person record."""
+        user_id = str(uuid4())
+        person_data = {
+            "name": "John Smith",
+            "email": "john@example.com",
+            "role": "Manager",
+            "organization": "Acme",
+            "confidence": 0.9,
+        }
+
+        result = await extractor._create_person_with_provenance(
+            user_id=user_id,
+            person_data=person_data,
+            raw_data=sample_email_raw_data,
+            source_id="source123",
+        )
+
+        person = result["person"]
+        assert person["@type"] == "Person"
+        assert person["@id"].startswith("urn:continuum:person:")
+        assert person["user_id"] == user_id
+        assert person["name"] == "John Smith"
+        assert person["email"] == "john@example.com"
+        assert person["role"] == "Manager"
+        assert person["organization"] == "Acme"
+
+    @pytest.mark.asyncio
+    async def test_evidence_record_structure(self, extractor, sample_email_raw_data):
+        """Test the structure of the evidence record."""
+        user_id = str(uuid4())
+        person_data = {"name": "John Smith", "confidence": 0.9}
+
+        result = await extractor._create_person_with_provenance(
+            user_id=user_id,
+            person_data=person_data,
+            raw_data=sample_email_raw_data,
+            source_id="source123",
+        )
+
+        evidence = result["evidence"]
+        assert evidence["@type"] == "EvidenceRecord"
+        assert evidence["@id"].startswith("urn:continuum:evidence:")
+        assert evidence["user_id"] == user_id
+        assert evidence["source_type"] == "email"
+        assert evidence["source_integration"] == "gmail"
+        assert evidence["source_id"] == "source123"
+
+    @pytest.mark.asyncio
+    async def test_claim_record_structure(self, extractor, sample_email_raw_data):
+        """Test the structure of the claim record."""
+        user_id = str(uuid4())
+        person_data = {
+            "name": "John Smith",
+            "role": "Manager",
+            "organization": "Acme",
+            "confidence": 0.85,
+        }
+
+        result = await extractor._create_person_with_provenance(
+            user_id=user_id,
+            person_data=person_data,
+            raw_data=sample_email_raw_data,
+            source_id="source123",
+        )
+
+        claim = result["claim"]
+        assert claim["@type"] == "ClaimRecord"
+        assert claim["@id"].startswith("urn:continuum:claim:")
+        assert claim["user_id"] == user_id
+        assert claim["claim_type"] == "fact"
+        assert claim["subject_type"] == "person"
+        assert claim["confidence"] == 0.85
+        assert claim["verification_status"] == VerificationStatus.UNVERIFIED.value
+        assert len(claim["evidence"]) == 1
+
+    @pytest.mark.asyncio
+    async def test_claim_links_to_evidence(self, extractor, sample_email_raw_data):
+        """Test that claim correctly references evidence."""
+        user_id = str(uuid4())
+        person_data = {"name": "John Smith", "confidence": 0.9}
+
+        result = await extractor._create_person_with_provenance(
+            user_id=user_id,
+            person_data=person_data,
+            raw_data=sample_email_raw_data,
+            source_id="source123",
+        )
+
+        claim = result["claim"]
+        evidence = result["evidence"]
+
+        # Claim should reference the evidence
+        assert claim["evidence"][0]["@id"] == evidence["@id"]
+        assert claim["evidence"][0]["@type"] == "EvidenceRecord"
+
+
+class TestBuildClaimText:
+    """Tests for _build_claim_text method."""
+
+    @pytest.fixture
+    def extractor_instance(self, mock_llm, mock_storage):
+        """Create extractor for claim text tests."""
+        return PersonExtractor(llm=mock_llm, storage=mock_storage)
+
+    def test_basic_claim_text(self, extractor_instance):
+        """Test basic claim text generation."""
+        person_data = {"name": "John Smith"}
+        result = extractor_instance._build_claim_text(person_data)
+        assert result == "John Smith is a person."
+
+    def test_claim_text_with_role(self, extractor_instance):
+        """Test claim text with role."""
+        person_data = {"name": "John Smith", "role": "Product Manager"}
+        result = extractor_instance._build_claim_text(person_data)
+        assert "who works as Product Manager" in result
+
+    def test_claim_text_with_organization(self, extractor_instance):
+        """Test claim text with organization."""
+        person_data = {"name": "John Smith", "organization": "Acme Corp"}
+        result = extractor_instance._build_claim_text(person_data)
+        assert "at Acme Corp" in result
+
+    def test_claim_text_with_email(self, extractor_instance):
+        """Test claim text with email."""
+        person_data = {"name": "John Smith", "email": "john@example.com"}
+        result = extractor_instance._build_claim_text(person_data)
+        assert "with email john@example.com" in result
+
+    def test_claim_text_full(self, extractor_instance):
+        """Test claim text with all fields."""
+        person_data = {
+            "name": "John Smith",
+            "role": "Product Manager",
+            "organization": "Acme Corp",
+            "email": "john@example.com",
+        }
+        result = extractor_instance._build_claim_text(person_data)
+
+        assert "John Smith" in result
+        assert "Product Manager" in result
+        assert "Acme Corp" in result
+        assert "john@example.com" in result
+
+
+class TestExtractAndStore:
+    """Tests for extract_and_store method."""
+
+    @pytest.mark.asyncio
+    async def test_extract_and_store_success(
+        self,
+        extractor,
+        mock_llm,
+        mock_storage,
+        mock_graph,
+        sample_email_raw_data,
+        llm_response_single_person,
+    ):
+        """Test successful extraction and storage."""
+        mock_llm.generate.return_value = llm_response_single_person
+        user_id = str(uuid4())
+
+        results = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=sample_email_raw_data,
+            source_id="email123",
+        )
+
+        assert len(results) == 1
+        assert "person" in results[0]
+        assert "evidence" in results[0]
+        assert "claim" in results[0]
+
+        # Verify storage was called
+        assert mock_storage.write_raw_data.call_count == 3  # person, evidence, claim
+
+    @pytest.mark.asyncio
+    async def test_extract_and_store_indexes_in_graph(
+        self,
+        extractor,
+        mock_llm,
+        mock_storage,
+        mock_graph,
+        sample_email_raw_data,
+        llm_response_single_person,
+    ):
+        """Test that extracted people are indexed in Neo4j."""
+        mock_llm.generate.return_value = llm_response_single_person
+        user_id = str(uuid4())
+
+        await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=sample_email_raw_data,
+            source_id="email123",
+        )
+
+        # Verify graph indexing was called
+        mock_graph.index_record.assert_called_once()
+        call_kwargs = mock_graph.index_record.call_args[1]
+        assert call_kwargs["record_type"] == "Person"
+        assert call_kwargs["user_id"] == user_id
+
+    @pytest.mark.asyncio
+    async def test_extract_and_store_no_graph(
+        self,
+        mock_llm,
+        mock_storage,
+        sample_email_raw_data,
+        llm_response_single_person,
+    ):
+        """Test extraction works without graph service."""
+        mock_llm.generate.return_value = llm_response_single_person
+        extractor = PersonExtractor(llm=mock_llm, storage=mock_storage, graph=None)
+        user_id = str(uuid4())
+
+        results = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=sample_email_raw_data,
+            source_id="email123",
+        )
+
+        assert len(results) == 1
+        # Should complete without error even without graph
+
+    @pytest.mark.asyncio
+    async def test_extract_and_store_no_people_found(
+        self, extractor, mock_llm, mock_storage
+    ):
+        """Test handling when no people are extracted."""
+        mock_llm.generate.return_value = "[]"
+        user_id = str(uuid4())
+
+        results = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data={"body": "No people here"},
+            source_id="email123",
+        )
+
+        assert results == []
+        mock_storage.write_raw_data.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_extract_and_store_continues_on_storage_error(
+        self,
+        extractor,
+        mock_llm,
+        mock_storage,
+        llm_response_multiple_people,
+        sample_calendar_raw_data,
+    ):
+        """Test that extraction continues if one storage write fails."""
+        mock_llm.generate.return_value = llm_response_multiple_people
+        # First person storage fails, second succeeds
+        mock_storage.write_raw_data.side_effect = [
+            Exception("Storage error"),
+            "path1",
+            "path2",
+            "path3",
+            "path4",
+            "path5",
+        ]
+        user_id = str(uuid4())
+
+        results = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=sample_calendar_raw_data,
+            source_id="event123",
+        )
+
+        # Should have results from successful extractions
+        # First person fails, second succeeds
+        assert len(results) == 1
+
+
+class TestExtractContent:
+    """Tests for _extract_content method."""
+
+    @pytest.fixture
+    def extractor_instance(self, mock_llm, mock_storage):
+        """Create extractor for content extraction tests."""
+        return PersonExtractor(llm=mock_llm, storage=mock_storage)
+
+    def test_extract_body_field(self, extractor_instance):
+        """Test extraction from body field."""
+        raw_data = {"body": "Email content here"}
+        result = extractor_instance._extract_content(raw_data)
+        assert result == "Email content here"
+
+    def test_extract_content_field(self, extractor_instance):
+        """Test extraction from content field."""
+        raw_data = {"content": "Some content"}
+        result = extractor_instance._extract_content(raw_data)
+        assert result == "Some content"
+
+    def test_extract_from_email_fields(self, extractor_instance):
+        """Test extraction from email-specific fields."""
+        raw_data = {
+            "subject": "Meeting Tomorrow",
+            "from": "sender@example.com",
+            "to": "recipient@example.com",
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        assert "Subject: Meeting Tomorrow" in result
+        assert "From: sender@example.com" in result
+        assert "To: recipient@example.com" in result
+
+    def test_extract_from_calendar_fields(self, extractor_instance):
+        """Test extraction from calendar-specific fields."""
+        raw_data = {
+            "title": "Team Meeting",
+            "attendees": ["person1@example.com", "person2@example.com"],
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        assert "Title: Team Meeting" in result
+        assert "Attendees:" in result
+
+    def test_extract_empty_data(self, extractor_instance):
+        """Test extraction from empty data."""
+        raw_data = {}
+        result = extractor_instance._extract_content(raw_data)
+        assert result == ""
