@@ -2,7 +2,6 @@
 
 import json
 import secrets
-from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 from uuid import UUID
@@ -88,14 +87,16 @@ class GoogleAuthService:
             redirect_uri=self.redirect_uri,
         )
 
-        # Generate state token with user info
+        # Generate state token with user info (encrypted to protect user_id)
         state_payload = {
             "user_id": str(user_id),
             "services": services,
             "nonce": secrets.token_urlsafe(16),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        state = urlsafe_b64encode(json.dumps(state_payload).encode()).decode()
+        # Encrypt the state payload to prevent information disclosure
+        # The encrypted bytes are URL-safe base64 encoded by Fernet
+        state = self._fernet.encrypt(json.dumps(state_payload).encode()).decode()
 
         # Generate authorization URL
         auth_url, _ = flow.authorization_url(
@@ -118,13 +119,18 @@ class GoogleAuthService:
         Parse and validate OAuth state token.
 
         Args:
-            state: Base64-encoded state string
+            state: Fernet-encrypted state string
 
         Returns:
-            Decoded state payload
+            Decrypted and validated state payload
+
+        Raises:
+            ValueError: If state is invalid, tampered with, or expired
         """
         try:
-            payload = json.loads(urlsafe_b64decode(state.encode()).decode())
+            # Decrypt the state token (Fernet validates integrity and authenticity)
+            decrypted = self._fernet.decrypt(state.encode())
+            payload = json.loads(decrypted.decode())
 
             # Validate required fields
             if "user_id" not in payload or "services" not in payload:
@@ -140,6 +146,13 @@ class GoogleAuthService:
 
         except (json.JSONDecodeError, KeyError) as e:
             raise ValueError(f"Invalid state token: {e}")
+        except ValueError:
+            # Re-raise ValueError (including "State token expired" and "Invalid state payload")
+            raise
+        except Exception as e:
+            # Fernet decryption failures (InvalidToken) or other errors
+            logger.warning("Failed to decrypt OAuth state token", error=str(e))
+            raise ValueError("Invalid or tampered state token")
 
     def exchange_code(self, code: str, state: str) -> Tuple[Dict, Credentials]:
         """

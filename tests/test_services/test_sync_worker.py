@@ -1,0 +1,880 @@
+"""Tests for SyncWorker orchestration logic."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+import pytest
+from google.oauth2.credentials import Credentials
+
+from backend.db.models.data_source import DataSource
+from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
+from backend.services.sync.models import SyncResult as SyncResultModel
+
+
+class TestSyncWorker:
+    """Tests for SyncWorker class."""
+
+    @pytest.fixture
+    def mock_settings(self):
+        """Create mock settings."""
+        settings = MagicMock()
+        settings.encryption_key = "test-encryption-key-that-is-32-bytes!"
+        return settings
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_event_log = AsyncMock(return_value="events/path.json")
+        storage.write_memory = AsyncMock(return_value="memories/path.json")
+        return storage
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def mock_credentials(self):
+        """Create mock Google credentials."""
+        creds = MagicMock(spec=Credentials)
+        creds.expired = False
+        creds.refresh_token = "refresh_token"
+        return creds
+
+    @pytest.fixture
+    def sync_worker(self, mock_settings, mock_storage):
+        """Create a SyncWorker with mocked dependencies."""
+        with patch("backend.services.sync.GoogleAuthService") as mock_auth:
+            worker = SyncWorker(settings=mock_settings, storage=mock_storage)
+            worker.auth_service = mock_auth.return_value
+            return worker
+
+    @pytest.fixture
+    def gmail_data_source(self, user_id):
+        """Create a Gmail data source."""
+        return DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="google_gmail",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted_credentials",
+            created_at=datetime.now(timezone.utc),
+        )
+
+    @pytest.fixture
+    def calendar_data_source(self, user_id):
+        """Create a Calendar data source."""
+        return DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="google_calendar",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted_credentials",
+            created_at=datetime.now(timezone.utc),
+        )
+
+    @pytest.fixture
+    def contacts_data_source(self, user_id):
+        """Create a Contacts data source."""
+        return DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="google_contacts",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted_credentials",
+            created_at=datetime.now(timezone.utc),
+        )
+
+    # Test sync_user_sources
+
+    @pytest.mark.asyncio
+    async def test_sync_user_sources_success(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test successful sync of all user sources."""
+        mock_session = AsyncMock()
+
+        # Mock query result
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        # Mock credential decryption
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        # Mock Gmail sync
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (25, "new_history_id")
+
+            results = await sync_worker.sync_user_sources(user_id, mock_session)
+
+        assert len(results) == 1
+        assert results[0].source_type == "google_gmail"
+        assert results[0].success is True
+        assert results[0].items_synced == 25
+
+    @pytest.mark.asyncio
+    async def test_sync_user_sources_no_sources(self, sync_worker, user_id):
+        """Test sync when user has no connected sources."""
+        mock_session = AsyncMock()
+
+        # Mock empty query result
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = []
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        results = await sync_worker.sync_user_sources(user_id, mock_session)
+
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_sync_user_sources_with_filter(
+        self, sync_worker, user_id, gmail_data_source, calendar_data_source, mock_credentials
+    ):
+        """Test sync with specific source type filter."""
+        mock_session = AsyncMock()
+
+        # Mock query result - only return Gmail when filtered
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        # Mock credential decryption
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (10, "history_id")
+
+            results = await sync_worker.sync_user_sources(
+                user_id, mock_session, source_types=["google_gmail"]
+            )
+
+        assert len(results) == 1
+        assert results[0].source_type == "google_gmail"
+
+    @pytest.mark.asyncio
+    async def test_sync_user_sources_multiple_sources(
+        self, sync_worker, user_id, gmail_data_source, calendar_data_source, mock_credentials
+    ):
+        """Test syncing multiple sources for a user."""
+        mock_session = AsyncMock()
+
+        # Mock query result with both sources
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source, calendar_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        # Mock credential decryption
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_gmail:
+            with patch("backend.services.sync.sync_calendar") as mock_calendar:
+                mock_gmail.return_value = (20, "gmail_cursor")
+                mock_calendar.return_value = (15, "calendar_cursor")
+
+                results = await sync_worker.sync_user_sources(user_id, mock_session)
+
+        assert len(results) == 2
+        gmail_result = next(r for r in results if r.source_type == "google_gmail")
+        calendar_result = next(r for r in results if r.source_type == "google_calendar")
+
+        assert gmail_result.success is True
+        assert gmail_result.items_synced == 20
+        assert calendar_result.success is True
+        assert calendar_result.items_synced == 15
+
+    @pytest.mark.asyncio
+    async def test_sync_user_sources_partial_failure(
+        self, sync_worker, user_id, gmail_data_source, calendar_data_source, mock_credentials
+    ):
+        """Test that one source failure doesn't stop other sources."""
+        mock_session = AsyncMock()
+
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source, calendar_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_gmail:
+            with patch("backend.services.sync.sync_calendar") as mock_calendar:
+                mock_gmail.side_effect = Exception("Gmail API error")
+                mock_calendar.return_value = (10, "calendar_cursor")
+
+                results = await sync_worker.sync_user_sources(user_id, mock_session)
+
+        assert len(results) == 2
+
+        gmail_result = next(r for r in results if r.source_type == "google_gmail")
+        calendar_result = next(r for r in results if r.source_type == "google_calendar")
+
+        assert gmail_result.success is False
+        assert "Gmail API error" in gmail_result.error
+        assert calendar_result.success is True
+
+    # Test _sync_source
+
+    @pytest.mark.asyncio
+    async def test_sync_source_gmail(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test syncing a Gmail source."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (30, "new_cursor")
+
+            result = await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        assert result.success is True
+        assert result.source_type == "google_gmail"
+        assert result.items_synced == 30
+        assert result.new_cursor == "new_cursor"
+
+    @pytest.mark.asyncio
+    async def test_sync_source_calendar(
+        self, sync_worker, user_id, calendar_data_source, mock_credentials
+    ):
+        """Test syncing a Calendar source."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_calendar") as mock_sync:
+            mock_sync.return_value = (12, "sync_token")
+
+            result = await sync_worker._sync_source(
+                user_id, calendar_data_source, mock_session
+            )
+
+        assert result.success is True
+        assert result.source_type == "google_calendar"
+        assert result.items_synced == 12
+
+    @pytest.mark.asyncio
+    async def test_sync_source_contacts(
+        self, sync_worker, user_id, contacts_data_source, mock_credentials
+    ):
+        """Test syncing a Contacts source."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_contacts") as mock_sync:
+            mock_sync.return_value = (50, "page_token")
+
+            result = await sync_worker._sync_source(
+                user_id, contacts_data_source, mock_session
+            )
+
+        assert result.success is True
+        assert result.source_type == "google_contacts"
+        assert result.items_synced == 50
+
+    @pytest.mark.asyncio
+    async def test_sync_source_no_credentials(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test handling missing credentials."""
+        mock_session = AsyncMock()
+        gmail_data_source.credentials_encrypted = None
+
+        result = await sync_worker._sync_source(
+            user_id, gmail_data_source, mock_session
+        )
+
+        assert result.success is False
+        assert "No credentials" in result.error
+
+    @pytest.mark.asyncio
+    async def test_sync_source_unknown_type(
+        self, sync_worker, user_id, mock_credentials
+    ):
+        """Test handling unknown source type."""
+        mock_session = AsyncMock()
+        unknown_source = DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="unknown_source",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        result = await sync_worker._sync_source(
+            user_id, unknown_source, mock_session
+        )
+
+        assert result.success is False
+        assert "Unknown source type" in result.error
+
+    @pytest.mark.asyncio
+    async def test_sync_source_credential_refresh(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test that expired credentials are refreshed."""
+        mock_session = AsyncMock()
+
+        expired_creds = MagicMock(spec=Credentials)
+        expired_creds.expired = True
+        expired_creds.refresh_token = "refresh_token"
+        sync_worker.auth_service.decrypt_credentials.return_value = expired_creds
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (5, "cursor")
+
+            await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        expired_creds.refresh.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_sync_source_updates_status(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test that sync status is updated during sync."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (10, "cursor")
+
+            await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        # Verify status was updated to syncing, then to completed
+        assert mock_session.execute.call_count >= 2
+        mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_sync_source_error_updates_status(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test that error status is set on failure."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.side_effect = Exception("API Error")
+
+            result = await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        assert result.success is False
+        # Verify error status was written
+        mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_sync_source_logs_event(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials, mock_storage
+    ):
+        """Test that sync completion is logged to storage."""
+        mock_session = AsyncMock()
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            mock_sync.return_value = (20, "cursor")
+
+            await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        mock_storage.write_event_log.assert_called_once()
+        call_kwargs = mock_storage.write_event_log.call_args[1]
+        assert call_kwargs["user_id"] == user_id
+        assert call_kwargs["event_type"] == "sync_completed"
+        assert call_kwargs["event_data"]["items_synced"] == 20
+
+    # Test continuous sync
+
+    @pytest.mark.asyncio
+    async def test_run_continuous_starts_and_stops(self, sync_worker):
+        """Test that continuous sync can be started and stopped."""
+        # Start sync in background
+        sync_worker._running = True
+
+        # Mock the sync cycle to not actually do anything
+        with patch.object(sync_worker, "_run_sync_cycle", new_callable=AsyncMock):
+            # Create a task that will run briefly
+            async def run_with_timeout():
+                task = asyncio.create_task(
+                    sync_worker.run_continuous(interval_seconds=1)
+                )
+                await asyncio.sleep(0.1)
+                sync_worker.stop()
+                await asyncio.sleep(0.1)
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+            await run_with_timeout()
+
+        assert sync_worker._running is False
+
+    @pytest.mark.asyncio
+    async def test_stop_sets_running_false(self, sync_worker):
+        """Test that stop() sets _running to False."""
+        sync_worker._running = True
+        sync_worker.stop()
+        assert sync_worker._running is False
+
+    # Test factory function
+
+    def test_get_sync_worker_creates_instance(self):
+        """Test that get_sync_worker creates a SyncWorker instance."""
+        with patch("backend.services.sync.get_settings") as mock_settings:
+            with patch("backend.services.sync.get_storage_service") as mock_storage:
+                with patch("backend.services.sync.GoogleAuthService"):
+                    mock_settings.return_value = MagicMock()
+                    mock_storage.return_value = MagicMock()
+
+                    worker = get_sync_worker()
+
+        assert isinstance(worker, SyncWorker)
+
+
+class TestSyncResult:
+    """Tests for SyncResult dataclass."""
+
+    def test_sync_result_success(self):
+        """Test creating a successful sync result."""
+        result = SyncResultModel(
+            source_type="google_gmail",
+            success=True,
+            items_synced=100,
+            new_cursor="history_id_123",
+        )
+
+        assert result.source_type == "google_gmail"
+        assert result.success is True
+        assert result.items_synced == 100
+        assert result.error is None
+        assert result.new_cursor == "history_id_123"
+
+    def test_sync_result_failure(self):
+        """Test creating a failed sync result."""
+        result = SyncResultModel(
+            source_type="google_calendar",
+            success=False,
+            error="Rate limit exceeded",
+        )
+
+        assert result.source_type == "google_calendar"
+        assert result.success is False
+        assert result.items_synced == 0
+        assert result.error == "Rate limit exceeded"
+
+    def test_sync_result_to_dict(self):
+        """Test converting sync result to dictionary."""
+        result = SyncResultModel(
+            source_type="google_contacts",
+            success=True,
+            items_synced=50,
+        )
+
+        data = result.to_dict()
+
+        assert data["source_type"] == "google_contacts"
+        assert data["success"] is True
+        assert data["items_synced"] == 50
+        assert data["error"] is None
+
+
+class TestGmailSync:
+    """Tests for Gmail sync function."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_memory = AsyncMock(return_value="path.json")
+        return storage
+
+    @pytest.fixture
+    def mock_credentials(self):
+        """Create mock credentials."""
+        return MagicMock(spec=Credentials)
+
+    @pytest.mark.asyncio
+    async def test_sync_gmail_full_sync(self, user_id, mock_storage, mock_credentials):
+        """Test full Gmail sync (no cursor)."""
+        from backend.services.sync.gmail_sync import sync_gmail
+
+        with patch("backend.services.sync.gmail_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock profile
+            mock_service.users().getProfile().execute.return_value = {
+                "emailAddress": "test@example.com",
+                "historyId": "12345",
+            }
+
+            # Mock messages list
+            mock_service.users().messages().list().execute.return_value = {
+                "messages": [
+                    {"id": "msg1", "threadId": "t1"},
+                    {"id": "msg2", "threadId": "t2"},
+                ]
+            }
+
+            # Mock message get
+            mock_service.users().messages().get().execute.return_value = {
+                "id": "msg1",
+                "threadId": "t1",
+                "snippet": "Test message",
+                "labelIds": ["INBOX"],
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Test Subject"},
+                        {"name": "From", "value": "sender@example.com"},
+                        {"name": "To", "value": "recipient@example.com"},
+                        {"name": "Date", "value": "Mon, 1 Jan 2024 00:00:00 +0000"},
+                    ]
+                },
+            }
+
+            items, cursor = await sync_gmail(
+                user_id, mock_credentials, mock_storage, None
+            )
+
+        assert items == 2
+        assert cursor == "12345"
+        assert mock_storage.write_memory.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_sync_gmail_incremental_sync(self, user_id, mock_storage, mock_credentials):
+        """Test incremental Gmail sync with cursor."""
+        from backend.services.sync.gmail_sync import sync_gmail
+
+        with patch("backend.services.sync.gmail_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock profile
+            mock_service.users().getProfile().execute.return_value = {
+                "historyId": "99999",
+            }
+
+            # Mock history list
+            mock_service.users().history().list().execute.return_value = {
+                "history": [
+                    {
+                        "messagesAdded": [
+                            {"message": {"id": "newmsg"}},
+                        ]
+                    }
+                ]
+            }
+
+            # Mock message get
+            mock_service.users().messages().get().execute.return_value = {
+                "id": "newmsg",
+                "threadId": "t1",
+                "snippet": "New message",
+                "labelIds": ["INBOX"],
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "New Subject"},
+                        {"name": "From", "value": "new@example.com"},
+                    ]
+                },
+            }
+
+            items, cursor = await sync_gmail(
+                user_id, mock_credentials, mock_storage, "old_cursor"
+            )
+
+        assert items == 1
+        assert cursor == "99999"
+
+    @pytest.mark.asyncio
+    async def test_sync_gmail_expired_history_fallback(
+        self, user_id, mock_storage, mock_credentials
+    ):
+        """Test Gmail sync falls back to full sync on expired history."""
+        from backend.services.sync.gmail_sync import sync_gmail
+
+        with patch("backend.services.sync.gmail_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock profile
+            mock_service.users().getProfile().execute.return_value = {
+                "historyId": "12345",
+            }
+
+            # History fails with notFound
+            mock_service.users().history().list().execute.side_effect = Exception(
+                "notFound: invalid historyId"
+            )
+
+            # Full sync works
+            mock_service.users().messages().list().execute.return_value = {
+                "messages": [{"id": "msg1"}]
+            }
+            mock_service.users().messages().get().execute.return_value = {
+                "id": "msg1",
+                "threadId": "t1",
+                "snippet": "Message",
+                "labelIds": ["INBOX"],
+                "payload": {"headers": []},
+            }
+
+            items, cursor = await sync_gmail(
+                user_id, mock_credentials, mock_storage, "old_cursor"
+            )
+
+        assert items == 1
+        assert cursor == "12345"
+
+
+class TestCalendarSync:
+    """Tests for Calendar sync function."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_memory = AsyncMock(return_value="path.json")
+        return storage
+
+    @pytest.fixture
+    def mock_credentials(self):
+        """Create mock credentials."""
+        return MagicMock(spec=Credentials)
+
+    @pytest.mark.asyncio
+    async def test_sync_calendar_full_sync(self, user_id, mock_storage, mock_credentials):
+        """Test full Calendar sync."""
+        from backend.services.sync.calendar_sync import sync_calendar
+
+        with patch("backend.services.sync.calendar_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock events list
+            mock_service.events().list().execute.return_value = {
+                "items": [
+                    {
+                        "id": "event1",
+                        "summary": "Meeting",
+                        "start": {"dateTime": "2024-01-01T10:00:00Z"},
+                        "end": {"dateTime": "2024-01-01T11:00:00Z"},
+                        "attendees": [{"email": "person@example.com"}],
+                    },
+                ],
+                "nextSyncToken": "sync_token_123",
+            }
+
+            items, cursor = await sync_calendar(
+                user_id, mock_credentials, mock_storage, None
+            )
+
+        assert items == 1
+        assert cursor == "sync_token_123"
+        mock_storage.write_memory.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_sync_calendar_incremental_sync(
+        self, user_id, mock_storage, mock_credentials
+    ):
+        """Test incremental Calendar sync with sync token."""
+        from backend.services.sync.calendar_sync import sync_calendar
+
+        with patch("backend.services.sync.calendar_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock events list with sync token
+            mock_service.events().list().execute.return_value = {
+                "items": [
+                    {
+                        "id": "new_event",
+                        "summary": "New Meeting",
+                        "start": {"dateTime": "2024-01-02T14:00:00Z"},
+                        "end": {"dateTime": "2024-01-02T15:00:00Z"},
+                    },
+                ],
+                "nextSyncToken": "new_sync_token",
+            }
+
+            items, cursor = await sync_calendar(
+                user_id, mock_credentials, mock_storage, "old_sync_token"
+            )
+
+        assert items == 1
+        assert cursor == "new_sync_token"
+
+    @pytest.mark.asyncio
+    async def test_sync_calendar_full_sync_required(
+        self, user_id, mock_storage, mock_credentials
+    ):
+        """Test Calendar sync handles fullSyncRequired error."""
+        from backend.services.sync.calendar_sync import sync_calendar
+
+        with patch("backend.services.sync.calendar_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # First call with token fails
+            call_count = 0
+
+            def execute_side_effect():
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    raise Exception("410 fullSyncRequired")
+                return {
+                    "items": [],
+                    "nextSyncToken": "fresh_token",
+                }
+
+            mock_service.events().list().execute = execute_side_effect
+
+            items, cursor = await sync_calendar(
+                user_id, mock_credentials, mock_storage, "expired_token"
+            )
+
+        assert cursor == "fresh_token"
+
+
+class TestContactsSync:
+    """Tests for Contacts sync function."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_memory = AsyncMock(return_value="path.json")
+        return storage
+
+    @pytest.fixture
+    def mock_credentials(self):
+        """Create mock credentials."""
+        return MagicMock(spec=Credentials)
+
+    @pytest.mark.asyncio
+    async def test_sync_contacts_full_sync(self, user_id, mock_storage, mock_credentials):
+        """Test full Contacts sync."""
+        from backend.services.sync.contacts_sync import sync_contacts
+
+        with patch("backend.services.sync.contacts_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock connections list
+            mock_service.people().connections().list().execute.return_value = {
+                "connections": [
+                    {
+                        "resourceName": "people/c12345",
+                        "names": [{"displayName": "John Doe"}],
+                        "emailAddresses": [{"value": "john@example.com"}],
+                        "phoneNumbers": [{"value": "+1234567890"}],
+                        "organizations": [{"name": "Acme Inc", "title": "Engineer"}],
+                    },
+                    {
+                        "resourceName": "people/c67890",
+                        "names": [{"displayName": "Jane Smith"}],
+                        "emailAddresses": [
+                            {"value": "jane@example.com"},
+                            {"value": "jane.smith@work.com"},
+                        ],
+                    },
+                ],
+            }
+
+            items, cursor = await sync_contacts(
+                user_id, mock_credentials, mock_storage, None
+            )
+
+        assert items == 2
+        assert mock_storage.write_memory.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_sync_contacts_with_pagination(
+        self, user_id, mock_storage, mock_credentials
+    ):
+        """Test Contacts sync with pagination."""
+        from backend.services.sync.contacts_sync import sync_contacts
+
+        with patch("backend.services.sync.contacts_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            # Mock connections list with nextPageToken
+            mock_service.people().connections().list().execute.return_value = {
+                "connections": [
+                    {
+                        "resourceName": "people/c1",
+                        "names": [{"displayName": "Person 1"}],
+                    },
+                ],
+                "nextPageToken": "next_page",
+            }
+
+            items, cursor = await sync_contacts(
+                user_id, mock_credentials, mock_storage, None
+            )
+
+        assert items == 1
+        assert cursor == "next_page"
+
+    @pytest.mark.asyncio
+    async def test_sync_contacts_empty_result(
+        self, user_id, mock_storage, mock_credentials
+    ):
+        """Test Contacts sync with no contacts."""
+        from backend.services.sync.contacts_sync import sync_contacts
+
+        with patch("backend.services.sync.contacts_sync.build") as mock_build:
+            mock_service = MagicMock()
+            mock_build.return_value = mock_service
+
+            mock_service.people().connections().list().execute.return_value = {
+                "connections": [],
+            }
+
+            items, cursor = await sync_contacts(
+                user_id, mock_credentials, mock_storage, None
+            )
+
+        assert items == 0
+        assert cursor is None
+        mock_storage.write_memory.assert_not_called()

@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 5000
+    port: int = 8000
 
     # Supabase
     supabase_url: str = Field(default="", description="Supabase project URL")
@@ -64,13 +64,44 @@ class Settings(BaseSettings):
     )
 
     # Security
-    encryption_key: str = Field(..., description="Fernet encryption key for tokens - generate with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'")
+    encryption_key: str = Field(
+        ...,
+        description="Fernet encryption key for tokens. REQUIRED. Generate with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
+    )
     jwt_secret: str = Field(default="", description="JWT secret (Supabase handles this)")
     jwt_algorithm: str = "HS256"
 
+    @field_validator("encryption_key")
+    @classmethod
+    def validate_encryption_key(cls, v: str) -> str:
+        """Validate encryption key is properly formatted."""
+        if not v or v == "your-fernet-encryption-key":
+            raise ValueError(
+                "ENCRYPTION_KEY environment variable is required and must be set to a valid Fernet key.\n"
+                "Generate one with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'\n"
+                "Then add it to your .env file: ENCRYPTION_KEY=your-generated-key"
+            )
+        return v
+
     # Frontend
     frontend_url: str = "http://localhost:5000"
-    cors_origins: List[str] = ["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]
+
+    # CORS Configuration
+    # WARNING: The default cors_origins includes wildcard patterns (*.replit.dev, *.repl.co)
+    # which are suitable for development only. In production, set CORS_ORIGINS to your
+    # specific frontend domain(s) to prevent unauthorized cross-origin requests.
+    # Example: CORS_ORIGINS='["https://your-domain.com"]'
+    cors_origins: List[str] = [
+        "http://localhost:5000",
+        "http://localhost:8000",
+        "https://*.replit.dev",
+        "https://*.repl.co",
+    ]
+    # Production CORS origins (takes precedence when app_env == "production")
+    cors_origins_production: List[str] = Field(
+        default=[],
+        description="Explicit CORS origins for production. Set via CORS_ORIGINS_PRODUCTION env var."
+    )
 
     # Storage
     storage_provider: str = Field(
@@ -113,6 +144,18 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Check if running in production."""
         return self.app_env == "production"
+
+    @property
+    def effective_cors_origins(self) -> List[str]:
+        """
+        Get the effective CORS origins based on environment.
+
+        In production, uses cors_origins_production if set (non-empty),
+        otherwise falls back to cors_origins with a warning.
+        """
+        if self.is_production and self.cors_origins_production:
+            return self.cors_origins_production
+        return self.cors_origins
 
 
 @lru_cache

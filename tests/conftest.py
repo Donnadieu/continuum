@@ -11,6 +11,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from backend.config import Settings
 from backend.db.models.base import Base
 from backend.main import app
+from backend.middleware.rate_limit import limiter
+
+
+# Disable rate limiting for all tests
+@pytest.fixture(autouse=True)
+def disable_rate_limiting():
+    """Disable rate limiting for all tests."""
+    # Enable the limiter in disabled mode
+    limiter.enabled = False
+    yield
+    # Re-enable after test (optional, since tests are isolated)
+    limiter.enabled = True
 
 # Test database URL - use port 5433 for Docker test container
 TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"

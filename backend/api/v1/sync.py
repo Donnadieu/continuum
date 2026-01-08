@@ -3,8 +3,7 @@
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.sync import (
@@ -14,28 +13,31 @@ from backend.api.v1.schemas.sync import (
     SyncTriggerRequest,
     SyncTriggerResponse,
 )
-from backend.db.models.data_source import DataSource
+from backend.core.enums import DataSourceType
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
-from backend.services.sync_worker import SyncWorker, get_sync_worker
+from backend.middleware.rate_limit import limiter, RateLimitConfig
+from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 
-@router.post("/trigger", response_model=SyncTriggerResponse)
+@router.post("", response_model=SyncTriggerResponse)
+@limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
 async def trigger_sync(
+    request_obj: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-    request: SyncTriggerRequest = None,
+    request: SyncTriggerRequest,
 ) -> SyncTriggerResponse:
     """
     Trigger a manual sync for the current user.
 
     This endpoint allows users to manually initiate synchronization of their
-    connected data sources. If source_types is not specified, all connected
-    sources will be synced.
+    connected data sources. If source_types is not specified in the request,
+    all connected sources will be synced.
 
     The sync runs synchronously and returns the results when complete.
     For large data sets, this may take several seconds.
@@ -44,7 +46,7 @@ async def trigger_sync(
     sync_worker = get_sync_worker()
 
     # Determine which source types to sync
-    source_types = request.source_types if request else None
+    source_types = request.source_types
 
     # Validate requested source types if specified
     valid_source_types = {"google_gmail", "google_calendar", "google_contacts"}
@@ -110,7 +112,9 @@ async def trigger_sync(
 
 
 @router.get("/status", response_model=SyncStatusResponse)
+@limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
 async def get_sync_status(
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncStatusResponse:
@@ -120,11 +124,12 @@ async def get_sync_status(
     Returns the current sync state for each of the user's connected data
     sources, including when they were last synced and any error messages.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
     # Query all data sources for the user
-    result = await db.execute(
-        select(DataSource).where(DataSource.user_id == current_user.id)
-    )
-    data_sources = result.scalars().all()
+    data_sources = await repo.get_all_for_user(current_user.id)
 
     # Build response
     sources = []

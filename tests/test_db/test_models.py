@@ -4,6 +4,8 @@ These tests require PostgreSQL running (docker-compose.test.yml).
 Run: docker compose -f docker-compose.test.yml up -d
 """
 
+import asyncio
+import socket
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -19,6 +21,25 @@ from backend.db.models.relationship import Relationship
 
 # Test database URL - matches docker-compose.test.yml
 TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"
+
+
+def is_database_available() -> bool:
+    """Check if the test database is reachable."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(1)
+        result = sock.connect_ex(('localhost', 5433))
+        sock.close()
+        return result == 0
+    except Exception:
+        return False
+
+
+# Skip database tests if PostgreSQL is not available
+requires_database = pytest.mark.skipif(
+    not is_database_available(),
+    reason="Test database not available. Run: docker compose -f docker-compose.test.yml up -d"
+)
 
 
 @pytest_asyncio.fixture
@@ -113,6 +134,7 @@ class TestModelSchema:
 
 
 # Database integration tests - require PostgreSQL
+@requires_database
 @pytest.mark.asyncio
 class TestUserModel:
     """Test User model with database."""
@@ -146,6 +168,7 @@ class TestUserModel:
             await session.commit()
 
 
+@requires_database
 @pytest.mark.asyncio
 class TestEntityModel:
     """Test Entity model with database."""
@@ -201,6 +224,7 @@ class TestEntityModel:
         assert alias.entity_id == entity.id
 
 
+@requires_database
 @pytest.mark.asyncio
 class TestRelationshipModel:
     """Test Relationship model with database."""
@@ -243,6 +267,7 @@ class TestRelationshipModel:
         assert relationship.relationship_type == "knows"
 
 
+@requires_database
 @pytest.mark.asyncio
 class TestTimestamps:
     """Test timestamp behavior."""

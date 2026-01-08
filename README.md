@@ -26,7 +26,7 @@ Unlike generic AI assistants that start every conversation from zero, Continuum 
 | Auth | Supabase Auth |
 | Storage | Supabase Storage |
 | LLM | OpenAI GPT-4 + text-embedding-3-small |
-| Frontend | React + Next.js |
+| Frontend | React + Vite |
 
 ## Getting Started
 
@@ -58,14 +58,14 @@ cp .env.example .env
 
 Run the migration script in your Supabase SQL Editor:
 ```bash
-cat migrations/001_initial_schema.sql
+cat supabase/migrations/001_initial_schema.sql
 # Copy and paste into Supabase SQL Editor
 ```
 
 4. **Start the development server**
 
 ```bash
-uv run uvicorn continuum.main:app --reload
+uv run uvicorn backend.main:app --reload
 ```
 
 5. **Visit the API docs**
@@ -76,17 +76,40 @@ Open http://localhost:8000/docs
 
 ```
 continuum/
-├── src/continuum/
-│   ├── main.py              # FastAPI app entry
-│   ├── config.py            # Settings management
-│   ├── api/v1/              # API endpoints
-│   ├── db/models/           # SQLAlchemy models
-│   ├── agents/              # AI agents
-│   ├── integrations/        # External connectors
-│   └── core/                # Core domain logic
-├── migrations/              # SQL migrations
-├── tests/                   # Test suite
-└── frontend/                # React frontend (coming soon)
+├── backend/                 # Python FastAPI backend
+│   ├── main.py             # FastAPI app entry
+│   ├── config.py           # Settings management
+│   ├── api/v1/             # API endpoints
+│   │   └── schemas/        # Pydantic request/response models
+│   ├── db/
+│   │   ├── models/         # SQLAlchemy models
+│   │   └── repositories/   # Data access layer
+│   ├── agents/             # AI agents for ingestion
+│   │   └── providers/      # LLM provider abstractions
+│   ├── integrations/       # External API connectors
+│   │   └── google/         # Gmail, Calendar, Contacts
+│   ├── memory/             # Cognitive memory schemas
+│   │   └── schemas/        # JSON-LD canonical records
+│   ├── graph/              # Neo4j graph service
+│   ├── storage/            # Storage abstraction layer
+│   ├── services/           # Business logic services
+│   ├── core/               # Core domain logic
+│   └── workers/            # Background task workers
+├── frontend/               # React + Vite frontend
+│   └── src/
+│       ├── components/     # UI components (shadcn/ui)
+│       ├── hooks/          # React hooks
+│       ├── lib/            # Utilities (supabase client)
+│       ├── pages/          # Page components
+│       └── types/          # TypeScript types
+├── supabase/
+│   └── migrations/         # SQL migrations for Supabase
+└── tests/                  # Python test suite
+    ├── test_api/           # API endpoint tests
+    ├── test_agents/        # Agent tests
+    ├── test_db/            # Database tests
+    ├── integration/        # Integration tests
+    └── unit/               # Unit tests
 ```
 
 ## API Endpoints
@@ -95,10 +118,14 @@ continuum/
 |----------|-------------|
 | `GET /health` | Health check |
 | `GET /api/v1/auth/me` | Get current user |
+| `POST /api/v1/auth/logout` | Logout current user |
+| `GET /api/v1/integrations` | List connected data sources |
 | `GET /api/v1/integrations/google/auth-url` | Start Google OAuth |
 | `POST /api/v1/chat` | Chat with evidence-backed responses |
 | `GET /api/v1/entities` | List extracted entities |
 | `GET /api/v1/entities/{id}/evidence` | Get evidence for an entity |
+| `POST /api/v1/sync` | Trigger manual sync |
+| `GET /api/v1/sync/status` | Get sync status |
 
 ## Architecture
 
@@ -145,7 +172,7 @@ uv run ruff format .
 ### Type Checking
 
 ```bash
-uv run mypy src/continuum
+uv run mypy backend
 ```
 
 ## Environment Variables
@@ -164,11 +191,13 @@ uv run mypy src/continuum
 ## Roadmap
 
 - [x] Phase 1: Foundation (project setup, database, auth)
-- [ ] Phase 2: Google Integration (OAuth, Gmail, Calendar, Contacts)
-- [ ] Phase 3: Entity System (extraction, resolution, evidence)
-- [ ] Phase 4: Relationships & Search (inference, vector search)
-- [ ] Phase 5: Conversational Interface (chat with provenance)
-- [ ] Phase 6: Demo Frontend (React/Next.js UI)
+- [x] Phase 2: Google Integration (OAuth, Gmail, Calendar, Contacts sync)
+- [x] Phase 3: Entity System (extraction, resolution, evidence tracking)
+- [x] Phase 4: Knowledge Graph (Neo4j integration, vector search, relationships)
+- [x] Phase 5: Conversational Interface (chat with provenance, citations)
+- [x] Phase 6: Demo Frontend (React + Vite UI with shadcn/ui)
+- [ ] Phase 7: Cognitive Memory (preferences, decisions, autobiographical narratives)
+- [ ] Phase 8: Production Hardening (performance optimization, monitoring, scaling)
 
 ## License
 

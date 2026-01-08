@@ -8,9 +8,9 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.v1.schemas.common import DeleteResponse, PaginationMetadata
 from backend.config import Settings, get_settings
 from backend.db.models.user import User
 from backend.db.models.data_source import DataSource
@@ -64,20 +64,41 @@ class ManualSourceRequest(BaseModel):
     source_type: str = "manual_notes"  # manual_notes, linkedin_import
 
 
-@router.get("", response_model=List[DataSourceResponse])
+class IntegrationListResponse(BaseModel):
+    """Paginated list of data source integrations."""
+
+    items: List[DataSourceResponse]
+    pagination: PaginationMetadata
+
+
+@router.get("", response_model=IntegrationListResponse)
 async def list_integrations(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> List[DataSourceResponse]:
+    page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(default=50, ge=1, le=100, description="Items per page"),
+) -> IntegrationListResponse:
     """
     List all connected data sources for the current user.
-    """
-    result = await db.execute(
-        select(DataSource).where(DataSource.user_id == current_user.id)
-    )
-    sources = result.scalars().all()
 
-    return [
+    Returns paginated results with metadata about total items and pages.
+    """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
+    # Get total count
+    total = await repo.count(current_user.id)
+
+    # Calculate pagination
+    offset = (page - 1) * page_size
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
+    # Get paginated results
+    sources = await repo.get_by_user(current_user.id, limit=page_size, offset=offset)
+
+    items = [
         DataSourceResponse(
             id=source.id,
             source_type=source.source_type,
@@ -87,6 +108,17 @@ async def list_integrations(
         )
         for source in sources
     ]
+
+    return IntegrationListResponse(
+        items=items,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
+    )
 
 
 @router.get("/google/auth-url", response_model=GoogleAuthUrlResponse)
@@ -147,35 +179,30 @@ async def google_oauth_callback(
         # Encrypt credentials for storage
         encrypted_creds = auth_service.encrypt_credentials(credentials)
 
-        # Create data source records for each service
+        # Create data source records for each service using repository
+        from backend.db.repositories import DataSourceRepository
+
+        repo = DataSourceRepository(db)
+
         for service in services:
             source_type = SCOPE_TO_SOURCE_TYPE.get(service)
             if not source_type:
                 continue
 
             # Check if source already exists
-            result = await db.execute(
-                select(DataSource).where(
-                    DataSource.user_id == state_user_id,
-                    DataSource.source_type == source_type,
-                )
-            )
-            existing = result.scalar_one_or_none()
+            existing = await repo.get_by_type(state_user_id, source_type)
 
             if existing:
                 # Update existing source
-                existing.credentials_encrypted = encrypted_creds
-                existing.sync_status = "pending"
-                existing.sync_error = None
+                await repo.update_credentials(existing, encrypted_creds)
             else:
                 # Create new source
-                data_source = DataSource(
+                await repo.create_data_source(
                     user_id=state_user_id,
                     source_type=source_type,
                     credentials_encrypted=encrypted_creds,
                     sync_status="pending",
                 )
-                db.add(data_source)
 
         await db.commit()
 
@@ -221,33 +248,26 @@ async def import_linkedin_data(
 
     Users can paste their LinkedIn profile information or exported connections.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
     source_type = "linkedin_import"
 
     # Check if source already exists
-    result = await db.execute(
-        select(DataSource).where(
-            DataSource.user_id == current_user.id,
-            DataSource.source_type == source_type,
-        )
-    )
-    existing = result.scalar_one_or_none()
+    existing = await repo.get_by_type(current_user.id, source_type)
 
     if existing:
         # Update existing source
-        existing.sync_status = "completed"
-        existing.sync_error = None
-        data_source = existing
+        data_source = await repo.mark_sync_complete(existing)
     else:
         # Create new source
-        data_source = DataSource(
+        data_source = await repo.create_data_source(
             user_id=current_user.id,
             source_type=source_type,
             sync_status="completed",
         )
-        db.add(data_source)
 
     await db.commit()
-    await db.refresh(data_source)
 
     # TODO: Parse and store the LinkedIn content as RawArtifact
     logger.info(
@@ -277,33 +297,26 @@ async def add_manual_notes(
 
     Users can add personal notes, context, or any text information.
     """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
     source_type = "manual_notes"
 
     # Check if source already exists
-    result = await db.execute(
-        select(DataSource).where(
-            DataSource.user_id == current_user.id,
-            DataSource.source_type == source_type,
-        )
-    )
-    existing = result.scalar_one_or_none()
+    existing = await repo.get_by_type(current_user.id, source_type)
 
     if existing:
         # Update existing source
-        existing.sync_status = "completed"
-        existing.sync_error = None
-        data_source = existing
+        data_source = await repo.mark_sync_complete(existing)
     else:
         # Create new source
-        data_source = DataSource(
+        data_source = await repo.create_data_source(
             user_id=current_user.id,
             source_type=source_type,
             sync_status="completed",
         )
-        db.add(data_source)
 
     await db.commit()
-    await db.refresh(data_source)
 
     # TODO: Store the content as RawArtifact for processing
     logger.info(
@@ -356,11 +369,12 @@ async def get_sync_status(
     )
 
 
-@router.delete("/{source_id}")
+@router.delete("/{source_id}", response_model=DeleteResponse)
 async def disconnect_integration(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> dict:
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> DeleteResponse:
     """
     Disconnect a data source.
 

@@ -87,6 +87,7 @@ export function ChatInterface({ onCitationClick }: ChatInterfaceProps) {
                   onClick={() => onCitationClick(citation)}
                   className="inline-flex items-center justify-center min-w-[1.2rem] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 rounded cursor-pointer align-super transition-colors"
                   title={citation.source?.type || "Source"}
+                  aria-label={`View citation ${match[1]} from ${citation.source?.type || 'source'}`}
                 >
                   {match[1]}
                 </button>
@@ -143,6 +144,7 @@ export function ChatInterface({ onCitationClick }: ChatInterfaceProps) {
                         key={idx}
                         onClick={() => onCitationClick(cite)}
                         className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground bg-secondary/30 hover:bg-secondary/50 px-2 py-1 rounded transition-colors"
+                        aria-label={`View source citation ${idx + 1}: ${cite.category} from ${cite.source?.type || 'unknown source'}`}
                       >
                         <span className="font-mono text-[10px] bg-background/50 px-1 rounded border border-border">{idx + 1}</span>
                         <span className="truncate max-w-[150px]">{cite.source?.type}: {cite.category}</span>
@@ -181,11 +183,12 @@ export function ChatInterface({ onCitationClick }: ChatInterfaceProps) {
             placeholder="Ask about your projects, people, or notes..."
             className="min-h-[50px] max-h-[200px] w-full resize-none bg-transparent border-0 focus-visible:ring-0 p-3 text-sm"
           />
-          <Button 
-            type="submit" 
-            size="icon" 
+          <Button
+            type="submit"
+            size="icon"
             disabled={!input.trim() || chatMutation.isPending}
             className="mb-1 shrink-0"
+            aria-label="Send message"
           >
             <ArrowRight className="w-4 h-4" />
           </Button>

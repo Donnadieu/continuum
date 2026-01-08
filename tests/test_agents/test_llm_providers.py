@@ -300,7 +300,7 @@ class TestGetLLMProvider:
         from backend.agents.llm_provider import get_llm_provider
         from backend.agents.providers.openai import OpenAIProvider
 
-        with patch("backend.agents.llm_provider.get_settings") as mock_settings:
+        with patch("backend.config.get_settings") as mock_settings:
             mock_settings.return_value.llm_provider = "openai"
             mock_settings.return_value.openai_api_key = "test-key"
             mock_settings.return_value.openai_model = "gpt-4"
@@ -315,7 +315,7 @@ class TestGetLLMProvider:
         from backend.agents.llm_provider import get_llm_provider
         from backend.agents.providers.ollama import OllamaProvider
 
-        with patch("backend.agents.llm_provider.get_settings") as mock_settings:
+        with patch("backend.config.get_settings") as mock_settings:
             mock_settings.return_value.llm_provider = "ollama"
             mock_settings.return_value.ollama_host = "http://localhost:11434"
             mock_settings.return_value.ollama_model = "llama3"
@@ -330,7 +330,7 @@ class TestGetLLMProvider:
         from backend.agents.llm_provider import get_llm_provider
         from backend.agents.providers.ollama import OllamaProvider
 
-        with patch("backend.agents.llm_provider.get_settings") as mock_settings:
+        with patch("backend.config.get_settings") as mock_settings:
             mock_settings.return_value.llm_provider = "ollama"
             mock_settings.return_value.ollama_host = "http://localhost:11434"
             mock_settings.return_value.ollama_model = "llama3"

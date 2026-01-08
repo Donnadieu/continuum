@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from backend.api.v1.schemas.common import PaginationMetadata
+
 
 class EntityBrief(BaseModel):
     """Condensed entity info for embedding in responses."""
@@ -71,7 +73,4 @@ class EntityListResponse(BaseModel):
     """Paginated list of entities."""
 
     items: List[EntityResponse]
-    total: int
-    page: int
-    page_size: int
-    has_more: bool
+    pagination: PaginationMetadata

@@ -4,13 +4,17 @@ import os
 from pathlib import Path
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from backend.api.router import api_router
 from backend.config import get_settings
+from backend.middleware.rate_limit import limiter
+from backend.middleware.security_headers import SecurityHeadersMiddleware
 
 # Configure structured logging
 structlog.configure(
@@ -47,10 +51,33 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.debug else None,
     )
 
-    # Configure CORS
+    # Add security middleware (order matters - LIFO)
+    # 1. Security headers (outermost - adds headers to all responses)
+    app.add_middleware(SecurityHeadersMiddleware, environment=settings.app_env)
+
+    # 2. Rate limiting via slowapi
+    # Attach limiter to app state for use in route decorators
+    app.state.limiter = limiter
+    # Add rate limit exceeded exception handler
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    # 3. CORS (innermost - processes requests first)
+    # Uses effective_cors_origins which respects production settings
+    cors_origins = settings.effective_cors_origins
+
+    # Warn if production environment uses wildcard CORS patterns
+    if settings.is_production:
+        wildcard_origins = [o for o in cors_origins if "*" in o]
+        if wildcard_origins:
+            logger.warning(
+                "Production CORS configuration contains wildcard patterns",
+                wildcard_origins=wildcard_origins,
+                recommendation="Set CORS_ORIGINS_PRODUCTION to explicit domains",
+            )
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -59,18 +86,11 @@ def create_app() -> FastAPI:
     # Include API routes
     app.include_router(api_router, prefix="/api")
 
-    # Serve static frontend files in production
-    static_dir = Path(__file__).parent.parent / "dist" / "public"
-    if static_dir.exists():
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
-        
-        @app.get("/{full_path:path}")
-        async def serve_spa(full_path: str):
-            """Serve SPA frontend for all non-API routes."""
-            file_path = static_dir / full_path
-            if file_path.exists() and file_path.is_file():
-                return FileResponse(file_path)
-            return FileResponse(static_dir / "index.html")
+    # Health check endpoint (must be defined before catch-all route)
+    @app.get("/health")
+    async def health_check() -> dict:
+        """Health check endpoint."""
+        return {"status": "healthy", "app": settings.app_name}
 
     @app.on_event("startup")
     async def startup_event() -> None:
@@ -87,10 +107,18 @@ def create_app() -> FastAPI:
         """Run on application shutdown."""
         logger.info("Shutting down Continuum")
 
-    @app.get("/health")
-    async def health_check() -> dict:
-        """Health check endpoint."""
-        return {"status": "healthy", "app": settings.app_name}
+    # Serve static frontend files in production (must be last due to catch-all route)
+    static_dir = Path(__file__).parent.parent / "dist" / "public"
+    if static_dir.exists():
+        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str):
+            """Serve SPA frontend for all non-API routes."""
+            file_path = static_dir / full_path
+            if file_path.exists() and file_path.is_file():
+                return FileResponse(file_path)
+            return FileResponse(static_dir / "index.html")
 
     return app
 

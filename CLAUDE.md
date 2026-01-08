@@ -32,8 +32,15 @@ continuum/
 │   │   ├── models/         # SQLAlchemy models
 │   │   └── repositories/   # Data access layer
 │   ├── agents/             # AI agents for ingestion, retrieval
-│   └── integrations/       # External APIs (Google, etc.)
-├── frontend/               # React app
+│   ├── integrations/       # External APIs (Google, etc.)
+│   ├── memory/             # Cognitive memory layer
+│   │   └── schemas/        # JSON-LD canonical record schemas
+│   ├── graph/              # Neo4j knowledge graph integration
+│   ├── storage/            # Storage abstraction (Supabase/S3)
+│   ├── services/           # Business logic services
+│   ├── middleware/         # Security headers, rate limiting
+│   └── workers/            # Background task workers
+├── frontend/               # React + Vite app
 │   └── src/
 │       ├── components/     # UI components (shadcn/ui)
 │       ├── hooks/          # React hooks (useAuth, useQuery)
@@ -81,14 +88,59 @@ npm run build
 
 ## API Endpoints
 
+### Authentication
 ```
-POST   /api/v1/auth/login       # Login (returns JWT)
-POST   /api/v1/chat             # Chat with RAG
-GET    /api/v1/entities         # List entities
-GET    /api/v1/entities/{id}    # Entity details
-GET    /api/v1/facts            # List facts with evidence
-POST   /api/v1/ingest           # Ingest source data
-GET    /api/v1/sources          # List data sources
+GET    /api/v1/auth/me          # Get current authenticated user
+POST   /api/v1/auth/logout      # Logout current user
+```
+
+### Integrations
+```
+GET    /api/v1/integrations                    # List all data sources
+GET    /api/v1/integrations/google/auth-url    # Get Google OAuth URL
+GET    /api/v1/integrations/google/callback    # Google OAuth callback
+POST   /api/v1/integrations/linkedin/import    # Import LinkedIn profile
+POST   /api/v1/integrations/manual-notes       # Add manual notes
+POST   /api/v1/integrations/{source_id}/sync   # Trigger sync for source
+GET    /api/v1/integrations/{source_id}/status # Get sync status
+DELETE /api/v1/integrations/{source_id}        # Delete data source
+```
+
+### Entities
+```
+GET    /api/v1/entities                           # List entities
+GET    /api/v1/entities/{entity_id}               # Get entity details
+GET    /api/v1/entities/{entity_id}/evidence      # Get entity evidence
+GET    /api/v1/entities/{entity_id}/relationships # Get entity relationships
+POST   /api/v1/entities/{entity_id}/merges        # Merge duplicate entities
+PATCH  /api/v1/entities/{entity_id}               # Update entity
+```
+
+### Evidence
+```
+GET    /api/v1/evidence/{evidence_id}           # Get evidence by ID
+GET    /api/v1/evidence/artifact/{artifact_id}  # Get evidence for artifact
+POST   /api/v1/evidence/verifications           # Verify evidence claim
+```
+
+### Chat
+```
+POST   /api/v1/chat                              # Send chat message with RAG
+GET    /api/v1/chat/conversations                # List conversations
+GET    /api/v1/chat/conversations/{id}           # Get conversation
+DELETE /api/v1/chat/conversations/{id}           # Delete conversation
+```
+
+### Onboarding
+```
+GET    /api/v1/onboarding/status       # Get onboarding status
+POST   /api/v1/onboarding/completions  # Mark onboarding complete
+```
+
+### Sync
+```
+POST   /api/v1/sync         # Trigger manual sync (request body required)
+GET    /api/v1/sync/status  # Get sync status
 ```
 
 ## Key Patterns
@@ -171,6 +223,76 @@ Core models in `backend/db/models/`:
 - `RawArtifact` - Original source documents
 - `Embedding` - Vector embeddings for search
 - `Conversation` - Chat history
+
+## Architecture Modules
+
+### Memory Schemas (`backend/memory/schemas/`)
+
+Cognitive memory layer implementing JSON-LD canonical records per Technical Spec v3:
+
+- **Base Structures** (`base.py`)
+  - `CanonicalRecord` - Base class for all memory records with JSON-LD structure
+  - `RefLink` - Reference links between records (@id pattern)
+  - `EvidenceRefLink` - Typed evidence references
+  - URN identifier system: `urn:continuum:{type}:{user_id}:{record_id}`
+  - Storage path generation for S3/Supabase
+
+- **Record Types**
+  - `ClaimRecord` - Factual claims with confidence scores and verification status
+  - `EvidenceRecord` - Source evidence backing claims
+  - `PreferenceRecord` / `CoreValueRecord` - User preferences and core values
+  - `SemanticKnowledgeRecord` / `KnowledgeDomainRecord` - Semantic knowledge and domains
+  - `AutobiographicalNarrativeRecord` / `NarrativeChapterRecord` - Generated narratives
+  - `ReasoningPatternRecord` / `CommunicationProfileRecord` - Reasoning and communication patterns
+  - `DecisionRecord` / `DecisionPatternRecord` - Decision history and patterns
+
+All records follow JSON-LD structure with @context, @type, @id fields and support user isolation via RLS.
+
+### Graph Service (`backend/graph/`)
+
+Neo4j integration for knowledge graph capabilities:
+
+- **Neo4jService** (`service.py`)
+  - Async Neo4j driver connection management
+  - Node and vector index setup
+  - Index canonical records as graph nodes
+  - Create typed relationships between entities
+  - Cypher query execution
+  - Vector similarity search using embeddings
+  - Rebuild graph from canonical storage
+  - Entity path finding and relationship traversal
+
+- **Query Helpers** (`queries.py`)
+  - Common graph query patterns
+  - Entity-episode relationships
+  - Shortest path algorithms
+  - Subgraph extraction
+
+Enables semantic search and relationship discovery beyond vector similarity.
+
+### Storage Abstraction (`backend/storage/`)
+
+Provider-agnostic storage for canonical JSON files:
+
+- **StorageService Interface** (`interface.py`)
+  - `write_memory()` - Write canonical records
+  - `read_memory()` - Read with Pydantic deserialization
+  - `list_memories()` - List records by type
+  - `delete_memory()` - Delete records
+  - `write_raw_data()` - Store raw sync data (Gmail, Calendar)
+  - `write_event_log()` - Append-only event logging
+  - `export_user_data()` - GDPR data export
+
+- **Implementations**
+  - `SupabaseStorageService` - Supabase Storage backend
+  - `S3StorageService` - AWS S3 backend
+
+Path patterns:
+- Memories: `users/{user_id}/memories/{type}/{id}.json`
+- Raw data: `users/{user_id}/raw/{type}/{id}.json`
+- Events: `users/{user_id}/events/{type}/{timestamp}.json`
+
+Factory function `get_storage_service()` returns configured provider.
 
 ## Testing
 

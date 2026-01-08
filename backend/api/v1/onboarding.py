@@ -1,11 +1,9 @@
 """Onboarding endpoints."""
 
-from datetime import datetime, timezone
-from typing import Annotated, List
+from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.onboarding import (
@@ -14,7 +12,6 @@ from backend.api.v1.schemas.onboarding import (
 )
 from backend.db.session import get_db_session
 from backend.db.models.user import User
-from backend.db.models.data_source import DataSource
 from backend.dependencies import get_current_user
 
 logger = structlog.get_logger()
@@ -31,44 +28,49 @@ async def get_onboarding_status(
 
     Returns whether onboarding is completed and list of connected sources.
     """
+    from backend.db.repositories import DataSourceRepository, UserRepository
+
+    data_source_repo = DataSourceRepository(db)
+    user_repo = UserRepository(db)
+
     # Get connected data sources
-    result = await db.execute(
-        select(DataSource.source_type).where(DataSource.user_id == current_user.id)
-    )
-    connected_sources = [row[0] for row in result.all()]
+    sources = await data_source_repo.get_all_for_user(current_user.id)
+    connected_sources = [source.source_type for source in sources]
 
     return OnboardingStatusResponse(
-        onboarding_completed=current_user.onboarding_completed_at is not None,
+        onboarding_completed=await user_repo.is_onboarding_complete(current_user),
         completed_at=current_user.onboarding_completed_at,
         connected_sources=connected_sources,
     )
 
 
-@router.post("/complete", response_model=OnboardingCompleteResponse)
+@router.post("/completions", response_model=OnboardingCompleteResponse)
 async def complete_onboarding(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> OnboardingCompleteResponse:
     """
-    Mark onboarding as complete.
+    Create an onboarding completion record to mark onboarding as complete.
 
     Requires at least one data source to be connected.
     """
-    # Check if user has at least one data source
-    result = await db.execute(
-        select(DataSource).where(DataSource.user_id == current_user.id).limit(1)
-    )
-    data_source = result.scalar_one_or_none()
+    from backend.db.repositories import DataSourceRepository, UserRepository
 
-    if data_source is None:
+    data_source_repo = DataSourceRepository(db)
+    user_repo = UserRepository(db)
+
+    # Check if user has at least one data source
+    has_source = await data_source_repo.has_any_source(current_user.id)
+
+    if not has_source:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one data source must be connected before completing onboarding",
         )
 
     # Mark onboarding as complete
-    now = datetime.now(timezone.utc)
-    current_user.onboarding_completed_at = now
+    updated_user = await user_repo.mark_onboarding_complete(current_user)
+    now = updated_user.onboarding_completed_at
     await db.commit()
 
     logger.info(

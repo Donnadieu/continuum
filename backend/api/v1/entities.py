@@ -6,6 +6,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.entities import (
     EntityListResponse,
     EntityResponse,
@@ -34,12 +35,19 @@ async def list_entities(
     data sources.
     """
     # TODO: Implement with database query
+    total = 0
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
     return EntityListResponse(
         items=[],
-        total=0,
-        page=page,
-        page_size=page_size,
-        has_more=False,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
     )
 
 
@@ -91,14 +99,14 @@ async def get_entity_relationships(
     return []
 
 
-@router.post("/{entity_id}/merge")
+@router.post("/{entity_id}/merges")
 async def merge_entities(
     entity_id: UUID,
     merge_with: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EntityResponse:
     """
-    Merge two entities into one.
+    Create a merge operation to combine two entities into one.
 
     Use this when two entities represent the same real-world person/org.
     The entity specified by merge_with will be merged into entity_id.

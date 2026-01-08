@@ -43,6 +43,7 @@ export function ChatMessage({
                     onClick={() => onEvidenceClick(evidenceItem)}
                     className="inline-flex items-center justify-center min-w-[1.2rem] h-4.5 px-1 mx-0.5 text-[10px] font-bold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 rounded cursor-pointer align-super transition-colors"
                     title={evidenceItem.sourceType}
+                    aria-label={`View evidence ${match[1]} from ${evidenceItem.sourceType}`}
                   >
                     {match[1]}
                   </button>
@@ -121,6 +122,7 @@ export function ChatMessage({
                 key={item.id}
                 onClick={() => onEvidenceClick?.(item)}
                 className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground bg-secondary/30 hover:bg-secondary/50 px-2 py-1 rounded transition-colors"
+                aria-label={`View evidence ${idx + 1}: ${item.claim} from ${item.sourceType}`}
               >
                 <span className="font-mono text-[10px] bg-background/50 px-1 rounded border border-border">
                   {idx + 1}

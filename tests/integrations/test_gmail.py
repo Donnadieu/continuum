@@ -34,7 +34,8 @@ class TestGmailSyncService:
     def mock_storage(self):
         """Create a mock storage service."""
         storage = MagicMock()
-        storage.write_event_log = AsyncMock(return_value="test/path.json")
+        storage.write_raw_data = AsyncMock(return_value="test/path.json")
+        storage.write_event_log = AsyncMock(return_value="test/event.json")
         return storage
 
     @pytest.fixture
@@ -97,36 +98,37 @@ class TestGmailSyncService:
         
         # Verify
         assert len(paths) == 1
-        mock_storage.write_event_log.assert_called_once()
-        call_args = mock_storage.write_event_log.call_args
+        mock_storage.write_raw_data.assert_called_once()
+        call_args = mock_storage.write_raw_data.call_args
         assert call_args[1]["user_id"] == user_id
-        assert call_args[1]["event_type"] == "email_sync"
+        assert call_args[1]["data_type"] == "email"
 
     @pytest.mark.asyncio
     async def test_sync_messages_with_query(self, service):
         """Test message sync with search query."""
         service._service.users().messages().list().execute.return_value = {"messages": []}
-        
+
         await service.sync_messages(query="from:test@example.com")
-        
-        # Verify query was passed
+
+        # Verify query was passed - use call_args to check the last call
         list_call = service._service.users().messages().list
-        list_call.assert_called_once()
+        list_call.assert_called()
+        # Find the call that has our query
         call_kwargs = list_call.call_args[1]
-        assert call_kwargs["q"] == "from:test@example.com"
+        assert call_kwargs.get("q") == "from:test@example.com"
 
     @pytest.mark.asyncio
     async def test_sync_messages_with_labels(self, service):
         """Test message sync with label filter."""
         service._service.users().messages().list().execute.return_value = {"messages": []}
-        
+
         await service.sync_messages(label_ids=["INBOX", "IMPORTANT"])
-        
+
         # Verify labels were passed
         list_call = service._service.users().messages().list
-        list_call.assert_called_once()
+        list_call.assert_called()
         call_kwargs = list_call.call_args[1]
-        assert call_kwargs["labelIds"] == ["INBOX", "IMPORTANT"]
+        assert call_kwargs.get("labelIds") == ["INBOX", "IMPORTANT"]
 
     @pytest.mark.asyncio
     async def test_sync_messages_empty_list(self, service):
@@ -162,24 +164,20 @@ class TestGmailSyncService:
                 {"id": "msg2", "threadId": "t2"},
             ]
         }
-        
-        def get_message_side_effect():
+
+        call_count = [0]
+
+        def get_side_effect(**kwargs):
             mock = MagicMock()
-            call_count = 0
-            
-            def execute():
-                nonlocal call_count
-                call_count += 1
-                if call_count == 1:
-                    return self._create_mock_message(message_id="msg1")
-                else:
-                    raise Exception("Failed to fetch message")
-            
-            mock.execute = execute
+            call_count[0] += 1
+            if call_count[0] == 1:
+                mock.execute.return_value = self._create_mock_message(message_id="msg1")
+            else:
+                mock.execute.side_effect = Exception("Failed to fetch message")
             return mock
-        
-        service._service.users().messages().get.side_effect = get_message_side_effect
-        
+
+        service._service.users().messages().get.side_effect = get_side_effect
+
         # Should not raise, should return partial results
         paths = await service.sync_messages()
         assert len(paths) == 1
@@ -263,9 +261,10 @@ class TestGmailSyncService:
         assert result == "Test message"
 
     def test_decode_body_invalid(self, service):
-        """Test handling of invalid base64 data."""
-        result = service._decode_body("not-valid-base64!!!")
-        
+        """Test handling of invalid base64 data returns empty string on exception."""
+        # Single character can't be valid base64 and will raise binascii.Error
+        result = service._decode_body("!")
+
         assert result == ""
 
     def test_get_sync_token(self, service):
@@ -296,7 +295,7 @@ class TestGmailSyncService:
     async def test_sync_incremental_success(self, service, mock_storage, user_id):
         """Test successful incremental sync."""
         mock_message = self._create_mock_message(message_id="newmsg")
-        
+
         service._service.users().history().list().execute.return_value = {
             "history": [
                 {
@@ -307,11 +306,12 @@ class TestGmailSyncService:
             ]
         }
         service._service.users().messages().get().execute.return_value = mock_message
-        
+
         paths = await service.sync_incremental("12345")
-        
+
         assert len(paths) == 1
-        mock_storage.write_event_log.assert_called_once()
+        # sync_incremental calls _store_message which calls write_raw_data
+        mock_storage.write_raw_data.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_sync_incremental_no_new_messages(self, service):
@@ -328,13 +328,17 @@ class TestGmailSyncService:
     async def test_sync_incremental_with_labels(self, service):
         """Test incremental sync with label filter."""
         service._service.users().history().list().execute.return_value = {"history": []}
-        
+
         await service.sync_incremental("12345", label_ids=["INBOX"])
-        
+
         list_call = service._service.users().history().list
-        list_call.assert_called_once()
-        call_kwargs = list_call.call_args[1]
-        assert call_kwargs["labelIds"] == ["INBOX"]
+        # Check that the call with correct kwargs happened
+        list_call.assert_called_with(
+            userId="me",
+            startHistoryId="12345",
+            historyTypes=["messageAdded"],
+            labelIds=["INBOX"],
+        )
 
     @pytest.mark.asyncio
     async def test_sync_incremental_expired_history(self, service, mock_storage):
@@ -362,7 +366,7 @@ class TestGmailSyncService:
     async def test_sync_incremental_deduplicates_messages(self, service, mock_storage):
         """Test that duplicate message IDs are deduplicated."""
         mock_message = self._create_mock_message(message_id="dup_msg")
-        
+
         # Same message appears in multiple history entries
         service._service.users().history().list().execute.return_value = {
             "history": [
@@ -371,12 +375,13 @@ class TestGmailSyncService:
             ]
         }
         service._service.users().messages().get().execute.return_value = mock_message
-        
+
         paths = await service.sync_incremental("12345")
-        
-        # Should only store once
+
+        # Should only store once (deduplication via set)
         assert len(paths) == 1
-        assert mock_storage.write_event_log.call_count == 1
+        # sync_incremental calls _store_message which calls write_raw_data
+        assert mock_storage.write_raw_data.call_count == 1
 
 
 class TestGmailSyncServiceJsonLdFormat:
@@ -397,12 +402,12 @@ class TestGmailSyncServiceJsonLdFormat:
         """Create a mock storage service that captures written data."""
         storage = MagicMock()
         storage.written_data = []
-        
-        async def capture_write(user_id, event_type, event_data):
-            storage.written_data.append(event_data)
+
+        async def capture_write(user_id, data_type, data_id, data):
+            storage.written_data.append(data)
             return "test/path.json"
-        
-        storage.write_event_log = capture_write
+
+        storage.write_raw_data = capture_write
         return storage
 
     @pytest.fixture
@@ -411,7 +416,7 @@ class TestGmailSyncServiceJsonLdFormat:
         with patch("backend.integrations.google.gmail.build") as mock_build:
             mock_gmail = MagicMock()
             mock_build.return_value = mock_gmail
-            
+
             svc = GmailSyncService(mock_credentials, user_id, mock_storage)
             svc._service = mock_gmail
             return svc
@@ -436,18 +441,18 @@ class TestGmailSyncServiceJsonLdFormat:
                 "body": {"data": encoded_body},
             },
         }
-        
+
         service._service.users().messages().list().execute.return_value = {
             "messages": [{"id": "msg123"}]
         }
         service._service.users().messages().get().execute.return_value = mock_message
-        
+
         await service.sync_messages()
-        
+
         # Check stored data has JSON-LD fields
         assert len(mock_storage.written_data) == 1
-        record = mock_storage.written_data[0]["record"]
-        
+        record = mock_storage.written_data[0]
+
         assert "@context" in record
         assert "@type" in record
         assert record["@type"] == "EmailMessage"
@@ -488,9 +493,9 @@ class TestGmailSyncServiceJsonLdFormat:
         service._service.users().messages().get().execute.return_value = mock_message
         
         await service.sync_messages()
-        
-        record = mock_storage.written_data[0]["record"]
-        
+
+        record = mock_storage.written_data[0]
+
         assert record["from"] == "sender@example.com"
         assert record["to"] == "recipient@example.com"
         assert record["cc"] == "cc@example.com"
