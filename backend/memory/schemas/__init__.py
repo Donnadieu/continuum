@@ -30,6 +30,13 @@ from backend.memory.schemas.decision import (
     DecisionRecord,
     DecisionPatternRecord,
 )
+from backend.memory.schemas.episode import (
+    EpisodeRecord,
+    EventType,
+    LocationType,
+    Significance,
+    EmotionalValence,
+)
 
 __all__ = [
     # Base schemas and utilities
@@ -43,6 +50,12 @@ __all__ = [
     "EvidenceRecord",
     "ClaimRecord",
     "VerificationStatus",
+    # Episode layer (events and experiences)
+    "EpisodeRecord",
+    "EventType",
+    "LocationType",
+    "Significance",
+    "EmotionalValence",
     # Preference layer
     "PreferenceRecord",
     "CoreValueRecord",
