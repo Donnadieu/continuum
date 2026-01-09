@@ -13,7 +13,7 @@ from backend.memory.schemas.base import CanonicalRecord, RefLink
 
 class DecisionRecord(CanonicalRecord):
     """Records of user decisions with context and reasoning."""
-    type_: str = Field(alias='@type', default='Decision')
+    type_name: str = Field(alias='@type', default='Decision')
     decision_date: datetime
     domain: str                 # career, financial, personal, health, relationships
     summary: str                # brief description
@@ -35,7 +35,7 @@ class DecisionRecord(CanonicalRecord):
 
 class DecisionPatternRecord(CanonicalRecord):
     """Patterns identified across multiple decisions."""
-    type_: str = Field(alias='@type', default='DecisionPattern')
+    type_name: str = Field(alias='@type', default='DecisionPattern')
     domain: str
     pattern_name: str
     pattern_description: str

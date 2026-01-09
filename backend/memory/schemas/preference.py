@@ -13,7 +13,7 @@ from backend.memory.schemas.base import CanonicalRecord, RefLink
 
 class PreferenceRecord(CanonicalRecord):
     """User preferences - likes, dislikes, habits. Serializes to JSON in Storage."""
-    type_: str = Field(alias='@type', default='Preference')
+    type_name: str = Field(alias='@type', default='Preference')
     preference_type: str        # like, dislike, value, habit, aversion
     category: str               # food, communication, work, leisure, relationships
     subject: str                # what the preference is about
@@ -31,7 +31,7 @@ class PreferenceRecord(CanonicalRecord):
 
 class CoreValueRecord(CanonicalRecord):
     """User's core values and priorities. Serializes to JSON in Storage."""
-    type_: str = Field(alias='@type', default='CoreValue')
+    type_name: str = Field(alias='@type', default='CoreValue')
     value_name: str             # honesty, family, achievement, creativity
     description: str
     priority_rank: int          # 1 = highest priority

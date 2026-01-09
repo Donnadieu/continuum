@@ -16,7 +16,7 @@ class ReasoningPatternRecord(CanonicalRecord):
     Captures recurring reasoning patterns observed across user's
     communications and decisions. Part of the Cognitive Memory layer.
     """
-    type_: str = Field(alias='@type', default='ReasoningPattern')
+    type_name: str = Field(alias='@type', default='ReasoningPattern')
     pattern_type: str = Field(
         description="Type of reasoning pattern: argumentation, problem_solving, risk_assessment"
     )
@@ -58,7 +58,7 @@ class CommunicationProfileRecord(CanonicalRecord):
     Captures overall communication characteristics observed across
     user's interactions. Part of the Cognitive Memory layer.
     """
-    type_: str = Field(alias='@type', default='CommunicationProfile')
+    type_name: str = Field(alias='@type', default='CommunicationProfile')
     formality_level: str = Field(
         description="Communication formality: formal, casual, adaptive"
     )

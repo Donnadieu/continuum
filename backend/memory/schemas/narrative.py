@@ -13,7 +13,7 @@ from backend.memory.schemas.base import CanonicalRecord, RefLink
 
 class AutobiographicalNarrativeRecord(CanonicalRecord):
     """Synthesized identity narrative from all memory layers."""
-    type_: str = Field(alias='@type', default='AutobiographicalNarrative')
+    type_name: str = Field(alias='@type', default='AutobiographicalNarrative')
     version: int                # increments with each update
     identity_summary: str       # "Who am I?" synthesis
     life_chapters: Dict[str, Any] = {}      # major life periods
@@ -32,7 +32,7 @@ class AutobiographicalNarrativeRecord(CanonicalRecord):
 
 class NarrativeChapterRecord(CanonicalRecord):
     """Individual life chapter within narrative."""
-    type_: str = Field(alias='@type', default='NarrativeChapter')
+    type_name: str = Field(alias='@type', default='NarrativeChapter')
     narrative_ref: RefLink      # URN reference to parent narrative
     chapter_name: str
     time_period: str            # e.g., "2020-2023"

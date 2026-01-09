@@ -11,6 +11,7 @@ from backend.memory.schemas import (
     ClaimRecord,
     VerificationStatus,
 )
+from backend.memory.coordinator import MemoryCoordinator, get_memory_coordinator
 
 __all__ = [
     "SCHEMA_CONTEXT",
@@ -22,4 +23,6 @@ __all__ = [
     "EvidenceRecord",
     "ClaimRecord",
     "VerificationStatus",
+    "MemoryCoordinator",
+    "get_memory_coordinator",
 ]

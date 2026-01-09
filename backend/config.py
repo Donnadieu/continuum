@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = True
     log_level: str = "INFO"
+    enable_background_workers: bool = Field(
+        default=True,
+        description="Enable background workers and task scheduler"
+    )
 
     # Server
     host: str = "0.0.0.0"

@@ -37,6 +37,14 @@ from backend.memory.schemas.episode import (
     Significance,
     EmotionalValence,
 )
+from backend.memory.schemas.person import PersonRecord
+from backend.memory.schemas.relationship import (
+    RelationshipRecord,
+    RelationshipType,
+    RelationshipSubtype,
+    TrustLevel,
+    EmotionalValence as RelationshipEmotionalValence,
+)
 
 __all__ = [
     # Base schemas and utilities
@@ -71,4 +79,12 @@ __all__ = [
     # Decision layer
     "DecisionRecord",
     "DecisionPatternRecord",
+    # Person layer
+    "PersonRecord",
+    # Relationship layer
+    "RelationshipRecord",
+    "RelationshipType",
+    "RelationshipSubtype",
+    "TrustLevel",
+    "RelationshipEmotionalValence",
 ]

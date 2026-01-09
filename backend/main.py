@@ -49,7 +49,44 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         environment=settings.app_env,
         debug=settings.debug,
     )
+
+    # Initialize background workers and scheduler
+    scheduler = None
+    if settings.enable_background_workers:
+        try:
+            from backend.workers import BackgroundWorker, TaskScheduler
+            from backend.workers.tasks import register_all_tasks
+
+            # Register all task handlers
+            register_all_tasks()
+
+            # Create and start worker and scheduler
+            worker = BackgroundWorker(name="main-worker", max_concurrent=5)
+            scheduler = TaskScheduler(worker=worker)
+            await scheduler.start()
+
+            # Schedule periodic tasks
+            scheduler.schedule_hourly(
+                "cleanup.expire_prompts",
+                run_immediately=False,
+            )
+
+            # Store scheduler in app state for API access
+            app.state.scheduler = scheduler
+            app.state.worker = worker
+
+            logger.info("Background workers started")
+        except Exception as e:
+            logger.warning(f"Failed to start background workers: {e}")
+
     yield
+
+    # Shutdown background workers
+    if scheduler and scheduler.is_running:
+        logger.info("Stopping background workers...")
+        await scheduler.stop(timeout=30.0)
+        logger.info("Background workers stopped")
+
     logger.info("Shutting down Continuum")
 
 
