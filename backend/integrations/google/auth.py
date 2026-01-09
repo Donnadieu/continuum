@@ -37,8 +37,8 @@ class GoogleAuthService:
         """Initialize with application settings."""
         self.client_id = settings.google_client_id
         self.client_secret = settings.google_client_secret
-        self.redirect_uri = settings.google_redirect_uri
-        self.frontend_url = settings.frontend_url
+        self.redirect_uri = settings.google_redirect_uri.strip()
+        self.frontend_url = settings.frontend_url.strip()
         self._fernet = Fernet(settings.encryption_key.encode())
 
     def _get_client_config(self) -> Dict:

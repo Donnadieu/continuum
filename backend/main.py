@@ -145,8 +145,7 @@ def create_app() -> FastAPI:
         """Health check endpoint."""
         return {
             "status": "healthy",
-            "app": settings.app_name,
-            "frontend_url": settings.frontend_url,
+            "app": settings.app_name
         }
 
     # Serve static frontend files in production (must be last due to catch-all route)
