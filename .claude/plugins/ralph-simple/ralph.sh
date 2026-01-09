@@ -33,48 +33,60 @@ if [ -n "$PRD_INPUT" ]; then
     exit 1
   fi
 
-  # Run Claude to convert PRD to JSON
+  # Record prd.json timestamp before conversion (if exists)
+  OLD_MTIME=""
+  if [ -f "$PRD_FILE" ]; then
+    # Linux uses -c, macOS uses -f
+    OLD_MTIME=$(stat -c %Y "$PRD_FILE" 2>/dev/null || stat -f %m "$PRD_FILE" 2>/dev/null)
+  fi
+
+  # Run Claude to convert PRD - it will write prd.json directly
   PRD_CONTENT=$(cat "$PRD_INPUT")
   PROMPT_CONTENT=$(cat "$CONVERT_PROMPT")
 
-  # Combine prompt with PRD content and pipe to Claude
-  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}\n\nIMPORTANT: Output ONLY the raw JSON object. No markdown, no code fences, no explanation, no tables. Start with { and end with }." | \
-    claude --dangerously-skip-permissions --print > "$PRD_FILE.tmp" 2>/dev/null
+  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}" | \
+    claude --dangerously-skip-permissions --print > /dev/null 2>&1
 
-  # Extract JSON from output using jq to validate
-  if grep -q '{' "$PRD_FILE.tmp"; then
-    # Find first { and extract to matching }
-    # Use awk to extract JSON block
-    awk '/^{/{p=1} p{print} /^}/{if(p)exit}' "$PRD_FILE.tmp" > "$PRD_FILE.json"
-
-    # Validate JSON with jq
-    if jq empty "$PRD_FILE.json" 2>/dev/null; then
-      mv "$PRD_FILE.json" "$PRD_FILE"
-      rm -f "$PRD_FILE.tmp"
-      echo "✅ PRD converted to prd.json"
-      # Show summary
-      STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
-      echo "   $STORY_COUNT user stories created"
-    else
-      # Try to extract JSON more aggressively - find content between first { and last }
-      sed -n '/{/,/}/p' "$PRD_FILE.tmp" | head -1000 > "$PRD_FILE.json"
-      if jq empty "$PRD_FILE.json" 2>/dev/null; then
-        mv "$PRD_FILE.json" "$PRD_FILE"
-        rm -f "$PRD_FILE.tmp"
-        echo "✅ PRD converted to prd.json"
-        STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
-        echo "   $STORY_COUNT user stories created"
+  # Check if prd.json was created/updated
+  if [ -f "$PRD_FILE" ]; then
+    # Linux uses -c, macOS uses -f
+    NEW_MTIME=$(stat -c %Y "$PRD_FILE" 2>/dev/null || stat -f %m "$PRD_FILE" 2>/dev/null)
+    if [ "$NEW_MTIME" != "$OLD_MTIME" ] || [ -z "$OLD_MTIME" ]; then
+      # Validate JSON - try jq first, fall back to python
+      if command -v jq > /dev/null 2>&1; then
+        if jq '.' "$PRD_FILE" > /dev/null 2>&1; then
+          echo "✅ PRD converted to prd.json"
+          STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
+          echo "   $STORY_COUNT user stories created"
+        else
+          echo "❌ prd.json is not valid JSON"
+          exit 1
+        fi
+      elif command -v python3 > /dev/null 2>&1; then
+        if python3 -c "import json; json.load(open('$PRD_FILE'))" 2>/dev/null; then
+          echo "✅ PRD converted to prd.json"
+          STORY_COUNT=$(python3 -c "import json; print(len(json.load(open('$PRD_FILE'))['userStories']))")
+          echo "   $STORY_COUNT user stories created"
+        else
+          echo "❌ prd.json is not valid JSON"
+          exit 1
+        fi
       else
-        echo "❌ Failed to extract valid JSON from output"
-        echo "Raw output saved to: $PRD_FILE.tmp"
-        rm -f "$PRD_FILE.json"
-        exit 1
+        # No validator available, just check file exists and has content
+        if [ -s "$PRD_FILE" ] && grep -q '"userStories"' "$PRD_FILE"; then
+          echo "✅ PRD converted to prd.json"
+          echo "   (install jq for story count)"
+        else
+          echo "❌ prd.json appears invalid"
+          exit 1
+        fi
       fi
+    else
+      echo "❌ Claude did not update prd.json"
+      exit 1
     fi
   else
-    echo "❌ Failed to convert PRD - no JSON output"
-    cat "$PRD_FILE.tmp"
-    rm -f "$PRD_FILE.tmp"
+    echo "❌ Claude did not create prd.json"
     exit 1
   fi
 fi
@@ -82,9 +94,22 @@ PROGRESS_FILE="$SCRIPT_DIR/progress.txt"
 ARCHIVE_DIR="$SCRIPT_DIR/archive"
 LAST_BRANCH_FILE="$SCRIPT_DIR/.last-branch"
 
+# Helper function to get JSON field
+get_json_field() {
+  local file="$1"
+  local field="$2"
+  if command -v jq > /dev/null 2>&1; then
+    jq -r ".$field // empty" "$file" 2>/dev/null
+  elif command -v python3 > /dev/null 2>&1; then
+    python3 -c "import json; print(json.load(open('$file')).get('$field', ''))" 2>/dev/null
+  else
+    grep -o "\"$field\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$file" | head -1 | sed 's/.*: *"\([^"]*\)".*/\1/'
+  fi
+}
+
 # Archive previous run if branch changed
 if [ -f "$PRD_FILE" ] && [ -f "$LAST_BRANCH_FILE" ]; then
-  CURRENT_BRANCH=$(jq -r '.branchName // empty' "$PRD_FILE" 2>/dev/null || echo "")
+  CURRENT_BRANCH=$(get_json_field "$PRD_FILE" "branchName")
   LAST_BRANCH=$(cat "$LAST_BRANCH_FILE" 2>/dev/null || echo "")
 
   if [ -n "$CURRENT_BRANCH" ] && [ -n "$LAST_BRANCH" ] && [ "$CURRENT_BRANCH" != "$LAST_BRANCH" ]; then
@@ -109,7 +134,7 @@ fi
 
 # Track current branch
 if [ -f "$PRD_FILE" ]; then
-  CURRENT_BRANCH=$(jq -r '.branchName // empty' "$PRD_FILE" 2>/dev/null || echo "")
+  CURRENT_BRANCH=$(get_json_field "$PRD_FILE" "branchName")
   if [ -n "$CURRENT_BRANCH" ]; then
     echo "$CURRENT_BRANCH" > "$LAST_BRANCH_FILE"
   fi

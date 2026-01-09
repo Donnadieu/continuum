@@ -77,3 +77,6 @@ node_modules/
 supabase/.temp/
 supabase/.branches/
 epic-google-sync/
+
+.agent/
+.claude/plugins/ralph-orchestrator/
