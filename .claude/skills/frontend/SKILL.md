@@ -28,46 +28,48 @@ Invoke this skill for any frontend development task:
 
 ## Core Principles
 
-1. **Tailwind for styling** - Use Tailwind CSS with `cn()` utility
-2. **Custom API wrapper** - Use `Api` from `lib/api.ts` (no React Query)
-3. **TypeScript strict mode** - No `any` types
-4. **Radix UI primitives** - Use Radix for accessible components
-5. **Named exports** - Default exports only for page entry components
-6. **User-focused testing** - Test behavior with Vitest + RTL
+1. **Tailwind for styling** - Use Tailwind CSS with shadcn/ui and `cn()` utility
+2. **React Query for data** - Use `@tanstack/react-query` with custom hooks
+3. **Supabase auth** - Use Supabase client for authentication
+4. **TypeScript strict mode** - No `any` types
+5. **shadcn/ui components** - Use shadcn/ui primitives from `@/components/ui`
+6. **Named exports** - Default exports only for page entry components
+7. **User-focused testing** - Test behavior with Vitest + RTL
 
 ## Continuum Project Structure
 
 ```
 frontend/src/
 ├── components/
-│   ├── base/              # Reusable UI components
-│   │   ├── Button/
-│   │   │   ├── button.tsx
-│   │   │   ├── Button.test.tsx
-│   │   │   └── Button.stories.tsx
-│   │   ├── Input/
-│   │   └── MultiSelect/
-│   ├── blocks/            # Composed components
-│   │   └── ResumeUpload/
-│   └── ...
+│   ├── ui/                # shadcn/ui primitives
+│   │   ├── button.tsx
+│   │   ├── card.tsx
+│   │   ├── dialog.tsx
+│   │   └── input.tsx
+│   ├── chat/              # Chat feature components
+│   │   ├── chat-interface.tsx
+│   │   ├── chat-input.tsx
+│   │   ├── message-list.tsx
+│   │   └── citation-card.tsx
+│   ├── onboarding/        # Onboarding flow
+│   └── layout.tsx         # App shell
 ├── hooks/                 # Custom React hooks
-│   └── file-upload/
-│       ├── use-file-upload.ts
-│       └── use-drag-and-drop.ts
-├── layouts/               # Page layouts
-│   ├── LoggedIn/
-│   └── PublicPagesLayout/
+│   ├── use-auth.ts
+│   ├── use-chat.ts
+│   └── use-entities.ts
 ├── lib/                   # Core utilities
-│   ├── api.ts            # API wrapper
-│   └── authStore.ts      # Auth singleton store
+│   ├── api.ts            # API wrapper with auth
+│   ├── supabase.ts       # Supabase client
+│   ├── queryClient.ts    # React Query config
+│   └── utils.ts          # cn() utility
 ├── pages/                 # Route pages
-│   ├── signup/
-│   └── upload-resume/
-├── services/              # Service layer
-│   └── file-upload/
+│   ├── dashboard/
+│   ├── chat/
+│   └── settings/
+├── providers/             # React context providers
+│   └── auth-provider.tsx
 ├── types/                 # TypeScript types
-├── utils/                 # Utility functions
-│   └── cn.ts             # Tailwind class merger
+│   └── index.ts
 └── router.tsx            # React Router config
 ```
 
@@ -97,10 +99,37 @@ Common patterns:
 
 Common patterns:
 
-- Use `Api.get()`, `Api.post()`, etc. from `lib/api.ts`
-- Type-safe responses with `ApiResponse<T, E>`
-- Handle success/error states explicitly
-- Use `authStore` for user authentication state
+- Use React Query hooks (`useQuery`, `useMutation`)
+- Use `api` wrapper from `@/lib/api` for HTTP requests
+- Type-safe responses with TypeScript generics
+- Handle loading/error states in components
+- Invalidate queries after mutations
+
+### For Chat Interface Work
+
+**When:** Building chat UI, handling citations, implementing messages
+
+**Read:** `references/chat-patterns.md`
+
+Common patterns:
+
+- Message components with citation support
+- Streaming response handling
+- Conversation state management
+- Loading and typing indicators
+
+### For Authentication Work
+
+**When:** Implementing login/logout, protecting routes, user state
+
+**Read:** `references/auth-patterns.md`
+
+Common patterns:
+
+- Use `useAuth` hook for authentication state
+- Supabase client for sign in/out operations
+- Protected routes with ProtectedRoute component
+- API client with automatic auth headers
 
 ### For Component Structure Work
 
@@ -148,10 +177,13 @@ Common patterns:
 ```
 Is this about...
 ├─ Appearance/styling? → Read styling.md
-├─ API calls/data? → Read data-fetching.md
+├─ API calls/data fetching? → Read data-fetching.md
+├─ Chat UI/citations? → Read chat-patterns.md
+├─ Login/auth/protected routes? → Read auth-patterns.md
 ├─ File organization/hooks? → Read components.md
 ├─ Types/interfaces? → Read typescript.md
-└─ Tests? → Read testing.md
+├─ Tests? → Read testing.md
+└─ Modernizing old code? → Read refactoring.md
 ```
 
 ## Common Continuum Patterns
@@ -159,13 +191,13 @@ Is this about...
 ### cn() Utility for Class Names
 
 ```typescript
-import cn from '@/utils/cn';
+import { cn } from '@/lib/utils';
 
 // Conditional classes
 <button className={cn(
-  'rounded-4xl font-sans text-sm font-semibold',
-  variant === 'primary' && 'bg-primary text-white',
-  variant === 'secondary' && 'bg-secondary text-black',
+  'rounded-lg font-medium',
+  variant === 'primary' && 'bg-primary text-primary-foreground',
+  variant === 'secondary' && 'bg-secondary text-secondary-foreground',
   disabled && 'opacity-50 cursor-not-allowed'
 )}>
 ```
@@ -235,7 +267,7 @@ export function useAuth() {
 
 ```typescript
 import { forwardRef } from 'react';
-import cn from '@/utils/cn';
+import { cn } from '@/lib/utils';
 
 interface InputProps extends React.ComponentProps<'input'> {
   error?: string;
@@ -244,17 +276,18 @@ interface InputProps extends React.ComponentProps<'input'> {
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ className, error, ...props }, ref) => {
     return (
-      <div>
+      <div className="space-y-1">
         <input
           ref={ref}
           className={cn(
-            'border rounded-md px-3 py-2',
+            'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2',
+            'focus:outline-none focus:ring-2 focus:ring-ring',
             error && 'border-red-500',
             className
           )}
           {...props}
         />
-        {error && <p className="text-red-500 text-sm">{error}</p>}
+        {error && <p className="text-sm text-red-500">{error}</p>}
       </div>
     );
   }
@@ -358,8 +391,11 @@ If uncertain about:
 All reference files are in `references/` directory:
 
 - `core-patterns.md` - Project overview and structure
-- `styling.md` - Tailwind, cn(), theming
-- `data-fetching.md` - API wrapper patterns
+- `styling.md` - Tailwind CSS, cn(), shadcn/ui
+- `data-fetching.md` - React Query, API wrapper
+- `chat-patterns.md` - Chat UI, citations, streaming
+- `auth-patterns.md` - Supabase auth, protected routes
 - `components.md` - Component structure, hooks
 - `typescript.md` - Types and interfaces
 - `testing.md` - Vitest, RTL, Storybook patterns
+- `refactoring.md` - Modernizing existing code

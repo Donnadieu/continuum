@@ -1,622 +1,526 @@
-# Andela Data Fetching with Custom API Wrapper
+# Continuum Frontend Data Fetching
 
 **Read this file when:** Calling APIs, fetching data, handling responses,
 working with backend endpoints
 
-## Core Principles for Andela
+## Core Principles for Continuum
 
-- **Use the custom `Api` wrapper** from `lib/api.ts` for all data fetching
-- **No React Query** - Andela uses a custom API wrapper, not
-  @tanstack/react-query
-- **Type-safe responses** with `ApiResponse<T, E>` discriminated union
-- **Handle success/error states explicitly** in components
-- **Use `authStore`** for authentication state management
+- **Use React Query** (@tanstack/react-query) for server state management
+- **Use the `api` wrapper** from `@/lib/api` for HTTP requests
+- **Use Supabase client** for authentication operations
+- **Type-safe responses** with TypeScript generics
 
-## API Client Structure
+## API Client
 
-### The Api Wrapper
+### The api Wrapper
 
-Located at `src/lib/api.ts`:
+Located at `@/lib/api.ts`:
 
 ```typescript
-import { authStore } from './authStore';
+import { supabase } from './supabase';
 
-export type ApiResponse<T, E = string> =
-  | { success: true; data: T }
-  | { success: false; error: E };
+class ApiClient {
+  private async getHeaders(): Promise<HeadersInit> {
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
 
-export const Api = {
-  async get<T, E = string>(url: string): Promise<ApiResponse<T, E>> {
-    try {
-      const response = await fetch(url, {
-        headers: getHeaders()
-      });
-      return handleResponse<T, E>(response);
-    } catch (error) {
-      return { success: false, error: 'Network error' as E };
-    }
-  },
-
-  async post<T, E = string>(
-    url: string,
-    body: unknown
-  ): Promise<ApiResponse<T, E>> {
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(body)
-      });
-      return handleResponse<T, E>(response);
-    } catch (error) {
-      return { success: false, error: 'Network error' as E };
-    }
-  },
-
-  async patch<T, E = string>(
-    url: string,
-    body: unknown
-  ): Promise<ApiResponse<T, E>> {
-    // Similar to post with PATCH method
-  },
-
-  async delete<T, E = string>(url: string): Promise<ApiResponse<T, E>> {
-    // Similar to get with DELETE method
+    return {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` }),
+    };
   }
-};
+
+  async get<T>(url: string): Promise<T> {
+    const response = await fetch(url, {
+      headers: await this.getHeaders(),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  async post<T>(url: string, data: unknown): Promise<T> {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: await this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  // Similar for patch, delete...
+}
+
+export const api = new ApiClient();
 ```
 
-### Response Handling
+### Usage
 
 ```typescript
-async function handleResponse<T, E>(
-  response: Response
-): Promise<ApiResponse<T, E>> {
-  if (response.ok) {
-    const data = await response.json();
-    return { success: true, data };
-  }
+import { api } from '@/lib/api';
 
-  const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-  return { success: false, error: error.error as E };
-}
+// GET request
+const entities = await api.get<Entity[]>('/api/v1/entities');
 
-function getHeaders(): HeadersInit {
-  const token = authStore.getToken();
-  return {
-    'Content-Type': 'application/json',
-    ...(token && { Authorization: `Bearer ${token}` })
-  };
-}
+// POST request
+const response = await api.post<ChatResponse>('/api/v1/chat', {
+  message: 'Who is John?',
+});
 ```
 
-## Usage in Components
+## React Query Patterns
 
-### Basic GET Request
+### Basic Query
 
-```tsx
-import { useState, useEffect } from 'react';
-import { Api, type ApiResponse } from '@/lib/api';
+```typescript
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 
-interface User {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
-export function UserProfile({ userId }: { userId: string }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function fetchUser() {
-      setLoading(true);
-      const response = await Api.get<User>(`/api/users/${userId}`);
-
-      if (response.success) {
-        setUser(response.data);
-        setError(null);
-      } else {
-        setError(response.error);
-        setUser(null);
-      }
-
-      setLoading(false);
-    }
-
-    fetchUser();
-  }, [userId]);
-
-  if (loading) return <div>Loading...</div>;
-  if (error) return <div>Error: {error}</div>;
-  if (!user) return null;
-
-  return (
-    <div>
-      <h1>
-        {user.firstName} {user.lastName}
-      </h1>
-      <p>{user.email}</p>
-    </div>
-  );
-}
-```
-
-### POST Request with Form
-
-```tsx
-import { useState } from 'react';
-import { Api } from '@/lib/api';
-
-interface CreateUserData {
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
-interface User {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
-export function CreateUserForm() {
-  const [formData, setFormData] = useState<CreateUserData>({
-    email: '',
-    firstName: '',
-    lastName: ''
+function useEntities() {
+  return useQuery({
+    queryKey: ['entities'],
+    queryFn: () => api.get<Entity[]>('/api/v1/entities'),
   });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+}
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    setError(null);
+// In component
+function EntityList() {
+  const { data: entities, isLoading, error } = useEntities();
 
-    const response = await Api.post<User>('/api/users', formData);
+  if (isLoading) return <Spinner />;
+  if (error) return <Error message={error.message} />;
 
-    if (response.success) {
-      // Handle success - redirect, show message, etc.
-      console.log('User created:', response.data);
-    } else {
-      setError(response.error);
-    }
+  return entities?.map(entity => (
+    <EntityCard key={entity.id} entity={entity} />
+  ));
+}
+```
 
-    setSubmitting(false);
-  }
+### Query with Parameters
+
+```typescript
+function useEntity(id: string) {
+  return useQuery({
+    queryKey: ['entities', id],
+    queryFn: () => api.get<Entity>(`/api/v1/entities/${id}`),
+    enabled: !!id, // Only run when id exists
+  });
+}
+```
+
+### Mutation
+
+```typescript
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+function useCreateEntity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: CreateEntityData) =>
+      api.post<Entity>('/api/v1/entities', data),
+    onSuccess: () => {
+      // Invalidate entities list to refetch
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
+}
+
+// In component
+function CreateEntityForm() {
+  const createEntity = useCreateEntity();
+
+  const handleSubmit = (data: CreateEntityData) => {
+    createEntity.mutate(data, {
+      onSuccess: (entity) => {
+        toast({ title: 'Entity created!' });
+      },
+      onError: (error) => {
+        toast({ title: 'Error', description: error.message });
+      },
+    });
+  };
 
   return (
     <form onSubmit={handleSubmit}>
-      <input
-        type="email"
-        value={formData.email}
-        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-        placeholder="Email"
-      />
-      <input
-        type="text"
-        value={formData.firstName}
-        onChange={(e) =>
-          setFormData({ ...formData, firstName: e.target.value })
-        }
-        placeholder="First Name"
-      />
-      <input
-        type="text"
-        value={formData.lastName}
-        onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-        placeholder="Last Name"
-      />
-
-      {error && <div className="text-red-500">{error}</div>}
-
-      <button type="submit" disabled={submitting}>
-        {submitting ? 'Creating...' : 'Create User'}
-      </button>
+      {/* form fields */}
+      <Button disabled={createEntity.isPending}>
+        {createEntity.isPending ? 'Creating...' : 'Create'}
+      </Button>
     </form>
   );
 }
 ```
 
-## Authentication with authStore
-
-### The Auth Store Pattern
-
-Located at `src/lib/authStore.ts`:
+### Update Mutation
 
 ```typescript
-interface User {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  role: string;
+function useUpdateEntity(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: UpdateEntityData) =>
+      api.patch<Entity>(`/api/v1/entities/${id}`, data),
+    onSuccess: (updatedEntity) => {
+      // Update cache directly
+      queryClient.setQueryData(['entities', id], updatedEntity);
+      // Invalidate list
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
 }
-
-interface AuthStore {
-  user: User | null;
-  token: string | null;
-  getToken: () => string | null;
-  getUser: () => Promise<User | null>;
-  setUser: (user: User, token: string) => void;
-  clearUser: () => void;
-  isAuthenticated: () => boolean;
-}
-
-export const authStore: AuthStore = {
-  user: null,
-  token: null,
-
-  getToken() {
-    if (this.token) return this.token;
-    return localStorage.getItem('authToken');
-  },
-
-  async getUser() {
-    if (this.user) return this.user;
-
-    const token = this.getToken();
-    if (!token) return null;
-
-    const response = await Api.get<User>('/api/users/me');
-    if (response.success) {
-      this.user = response.data;
-      return this.user;
-    }
-
-    return null;
-  },
-
-  setUser(user: User, token: string) {
-    this.user = user;
-    this.token = token;
-    localStorage.setItem('authToken', token);
-  },
-
-  clearUser() {
-    this.user = null;
-    this.token = null;
-    localStorage.removeItem('authToken');
-  },
-
-  isAuthenticated() {
-    return !!this.getToken();
-  }
-};
 ```
 
-### Using authStore in React Router Loaders
+### Delete Mutation
 
 ```typescript
-// router.tsx
-import { redirect } from 'react-router-dom';
-import { authStore } from '@/lib/authStore';
+function useDeleteEntity() {
+  const queryClient = useQueryClient();
 
-{
-  path: '/dashboard',
-  lazy: async () => {
-    const { DashboardPage } = await import('@/pages/dashboard');
-    return {
-      Component: DashboardPage,
-      loader: async () => {
-        const user = await authStore.getUser();
-        if (!user) {
-          return redirect('/login');
-        }
-        return { user };
-      },
-    };
-  },
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.delete(`/api/v1/entities/${id}`),
+    onSuccess: (_, deletedId) => {
+      // Remove from cache
+      queryClient.removeQueries({ queryKey: ['entities', deletedId] });
+      // Invalidate list
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
 }
 ```
 
-### Using Loader Data in Components
+## Chat API Pattern
 
-```tsx
-import { useLoaderData } from 'react-router-dom';
-
-interface DashboardLoaderData {
-  user: User;
-}
-
-export function DashboardPage() {
-  const { user } = useLoaderData() as DashboardLoaderData;
-
-  return (
-    <div>
-      <h1>Welcome, {user.firstName}!</h1>
-    </div>
-  );
-}
-```
-
-## Custom Hooks for Data Fetching
-
-### Creating a Custom Hook
+Chat endpoint with streaming support:
 
 ```typescript
-// hooks/use-user.ts
-import { useState, useEffect, useCallback } from 'react';
-import { Api } from '@/lib/api';
+function useSendMessage() {
+  const queryClient = useQueryClient();
 
-interface User {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
+  return useMutation({
+    mutationFn: async (data: { message: string; conversationId?: string }) => {
+      return api.post<ChatResponse>('/api/v1/chat', data);
+    },
+    onSuccess: (response, variables) => {
+      // Invalidate conversations to update list
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
 
-interface UseUserReturn {
-  user: User | null;
-  loading: boolean;
-  error: string | null;
-  refetch: () => void;
-}
-
-export function useUser(userId: string): UseUserReturn {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchUser = useCallback(async () => {
-    setLoading(true);
-    const response = await Api.get<User>(`/api/users/${userId}`);
-
-    if (response.success) {
-      setUser(response.data);
-      setError(null);
-    } else {
-      setError(response.error);
-      setUser(null);
-    }
-
-    setLoading(false);
-  }, [userId]);
-
-  useEffect(() => {
-    fetchUser();
-  }, [fetchUser]);
-
-  return { user, loading, error, refetch: fetchUser };
+      // If it was a new conversation, invalidate the specific one
+      if (response.conversationId) {
+        queryClient.invalidateQueries({
+          queryKey: ['conversations', response.conversationId],
+        });
+      }
+    },
+  });
 }
 ```
 
-### Using the Custom Hook
+## Authentication with Supabase
 
-```tsx
-import { useUser } from '@/hooks/use-user';
-
-export function UserCard({ userId }: { userId: string }) {
-  const { user, loading, error, refetch } = useUser(userId);
-
-  if (loading) return <div>Loading...</div>;
-  if (error)
-    return (
-      <div>
-        Error: {error}
-        <button onClick={refetch}>Retry</button>
-      </div>
-    );
-  if (!user) return null;
-
-  return (
-    <div className="rounded-lg border p-4">
-      <h2>
-        {user.firstName} {user.lastName}
-      </h2>
-      <p>{user.email}</p>
-    </div>
-  );
-}
-```
-
-## Error Handling Patterns
-
-### Typed Error Responses
+### Auth Hook
 
 ```typescript
-interface ValidationError {
-  field: string;
-  message: string;
-}
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/lib/supabase';
 
-interface CreateUserError {
-  error: string;
-  details?: ValidationError[];
-}
+export function useAuth() {
+  const queryClient = useQueryClient();
 
-async function createUser(data: CreateUserData) {
-  const response = await Api.post<User, CreateUserError>('/api/users', data);
+  const { data: user, isLoading } = useQuery({
+    queryKey: ['user'],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      return user;
+    },
+    staleTime: Infinity,
+  });
 
-  if (response.success) {
-    return { user: response.data };
-  }
+  const signIn = async (email: string, password: string) => {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) throw error;
+    queryClient.setQueryData(['user'], data.user);
+    return data;
+  };
 
-  // Handle typed error
-  if (response.error.details) {
-    const fieldErrors = response.error.details.reduce(
-      (acc, err) => {
-        acc[err.field] = err.message;
-        return acc;
-      },
-      {} as Record<string, string>
-    );
-    return { fieldErrors };
-  }
+  const signOut = async () => {
+    await supabase.auth.signOut();
+    queryClient.setQueryData(['user'], null);
+    queryClient.clear(); // Clear all cached data
+  };
 
-  return { generalError: response.error.error };
+  return { user, isLoading, signIn, signOut };
 }
 ```
 
-### Global Error Handling
+### Protected Route
 
 ```typescript
-// lib/api.ts
-async function handleResponse<T, E>(
-  response: Response
-): Promise<ApiResponse<T, E>> {
-  // Handle 401 globally
-  if (response.status === 401) {
-    authStore.clearUser();
-    window.location.href = '/login';
-    return { success: false, error: 'Session expired' as E };
-  }
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '@/hooks/use-auth';
 
-  // Handle other errors
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ error: 'Unknown error' }));
-    return { success: false, error: error.error as E };
-  }
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useAuth();
 
-  const data = await response.json();
-  return { success: true, data };
-}
-```
-
-## Loading and Error States
-
-### Consistent Loading Component
-
-```tsx
-interface LoadingStateProps {
-  loading: boolean;
-  error: string | null;
-  children: React.ReactNode;
-  onRetry?: () => void;
-}
-
-export function LoadingState({
-  loading,
-  error,
-  children,
-  onRetry
-}: LoadingStateProps) {
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center p-8">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4">
-        <p className="text-red-600">{error}</p>
-        {onRetry && (
-          <button
-            onClick={onRetry}
-            className="mt-2 text-sm text-red-600 underline"
-          >
-            Try again
-          </button>
-        )}
-      </div>
-    );
-  }
+  if (isLoading) return <Spinner />;
+  if (!user) return <Navigate to="/login" replace />;
 
   return <>{children}</>;
 }
 ```
 
-### Usage
+## Query Client Setup
 
-```tsx
-export function UserProfile({ userId }: { userId: string }) {
-  const { user, loading, error, refetch } = useUser(userId);
+In `@/lib/queryClient.ts`:
 
-  return (
-    <LoadingState loading={loading} error={error} onRetry={refetch}>
-      {user && (
-        <div>
-          <h1>
-            {user.firstName} {user.lastName}
-          </h1>
-        </div>
-      )}
-    </LoadingState>
-  );
+```typescript
+import { QueryClient } from '@tanstack/react-query';
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60, // 1 minute
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+    mutations: {
+      retry: 0,
+    },
+  },
+});
+```
+
+In `main.tsx`:
+
+```typescript
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '@/lib/queryClient';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={queryClient}>
+    <App />
+  </QueryClientProvider>
+);
+```
+
+## Error Handling
+
+### Global Error Handler
+
+```typescript
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      onError: (error) => {
+        if (error.message.includes('401')) {
+          // Redirect to login
+          window.location.href = '/login';
+        }
+      },
+    },
+  },
+});
+```
+
+### Component-Level Error Handling
+
+```typescript
+function EntityList() {
+  const { data, isLoading, error, refetch } = useEntities();
+
+  if (isLoading) return <Spinner />;
+
+  if (error) {
+    return (
+      <ErrorCard
+        title="Failed to load entities"
+        message={error.message}
+        onRetry={() => refetch()}
+      />
+    );
+  }
+
+  return <EntityGrid entities={data} />;
+}
+```
+
+## Loading States
+
+### Suspense Pattern (Optional)
+
+```typescript
+import { Suspense } from 'react';
+import { useSuspenseQuery } from '@tanstack/react-query';
+
+function EntityListSuspense() {
+  const { data } = useSuspenseQuery({
+    queryKey: ['entities'],
+    queryFn: () => api.get<Entity[]>('/api/v1/entities'),
+  });
+
+  return <EntityGrid entities={data} />;
+}
+
+// In parent
+<Suspense fallback={<Spinner />}>
+  <EntityListSuspense />
+</Suspense>
+```
+
+### Skeleton Loading
+
+```typescript
+function EntityList() {
+  const { data, isLoading } = useEntities();
+
+  if (isLoading) {
+    return (
+      <div className="grid gap-4">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-24" />
+        ))}
+      </div>
+    );
+  }
+
+  return <EntityGrid entities={data} />;
+}
+```
+
+## Custom Hooks Pattern
+
+### Complete Example
+
+```typescript
+// hooks/use-entities.ts
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import type { Entity, CreateEntityData, UpdateEntityData } from '@/types';
+
+export function useEntities() {
+  return useQuery({
+    queryKey: ['entities'],
+    queryFn: () => api.get<Entity[]>('/api/v1/entities'),
+  });
+}
+
+export function useEntity(id: string) {
+  return useQuery({
+    queryKey: ['entities', id],
+    queryFn: () => api.get<Entity>(`/api/v1/entities/${id}`),
+    enabled: !!id,
+  });
+}
+
+export function useCreateEntity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: CreateEntityData) =>
+      api.post<Entity>('/api/v1/entities', data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
+}
+
+export function useUpdateEntity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateEntityData }) =>
+      api.patch<Entity>(`/api/v1/entities/${id}`, data),
+    onSuccess: (entity) => {
+      queryClient.setQueryData(['entities', entity.id], entity);
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
+}
+
+export function useDeleteEntity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/api/v1/entities/${id}`),
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: ['entities', id] });
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
 }
 ```
 
 ## Best Practices
 
-1. **Always handle both success and error states** - Never assume API calls
-   succeed
-2. **Use TypeScript generics** - `Api.get<User>()` for type-safe responses
-3. **Extract reusable hooks** - For data fetching patterns used in multiple
-   places
-4. **Use loaders for route data** - Fetch data before component renders
-5. **Show loading indicators** - Always provide feedback during API calls
-6. **Handle 401 globally** - Redirect to login on authentication errors
-7. **Type your errors** - Use `ApiResponse<T, E>` for typed error handling
-8. **Use authStore for auth state** - Don't store tokens in component state
+1. **Use React Query for server state** - Not useState for fetched data
+2. **Use consistent query keys** - `['entities']`, `['entities', id]`
+3. **Invalidate queries after mutations** - Keep data fresh
+4. **Handle loading/error states** - Show appropriate UI
+5. **Type your API responses** - `api.get<Entity[]>()`
+6. **Extract reusable hooks** - One hook per resource
+7. **Use optimistic updates** - For better UX on mutations
+8. **Configure stale time** - Reduce unnecessary refetches
 
 ## Anti-Patterns to Avoid
 
-### Don't use React Query or other data fetching libraries
+### ❌ Don't use useState for server data
 
 ```tsx
-// Bad - using React Query
-import { useQuery } from '@tanstack/react-query';
-
-const { data } = useQuery({
-  queryKey: ['user'],
-  queryFn: fetchUser
-});
-
-// Good - using custom Api wrapper
-const [user, setUser] = useState<User | null>(null);
-
+// Bad
+const [entities, setEntities] = useState([]);
 useEffect(() => {
-  Api.get<User>('/api/users/me').then((res) => {
-    if (res.success) setUser(res.data);
-  });
+  fetchEntities().then(setEntities);
 }, []);
+
+// Good
+const { data: entities } = useQuery({
+  queryKey: ['entities'],
+  queryFn: fetchEntities,
+});
 ```
 
-### Don't use fetch directly
+### ❌ Don't forget error handling
 
 ```tsx
-// Bad - direct fetch
-const response = await fetch('/api/users');
-const data = await response.json();
+// Bad
+const { data } = useQuery({ queryKey: ['entities'], queryFn });
+return data.map(...); // Crashes if loading or error!
 
-// Good - using Api wrapper
-const response = await Api.get<User[]>('/api/users');
-if (response.success) {
-  // Use response.data
-}
+// Good
+const { data, isLoading, error } = useQuery({ queryKey: ['entities'], queryFn });
+if (isLoading) return <Spinner />;
+if (error) return <Error />;
+return data.map(...);
 ```
 
-### Don't ignore error states
+### ❌ Don't use direct fetch
 
 ```tsx
-// Bad - ignoring errors
-const response = await Api.get<User>('/api/users/me');
-setUser(response.data); // TypeScript error! response might be error
+// Bad - no auth headers
+const response = await fetch('/api/v1/entities');
 
-// Good - handling both cases
-const response = await Api.get<User>('/api/users/me');
-if (response.success) {
-  setUser(response.data);
-} else {
-  setError(response.error);
-}
+// Good - uses api wrapper with auth
+const entities = await api.get<Entity[]>('/api/v1/entities');
 ```
 
 ## Summary
 
-1. Use the custom `Api` wrapper from `lib/api.ts` for all data fetching
-2. Handle success/error with `ApiResponse<T, E>` discriminated union
-3. Use `authStore` for authentication state and token management
-4. Create custom hooks for reusable data fetching patterns
-5. Use React Router loaders for route-level data fetching
-6. Always show loading and error states to users
-7. Type your API responses for type safety
+1. Use `api` wrapper from `@/lib/api` for HTTP requests
+2. Use React Query for data fetching and caching
+3. Use Supabase client for authentication
+4. Create custom hooks for each resource (useEntities, useCreateEntity, etc.)
+5. Always handle loading and error states
+6. Invalidate queries after mutations
+7. Type all API responses with TypeScript

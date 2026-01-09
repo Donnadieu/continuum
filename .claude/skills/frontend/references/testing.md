@@ -1,4 +1,4 @@
-# Andela Frontend Testing Patterns
+# Continuum Frontend Testing Patterns
 
 **Read this file when:** Writing or updating tests, mocking APIs, testing user
 interactions, working with Storybook

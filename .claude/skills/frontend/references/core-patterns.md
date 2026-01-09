@@ -1,157 +1,203 @@
-# Ellis Frontend Core Patterns
+# Continuum Frontend Core Patterns
 
 ## Project Overview
 
-Ellis is Boundless Immigration's B2B platform for immigration case management.
+Continuum is an AI-powered personal context platform with a React frontend.
 
 **Tech Stack:**
 
-- React 18.x with TypeScript 4.x
-- Material UI 5.x + Boundless UI (custom component library)
-- TanStack Query (React Query) for data fetching
-- Redux (legacy, being migrated to React Query)
-- Vitest for testing
+- React 18 with TypeScript
+- Vite for bundling and dev server
+- Tailwind CSS + shadcn/ui for styling
+- @tanstack/react-query for data fetching
+- @supabase/supabase-js for auth
+- React Router v7 for navigation
 
 ## Directory Structure
 
 ```
-app/javascript/
+frontend/src/
 ├── components/
-│   ├── pages/              # Page components
-│   │   ├── MatterPageV2/
-│   │   ├── Dashboard/
-│   │   ├── Cases/
+│   ├── ui/                # shadcn/ui primitives
+│   │   ├── button.tsx
+│   │   ├── card.tsx
 │   │   └── ...
-│   ├── ComponentLibrary/   # Shared Boundless component library
-│   ├── modals/            # Modal components
-│   └── shared/            # Other shared components
-├── services/              # React Query queryOptions factories
-│   ├── users.ts          # User-related queries
-│   ├── matters.ts        # Matter-related queries
-│   ├── evidence.ts       # Evidence queries
-│   └── ...
-├── types/                 # Global TypeScript types
-│   └── index.ts
+│   ├── chat/              # Chat feature components
+│   │   ├── chat-interface.tsx
+│   │   ├── message-list.tsx
+│   │   └── citation-panel.tsx
+│   ├── onboarding/        # Onboarding flow
+│   └── layout.tsx         # App shell
 ├── hooks/                 # Custom React hooks
-├── utils/                 # Utility functions
-│   └── api.ts            # Centralized API client
-├── state/                 # Redux (legacy, avoid for new code)
-└── test/                  # Vitest tests
-    └── components/       # Mirrors source structure
+│   ├── use-auth.ts
+│   ├── use-continuum.ts
+│   └── use-toast.ts
+├── lib/                   # Core utilities
+│   ├── api.ts            # API wrapper
+│   ├── queryClient.ts    # React Query config
+│   ├── supabase.ts       # Supabase client
+│   └── utils.ts          # cn() utility
+├── pages/                 # Route pages
+│   ├── dashboard/
+│   ├── chat/
+│   └── settings/
+├── types/                 # TypeScript types
+│   └── index.ts
+└── router.tsx            # React Router config
 ```
 
 ## Import Path Alias
 
-Use `~/` for absolute imports from `app/javascript/`:
+Use `@/` for absolute imports from `frontend/src/`:
 
 ```typescript
-// ✅ Good
-import API from '~/utils/api';
-import { User } from '~/types';
-import { usePalette } from '~/hooks/usePalette';
+// ✅ Good - use @/ alias
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/hooks/use-auth';
+import { cn } from '@/lib/utils';
 
 // ❌ Bad - relative imports for deep paths
-import API from '../../../utils/api';
+import { Button } from '../../../components/ui/button';
 ```
 
 ## UI Component Priority
 
-1. **Boundless UI** (custom library) - Use first when available
-2. **Material UI** - Fallback for components not in Boundless UI
+1. **shadcn/ui** (in `@/components/ui/`) - Use first
+2. **Custom components** (in `@/components/`) - Build from shadcn primitives
 
 ```typescript
-// ✅ Preferred
-import { Button } from '@boundless-immigration/boundless-ui';
-
-// ✅ Fallback
-import { Tooltip } from '@mui/material';
-
-// ❌ Avoid aliasing unless you need both
-import { Button as MUIButton } from '@mui/material';
+// ✅ Import from local ui folder
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardContent } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 ```
 
 ## API Client Pattern
 
-All API calls use centralized client from `~/utils/api`:
+All API calls use the configured wrapper from `@/lib/api`:
 
 ```typescript
-import API from '~/utils/api';
+import { api } from '@/lib/api';
 
 // GET request
-const { data } = await API.get('/users/123.json');
+const entities = await api.get<EntityResponse[]>('/api/v1/entities');
 
 // POST request
-const { data } = await API.post('/matters.json', payload);
+const response = await api.post<ChatResponse>('/api/v1/chat', {
+  message: 'Who is John?',
+});
 
-// PATCH request
-const { data } = await API.patch('/users/123.json', updates);
-
-// DELETE request
-await API.delete('/users/123.json');
+// With path params
+const entity = await api.get<EntityResponse>(`/api/v1/entities/${id}`);
 ```
 
 **Never use:**
+- Direct `fetch()` - use `api` wrapper for auth headers
+- Direct axios - not installed
 
-- Direct `fetch()`
-- `axios` directly imported
-- `XMLHttpRequest`
+## React Query Pattern
 
-## Services Pattern
-
-Data fetching logic lives in `app/javascript/services/` using queryOptions
-factories:
+Data fetching uses @tanstack/react-query:
 
 ```typescript
-// app/javascript/services/users.ts
-import { queryOptions } from '@tanstack/react-query';
-import API from '~/utils/api';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 
-export const userQueryOptions = (userId: string | null) =>
-  queryOptions({
-    queryKey: ['users', userId],
-    queryFn: async () => {
-      const { data } = await API.get(`/users/${userId}.json`);
-      return data;
-    },
-    enabled: !!userId
+// Query hook
+function useEntities() {
+  return useQuery({
+    queryKey: ['entities'],
+    queryFn: () => api.get<Entity[]>('/api/v1/entities'),
   });
+}
+
+// Mutation hook
+function useCreateEntity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: CreateEntityData) =>
+      api.post<Entity>('/api/v1/entities', data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['entities'] });
+    },
+  });
+}
 ```
 
-**Service file organization:**
+## Supabase Client
 
-- One file per resource domain (users, matters, evidence, etc.)
-- Export queryOptions factories
-- Export related types specific to that domain
-- Keep services focused and cohesive
+Auth uses Supabase JS client:
+
+```typescript
+// lib/supabase.ts
+import { createClient } from '@supabase/supabase-js';
+
+export const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL,
+  import.meta.env.VITE_SUPABASE_ANON_KEY
+);
+
+// Usage in components
+import { supabase } from '@/lib/supabase';
+
+// Auth operations
+const { data, error } = await supabase.auth.signInWithPassword({
+  email,
+  password,
+});
+
+// Get current user
+const { data: { user } } = await supabase.auth.getUser();
+```
+
+## Auth Hook Pattern
+
+```typescript
+// hooks/use-auth.ts
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '@/lib/supabase';
+
+export function useAuth() {
+  const { data: user, isLoading } = useQuery({
+    queryKey: ['user'],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      return user;
+    },
+  });
+
+  const signOut = async () => {
+    await supabase.auth.signOut();
+  };
+
+  return { user, isLoading, signOut };
+}
+```
 
 ## Component Organization Rules
 
 ### Page Components
 
-Located in `app/javascript/components/pages/PageName/`:
+Located in `frontend/src/pages/PageName/`:
 
 - Entry page component uses **default export**
 - Page-specific subcomponents use **named exports**
-- Create subfolder when 3+ related components
 
 ```
 pages/
-└── MatterPageV2/
-    ├── MatterPageV2.tsx           # Default export
-    ├── MatterPageHeader.tsx       # Named export
-    └── MatterPageTabs/            # Subfolder for 3+ components
-        ├── OverviewTab.tsx
-        ├── FamilyTab.tsx
-        └── DocumentsTab.tsx
+└── dashboard/
+    ├── index.tsx           # Default export - DashboardPage
+    ├── DashboardHeader.tsx # Named export
+    └── DashboardStats.tsx  # Named export
 ```
 
 ### Shared Components
 
-Located in `app/javascript/components/`:
+Located in `frontend/src/components/`:
 
 - Always use **named exports**
-- Promote from page-specific after 2-3 pages use it
-- Keep focused and reusable
+- Promote from page-specific after 2+ pages use it
 
 ## Type Organization
 
@@ -160,41 +206,51 @@ Located in `app/javascript/components/`:
 Define in the same file when only used there:
 
 ```typescript
-// File: MatterPage.tsx
-type FilterState = {
-  status: 'active' | 'archived';
-  assignee: string | null;
-};
-
-interface MatterPageProps {
-  matterId: string;
+// File: ChatInterface.tsx
+interface MessageProps {
+  content: string;
+  role: 'user' | 'assistant';
+  citations?: Citation[];
 }
 ```
 
 ### Global Types
 
-Move to `app/javascript/types/` when used across multiple files:
+Move to `frontend/src/types/` when used across files:
 
 ```typescript
-// File: app/javascript/types/index.ts
-export type User = {
+// File: types/index.ts
+export interface Entity {
   id: string;
   name: string;
-  email: string;
-};
+  entity_type: string;
+  created_at: string;
+}
 
-export type UserRole = 'admin' | 'member' | 'viewer';
+export interface ChatMessage {
+  id: string;
+  content: string;
+  role: 'user' | 'assistant';
+  citations?: Citation[];
+}
 ```
 
-## Common Ellis Patterns
+## Common Continuum Patterns
 
-### Authentication State
+### cn() Utility for Class Names
 
 ```typescript
-import { CurrentUser } from '~/types';
+import { cn } from '@/lib/utils';
 
-// CurrentUser is available in Redux state
-// Prefer passing as prop rather than connecting to Redux
+// Conditional classes
+<button
+  className={cn(
+    'px-4 py-2 rounded-md font-medium',
+    variant === 'primary' && 'bg-primary text-white',
+    variant === 'secondary' && 'bg-secondary text-black',
+    disabled && 'opacity-50 cursor-not-allowed'
+  )}
+>
 ```
 
 ### Loading States
@@ -202,33 +258,98 @@ import { CurrentUser } from '~/types';
 Always handle loading and error states:
 
 ```typescript
-const { data, isLoading, error } = useQuery(queryOptions)
+const { data, isLoading, error } = useQuery(queryOptions);
 
-if (isLoading) return <LoadingIndicator />
-if (error) return <ErrorDisplay message={error.message} />
+if (isLoading) return <Spinner />;
+if (error) return <ErrorDisplay message={error.message} />;
 
-return <DataDisplay data={data} />
+return <DataDisplay data={data} />;
 ```
 
-### Modal Pattern
+### Component with ForwardRef
 
-Modals live in `app/javascript/components/modals/`:
+For input components that need ref forwarding:
 
 ```typescript
-import { Modal } from '@mui/material'
+import { forwardRef } from 'react';
+import { cn } from '@/lib/utils';
 
-interface MyModalProps {
-  open: boolean
-  onClose: () => void
+interface InputProps extends React.ComponentProps<'input'> {
+  error?: string;
 }
 
-export const MyModal = ({ open, onClose }: MyModalProps) => {
-  return (
-    <Modal open={open} onClose={onClose}>
-      {/* Modal content */}
-    </Modal>
-  )
+export const Input = forwardRef<HTMLInputElement, InputProps>(
+  ({ className, error, ...props }, ref) => {
+    return (
+      <div>
+        <input
+          ref={ref}
+          className={cn(
+            'border rounded-md px-3 py-2',
+            error && 'border-red-500',
+            className
+          )}
+          {...props}
+        />
+        {error && <p className="text-red-500 text-sm">{error}</p>}
+      </div>
+    );
+  }
+);
+
+Input.displayName = 'Input';
+```
+
+### Custom Hook Pattern
+
+```typescript
+import { useState, useCallback } from 'react';
+
+interface UseFileUploadOptions {
+  maxSize?: number;
+  allowedTypes?: string[];
 }
+
+export function useFileUpload(options: UseFileUploadOptions = {}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const upload = useCallback(async (file: File) => {
+    setUploading(true);
+    setError(null);
+    try {
+      // Upload logic
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  }, []);
+
+  return { file, error, uploading, upload, setFile };
+}
+```
+
+### React Router v7
+
+```typescript
+// router.tsx
+import { createBrowserRouter, Navigate } from 'react-router-dom';
+
+export const router = createBrowserRouter([
+  {
+    path: '/',
+    element: <Layout />,
+    children: [
+      { path: 'dashboard', element: <DashboardPage /> },
+      { path: 'chat', element: <ChatPage /> },
+      { path: 'settings', element: <SettingsPage /> },
+    ],
+  },
+  { path: '/login', element: <LoginPage /> },
+  { path: '*', element: <Navigate to="/dashboard" /> },
+]);
 ```
 
 ## Reference File Guide
@@ -240,15 +361,17 @@ When working on specific tasks, read the appropriate reference:
 - **Component structure** → `components.md`
 - **TypeScript types** → `typescript.md`
 - **Testing** → `testing.md`
-- **Legacy code updates** → `refactoring.md`
+- **Chat UI** → `chat-patterns.md`
+- **Auth flows** → `auth-patterns.md`
 
 ## Best Practices
 
-1. **Read files completely** before modifying
-2. **Use TypeScript strictly** - no `any` types
-3. **Component-level styling** - sx prop, not SCSS
-4. **React Query for data** - not direct fetch
-5. **Named exports preferred** - except page entries
-6. **Test user behavior** - not implementation
+1. **Use @/ imports** - Never relative imports across directories
+2. **Use TypeScript strictly** - No `any` types
+3. **Component-level styling** - Tailwind classes, not CSS files
+4. **React Query for data** - Not direct fetch
+5. **Named exports preferred** - Except page entry points
+6. **Test user behavior** - Not implementation details
 7. **Keep components small** - ≤50 LOC per function
-8. **Extract early** - custom hooks for complex logic
+8. **Extract early** - Custom hooks for complex logic
+9. **Handle all states** - Loading, error, empty, success

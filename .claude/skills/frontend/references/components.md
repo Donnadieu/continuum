@@ -1,43 +1,39 @@
-# Andela Component Structure and Organization
+# Continuum Component Structure and Organization
 
 **Read this file when:** Creating new components, organizing files, extracting
 logic to hooks, deciding component structure
 
-## Andela Directory Structure
+## Continuum Directory Structure
 
 ### Project Layout
 
 ```
 frontend/src/
 ├── components/
-│   ├── base/              # Reusable UI components
-│   │   ├── Button/
-│   │   │   ├── button.tsx
-│   │   │   ├── Button.test.tsx
-│   │   │   └── Button.stories.tsx
-│   │   ├── Input/
-│   │   └── MultiSelect/
-│   ├── blocks/            # Composed components
-│   │   └── ResumeUpload/
-│   └── ...
+│   ├── ui/                # shadcn/ui primitives
+│   │   ├── button.tsx
+│   │   ├── card.tsx
+│   │   └── dialog.tsx
+│   ├── chat/              # Chat feature components
+│   │   ├── chat-interface.tsx
+│   │   └── message-list.tsx
+│   ├── onboarding/        # Onboarding flow
+│   └── layout.tsx         # App shell
 ├── hooks/                 # Custom React hooks
-│   └── file-upload/
-│       ├── use-file-upload.ts
-│       └── use-drag-and-drop.ts
-├── layouts/               # Page layouts
-│   ├── LoggedIn/
-│   └── PublicPagesLayout/
+│   ├── use-auth.ts
+│   ├── use-continuum.ts
+│   └── use-toast.ts
 ├── lib/                   # Core utilities
 │   ├── api.ts            # API wrapper
-│   └── authStore.ts      # Auth singleton store
+│   ├── supabase.ts       # Supabase client
+│   ├── queryClient.ts    # React Query config
+│   └── utils.ts          # cn() utility
 ├── pages/                 # Route pages
-│   ├── signup/
-│   └── upload-resume/
-├── services/              # Service layer
-│   └── file-upload/
+│   ├── dashboard/
+│   ├── chat/
+│   └── settings/
 ├── types/                 # TypeScript types
-├── utils/                 # Utility functions
-│   └── cn.ts             # Tailwind class merger
+│   └── index.ts
 └── router.tsx            # React Router config
 ```
 

@@ -1,78 +1,17 @@
-# Ellis Refactoring Guide
+# Continuum Refactoring Guide
 
-**Read this file when:** Updating legacy code, migrating SCSS, converting to
-React Query, modernizing patterns
+**Read this file when:** Updating legacy code, improving patterns, converting to
+React Query, modernizing components
 
-A step-by-step guide for modernizing existing Ellis frontend code.
+A step-by-step guide for modernizing Continuum frontend code.
 
 ## Refactoring Priorities
 
-1. **SCSS to sx** - Remove global style dependencies
-2. **Direct API to React Query** - Standardize data fetching
-3. **File reorganization** - Improve discoverability
-4. **TypeScript improvements** - Add missing types
+1. **Direct API to React Query** - Standardize data fetching
+2. **Extract custom hooks** - Separate logic from presentation
+3. **TypeScript improvements** - Add missing types
+4. **Component organization** - Improve file structure
 5. **Export standardization** - Named exports preferred
-
-## SCSS to sx Migration
-
-### Step 1: Identify SCSS Dependencies
-
-```tsx
-// ❌ Before: Component with SCSS
-import './TaskList.scss';
-
-const TaskList = ({ tasks }) => (
-  <div className="task-list">
-    <h2 className="task-list__title">Tasks</h2>
-    <div className="task-list__items">
-      {tasks.map((task) => (
-        <div className="task-list__item" key={task.id}>
-          {task.name}
-        </div>
-      ))}
-    </div>
-  </div>
-);
-```
-
-### Step 2: Convert to Box with sx
-
-```tsx
-// ✅ After: Using Box and sx
-import { Box, Typography } from '@mui/material';
-
-const TaskList = ({ tasks }: TaskListProps) => (
-  <Box sx={{ p: 2 }}>
-    <Typography variant="h5" sx={{ mb: 2 }}>
-      Tasks
-    </Typography>
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-      {tasks.map((task) => (
-        <Box
-          key={task.id}
-          sx={({ palette }) => ({
-            p: 1.5,
-            backgroundColor: palette.bui.background0,
-            borderRadius: 1,
-            '&:hover': {
-              backgroundColor: palette.bui.background200
-            }
-          })}
-        >
-          {task.name}
-        </Box>
-      ))}
-    </Box>
-  </Box>
-);
-```
-
-### Step 3: Remove SCSS File
-
-```bash
-# After verifying no other components use it
-rm app/javascript/components/TaskList.scss
-```
 
 ## API Calls to React Query
 
@@ -83,51 +22,133 @@ rm app/javascript/components/TaskList.scss
 const UserProfile = ({ userId }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch(`/api/users/${userId}`)
-      .then((res) => res.json())
+    api.get(`/api/v1/users/${userId}`)
       .then((data) => {
         setUser(data);
+        setLoading(false);
+      })
+      .catch((err) => {
+        setError(err.message);
         setLoading(false);
       });
   }, [userId]);
 
   if (loading) return <div>Loading...</div>;
+  if (error) return <div>Error: {error}</div>;
   return <div>{user.name}</div>;
 };
 ```
 
-### Step 2: Create QueryOptions Factory
+### Step 2: Create React Query Hook
 
 ```tsx
-// Create new file: app/javascript/services/users.ts
-import { queryOptions } from '@tanstack/react-query';
-import API from '~/utils/api';
+// Create new file: src/hooks/use-user.ts
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import type { User } from '@/types';
 
-export const userQueryOptions = (userId: string | null) =>
-  queryOptions({
+export function useUser(userId: string) {
+  return useQuery({
     queryKey: ['users', userId],
-    queryFn: async () => {
-      const { data } = await API.get(`/users/${userId}.json`);
-      return data;
-    },
-    enabled: !!userId
+    queryFn: () => api.get<User>(`/api/v1/users/${userId}`),
+    enabled: !!userId,
   });
+}
 ```
 
 ### Step 3: Update Component
 
 ```tsx
-// ✅ After: Using React Query
+// ✅ After: Using React Query hook
+import { useUser } from '@/hooks/use-user';
+import { Spinner } from '@/components/ui/spinner';
+
+const UserProfile = ({ userId }: { userId: string }) => {
+  const { data: user, isLoading, error } = useUser(userId);
+
+  if (isLoading) return <Spinner />;
+  if (error) return <div>Error: {error.message}</div>;
+
+  return <div>{user.name}</div>;
+};
+```
+
+## Extract Custom Hooks
+
+### Step 1: Identify Complex State Logic
+
+```tsx
+// ❌ Before: State logic mixed with UI
+const SearchPage = () => {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    if (!debouncedQuery) return;
+    setLoading(true);
+    api.get(`/api/v1/search?q=${debouncedQuery}`)
+      .then(setResults)
+      .finally(() => setLoading(false));
+  }, [debouncedQuery]);
+
+  return (
+    // 100+ lines of JSX
+  );
+};
+```
+
+### Step 2: Extract Hook
+
+```tsx
+// src/hooks/use-search.ts
+import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { userQueryOptions } from '~/services/users';
+import { api } from '@/lib/api';
 
-const UserProfile = ({ userId }: UserProfileProps) => {
-  const { data: user, isLoading } = useQuery(userQueryOptions(userId));
+export function useSearch(initialQuery = '') {
+  const [query, setQuery] = useState(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
 
-  if (isLoading) return <Loading />;
-  return <Box>{user.name}</Box>;
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const { data: results = [], isLoading } = useQuery({
+    queryKey: ['search', debouncedQuery],
+    queryFn: () => api.get(`/api/v1/search?q=${debouncedQuery}`),
+    enabled: !!debouncedQuery,
+  });
+
+  return { query, setQuery, results, isLoading };
+}
+```
+
+### Step 3: Simplify Component
+
+```tsx
+// ✅ After: Clean component
+const SearchPage = () => {
+  const { query, setQuery, results, isLoading } = useSearch();
+
+  return (
+    <div className="space-y-4">
+      <SearchInput value={query} onChange={setQuery} />
+      {isLoading ? <Spinner /> : <SearchResults results={results} />}
+    </div>
+  );
 };
 ```
 
@@ -137,41 +158,41 @@ const UserProfile = ({ userId }: UserProfileProps) => {
 
 ```
 # ❌ Before: Flat structure
-app/javascript/components/
-├── MatterHeader.tsx
-├── MatterTabs.tsx
-├── MatterOverview.tsx
-├── MatterDocuments.tsx
-└── SharedButton.tsx
+src/components/
+├── ChatHeader.tsx
+├── ChatInput.tsx
+├── ChatMessageList.tsx
+├── Button.tsx
+└── Card.tsx
 ```
 
-### Step 2: Create Page Folder
+### Step 2: Create Feature Folders
 
 ```bash
-mkdir -p app/javascript/components/pages/MatterPage
+mkdir -p src/components/chat
 ```
 
 ### Step 3: Move Page-Specific Components
 
 ```
 # ✅ After: Organized structure
-app/javascript/components/
-├── pages/
-│   └── MatterPage/
-│       ├── MatterPage.tsx
-│       ├── MatterHeader.tsx
-│       └── MatterTabs/
-│           ├── OverviewTab.tsx
-│           └── DocumentsTab.tsx
-└── SharedButton.tsx  # Stays in shared
+src/components/
+├── chat/
+│   ├── chat-interface.tsx
+│   ├── chat-header.tsx
+│   ├── chat-input.tsx
+│   └── message-list.tsx
+├── ui/
+│   ├── button.tsx
+│   └── card.tsx
 ```
 
 ### Step 4: Update Imports
 
 ```tsx
 // Update all imports
-- import { MatterHeader } from '~/components/MatterHeader'
-+ import { MatterHeader } from '~/components/pages/MatterPage/MatterHeader'
+- import { ChatHeader } from '@/components/ChatHeader'
++ import { ChatHeader } from '@/components/chat/chat-header'
 ```
 
 ## TypeScript Improvements
@@ -180,18 +201,18 @@ app/javascript/components/
 
 ```tsx
 // ❌ Before: No types
-const TaskCard = ({ task, onComplete, onDelete }) => {
+const EntityCard = ({ entity, onSelect, onDelete }) => {
   // Component logic
 };
 
 // ✅ After: Proper interface
-interface TaskCardProps {
-  task: Task;
-  onComplete: (taskId: string) => void;
-  onDelete: (taskId: string) => void;
+interface EntityCardProps {
+  entity: Entity;
+  onSelect: (entity: Entity) => void;
+  onDelete: (entityId: string) => void;
 }
 
-const TaskCard = ({ task, onComplete, onDelete }: TaskCardProps) => {
+const EntityCard = ({ entity, onSelect, onDelete }: EntityCardProps) => {
   // Component logic
 };
 ```
@@ -205,28 +226,25 @@ const processData = (data: any) => {
 };
 
 // ✅ After: Specific types
-type DataResponse = {
+interface DataResponse {
   items: Array<{ id: string; name: string }>;
-};
+}
 
 const processData = (data: DataResponse) => {
   return data.items.map((item) => item.name);
 };
 ```
 
-### Step 3: Extract and Share Types
+### Step 3: Type API Responses
 
 ```tsx
-// If type is used in multiple files, move to types/
-// app/javascript/types/task.ts
-export type Task = {
-  id: string;
-  name: string;
-  completed: boolean;
-  dueDate?: Date;
-};
+// ❌ Before: Untyped API call
+const entities = await api.get('/api/v1/entities');
 
-export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+// ✅ After: Typed API call
+import type { Entity } from '@/types';
+
+const entities = await api.get<Entity[]>('/api/v1/entities');
 ```
 
 ## Export Standardization
@@ -235,13 +253,13 @@ export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 
 ```tsx
 // ❌ Before: Default export
-const TaskList = () => {
+const EntityList = () => {
   /* ... */
 };
-export default TaskList;
+export default EntityList;
 
-// ✅ After: Named export (except entry pages)
-export const TaskList = () => {
+// ✅ After: Named export (except page entry points)
+export const EntityList = () => {
   /* ... */
 };
 ```
@@ -250,65 +268,122 @@ export const TaskList = () => {
 
 ```tsx
 // Update all imports
-- import TaskList from '~/components/TaskList'
-+ import { TaskList } from '~/components/TaskList'
+- import EntityList from '@/components/EntityList'
++ import { EntityList } from '@/components/EntityList'
 ```
 
-## Icon Migration
+## State Management Cleanup
 
-### Replace Material Icons with Lucide
+### Replace useState + useEffect with React Query
 
 ```tsx
-// ❌ Before: Material Icons
-import DeleteIcon from '@mui/icons-material/Delete';
-import EditIcon from '@mui/icons-material/Edit';
+// ❌ Before: Manual data management
+const [entities, setEntities] = useState<Entity[]>([]);
+const [loading, setLoading] = useState(true);
 
-<DeleteIcon fontSize="small" />;
+useEffect(() => {
+  api.get<Entity[]>('/api/v1/entities')
+    .then(setEntities)
+    .finally(() => setLoading(false));
+}, []);
 
-// ✅ After: Lucide icons
-import { TrashIcon, EditIcon } from 'lucide-react';
+const handleDelete = (id: string) => {
+  api.delete(`/api/v1/entities/${id}`).then(() => {
+    setEntities(prev => prev.filter(e => e.id !== id));
+  });
+};
 
-<Box component={TrashIcon} sx={{ width: 20, height: 20 }} />;
+// ✅ After: React Query
+const { data: entities = [], isLoading } = useEntities();
+const deleteEntity = useDeleteEntity();
+
+const handleDelete = (id: string) => {
+  deleteEntity.mutate(id);
+};
+```
+
+### Replace Derived State with useMemo
+
+```tsx
+// ❌ Before: useEffect for derived state
+const [filteredItems, setFilteredItems] = useState([]);
+
+useEffect(() => {
+  setFilteredItems(items.filter(item => item.active));
+}, [items]);
+
+// ✅ After: Calculate during render
+const filteredItems = useMemo(
+  () => items.filter(item => item.active),
+  [items]
+);
+```
+
+## Component Composition
+
+### Extract Smaller Components
+
+```tsx
+// ❌ Before: Large component (200+ lines)
+const Dashboard = () => {
+  return (
+    <div>
+      {/* 50 lines of header JSX */}
+      {/* 100 lines of stats JSX */}
+      {/* 50 lines of table JSX */}
+    </div>
+  );
+};
+
+// ✅ After: Composed from smaller components
+const Dashboard = () => {
+  return (
+    <div className="space-y-6">
+      <DashboardHeader />
+      <StatsOverview />
+      <RecentActivity />
+    </div>
+  );
+};
 ```
 
 ## Refactoring Checklist
 
 For each component you refactor:
 
-- [ ] Remove SCSS imports and files
-- [ ] Convert styles to Box with sx prop
-- [ ] Replace direct API calls with React Query
+- [ ] Replace direct API calls with React Query hooks
+- [ ] Extract complex state logic to custom hooks
 - [ ] Add TypeScript interfaces for props
 - [ ] Replace `any` types with specific types
-- [ ] Move to appropriate directory (pages vs shared)
-- [ ] Convert to named exports (unless entry page)
-- [ ] Replace Material Icons with Lucide
-- [ ] Extract reusable logic to custom hooks
+- [ ] Move to appropriate directory (feature vs shared)
+- [ ] Convert to named exports (unless page entry)
+- [ ] Break large components into smaller pieces
+- [ ] Use `cn()` for conditional class composition
 - [ ] Add loading and error states
 - [ ] Update tests if they exist
 - [ ] Verify no regressions
 
 ## Maintaining Backward Compatibility
 
-When refactoring:
+When refactoring shared components:
 
 1. **Keep old exports temporarily**
 
    ```tsx
    // New location with named export
-   export const TaskList = () => {
+   export const EntityList = () => {
      /* ... */
    };
 
    // Temporary compatibility export
-   export default TaskList;
+   export default EntityList;
    ```
 
 2. **Add deprecation comments**
 
    ```tsx
    /**
-    * @deprecated Import from '~/components/pages/TaskPage/TaskList' instead
+    * @deprecated Import from '@/components/entities/entity-list' instead
     */
    ```
 

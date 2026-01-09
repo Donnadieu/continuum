@@ -1,9 +1,9 @@
-# Ellis TypeScript Conventions
+# Continuum TypeScript Conventions
 
 **Read this file when:** Defining types, adding interfaces, working with complex
 types, organizing type definitions
 
-## Strict TypeScript Requirements for Ellis
+## Strict TypeScript Requirements for Continuum
 
 - Use strict TypeScript typing for all components and functions
 - Define proper interfaces for props and data structures
@@ -32,11 +32,11 @@ const TaskHeader = ({
   children
 }: TaskHeaderProps) => {
   return (
-    <Box>
-      <Typography>{title}</Typography>
-      {subtitle && <Typography variant="body2">{subtitle}</Typography>}
+    <div className="flex flex-col gap-2">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
       {children}
-    </Box>
+    </div>
   );
 };
 ```
@@ -46,12 +46,12 @@ const TaskHeader = ({
 ```tsx
 // ✅ Good: Arrow function without React.FC
 const TaskHeader = ({ title }: TaskHeaderProps) => {
-  return <Box>{title}</Box>;
+  return <div>{title}</div>;
 };
 
 // ❌ Avoid: React.FC adds implicit children
 const TaskHeader: React.FC<TaskHeaderProps> = ({ title }) => {
-  return <Box>{title}</Box>;
+  return <div>{title}</div>;
 };
 ```
 
@@ -151,12 +151,12 @@ const UserPage = ({ userId }: UserPageProps) => {
 };
 ```
 
-### Global Types (app/javascript/types)
+### Global Types (src/types)
 
 Move to global types when used across multiple files.
 
 ```tsx
-// File: app/javascript/types/user.ts
+// File: src/types/user.ts
 export type User = {
   id: string;
   name: string;
@@ -264,23 +264,24 @@ const [errors, setErrors] = useState<FormErrors<LoginFormData>>({});
 ### Common React Types
 
 ```tsx
-// Style props
-import type { SxProps } from '@mui/material';
+// Extending native HTML element props (preferred pattern)
+interface ButtonProps extends React.ComponentProps<'button'> {
+  variant?: 'primary' | 'secondary';
+}
 
-interface StyledComponentProps {
-  sx?: SxProps;
+interface InputProps extends React.ComponentProps<'input'> {
+  error?: string;
+}
+
+interface CardProps extends React.ComponentProps<'div'> {
+  elevation?: 'none' | 'sm' | 'md';
 }
 
 // Ref types
 import type { Ref } from 'react';
 
-interface InputProps {
+interface InputWithRefProps {
   ref?: Ref<HTMLInputElement>;
-}
-
-// HTML attributes
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary';
 }
 ```
 

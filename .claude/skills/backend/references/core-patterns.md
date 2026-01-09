@@ -1,357 +1,344 @@
-# Andela Backend Architecture and Core Patterns
+# Continuum Backend Architecture and Core Patterns
 
 **Read this file when:** Understanding the overall architecture, getting started
-with the codebase, or learning Andela-specific conventions
+with the codebase, or learning Continuum-specific conventions
 
-This document provides an overview of the Andela platform's backend
+This document provides an overview of the Continuum platform's backend
 architecture, design patterns, and core domain models.
 
 ## System Overview
 
-Andela is a B2B talent platform built with:
+Continuum is an AI-powered personal context platform built with:
 
-- **Backend**: Ruby on Rails with Grape API
-- **Database**: PostgreSQL
-- **Business Logic**: ServiceActor gem
-- **Serialization**: Grape-Entity
-- **Background Jobs**: ActiveJob
-- **Testing**: RSpec
+- **Framework**: FastAPI with async/await
+- **Database**: Supabase PostgreSQL + pgvector
+- **ORM**: SQLAlchemy 2.0 (async)
+- **Auth**: Supabase JWT verification
+- **AI**: OpenAI embeddings and chat completions
+- **Memory**: JSON-LD canonical records
+- **Graph**: Neo4j for knowledge relationships
+- **Testing**: pytest + pytest-asyncio
 
 ## Project Structure
 
 ```
 backend/
-├── app/
-│   ├── actors/              # ServiceActor business logic
-│   │   ├── authenticate_user.rb
-│   │   ├── sign_up_client.rb
-│   │   └── create_staff_user.rb
-│   ├── api/                 # Grape API endpoints
-│   │   ├── root.rb         # Main API class
-│   │   ├── error_handlers.rb
-│   │   ├── response_helpers.rb
-│   │   ├── sessions/
-│   │   └── clients/
-│   ├── entities/            # Grape-Entity serializers
-│   │   ├── application_entity.rb
-│   │   └── user_entity.rb
-│   ├── models/              # ActiveRecord models
-│   ├── mailers/             # ActionMailer classes
-│   └── jobs/                # ActiveJob background jobs
-├── config/
+├── __init__.py
+├── main.py                  # FastAPI app entry point
+├── config.py                # Settings via pydantic-settings
+├── api/
+│   └── v1/
+│       ├── __init__.py
+│       ├── auth.py          # Authentication routes
+│       ├── chat.py          # Chat with RAG
+│       ├── entities.py      # Entity CRUD
+│       ├── sources.py       # Data source management
+│       └── schemas/         # Pydantic request/response models
+├── core/
+│   ├── provenance.py        # Provenance tracking logic
+│   ├── confidence.py        # Confidence scoring
+│   └── exceptions.py        # Custom exceptions
 ├── db/
-│   ├── migrate/
-│   └── schema.rb
-├── lib/
-│   └── rubocop/            # Custom RuboCop cops
-└── spec/
-    ├── actors/             # Actor unit tests
-    ├── api/                # API integration tests
-    ├── models/             # Model specs
-    └── factories/          # FactoryBot factories
+│   ├── session.py           # Async session management
+│   ├── models/              # SQLAlchemy models
+│   └── repositories/        # Data access layer
+├── memory/
+│   └── schemas/             # JSON-LD canonical records
+├── graph/
+│   ├── service.py           # Neo4j service
+│   └── queries.py           # Cypher templates
+├── storage/
+│   ├── interface.py         # StorageService abstract
+│   ├── supabase.py          # Supabase implementation
+│   └── s3.py                # S3 implementation
+├── extractors/
+│   ├── person.py            # PersonExtractor
+│   ├── event.py             # EventExtractor
+│   └── fact.py              # FactExtractor
+├── agents/
+│   ├── base.py              # Base agent class
+│   ├── ingest.py            # Data ingestion agent
+│   └── retrieval.py         # RAG retrieval agent
+├── query/
+│   └── retriever.py         # Query retrieval for chat
+├── services/
+│   └── sync/                # Sync worker services
+└── integrations/
+    └── google/              # Gmail, Calendar APIs
 ```
 
 ## Architectural Patterns
 
-### 1. ServiceActor for Business Logic
+### 1. Async Everything
 
-All complex business logic uses the ServiceActor gem. Actors are the primary
-abstraction for operations that don't belong in models or API endpoints.
+All I/O operations use async/await. Never block the event loop.
 
-**When to use:**
+```python
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
-- Multi-step operations
-- Complex business logic
-- Operations involving multiple models
-- External API interactions
-- Anything too complex for an API endpoint
-
-**Location:** `app/actors/`
-
-**Key patterns:**
-
-```ruby
-class AuthenticateUser < Actor
-  fail_on ServiceActor::ArgumentError
-
-  input :email, type: String, allow_nil: false
-  input :password, type: String, allow_nil: false
-
-  output :user
-
-  def call
-    self.user = User.find_by_credentials(email, password)
-    fail!(error: 'Wrong email or password') unless user
-  end
-end
+async def get_entities_by_user(session: AsyncSession, user_id: UUID) -> list[Entity]:
+    result = await session.execute(
+        select(Entity)
+        .where(Entity.user_id == user_id)
+        .order_by(Entity.created_at.desc())
+    )
+    return result.scalars().all()
 ```
 
-**Detailed documentation:** See `service-objects.md`
+### 2. Provenance-First Design
 
-### 2. Grape API Framework
+Every fact must have evidence linking it to source data.
 
-All API endpoints use Grape framework organized by resource.
-
-**When to use:**
-
-- Creating REST API endpoints
-- Validating request parameters
-- Returning JSON responses
-
-**Location:** `app/api/`
-
-**Key patterns:**
-
-```ruby
-module Api
-  module Sessions
-    class Create < Grape::API
-      desc 'Login with email and password'
-
-      params do
-        requires :email, type: String
-        requires :password, type: String
-      end
-
-      post do
-        result =
-          AuthenticateUser.result(
-            email: params[:email],
-            password: params[:password]
-          )
-
-        result.success? ? ok(result.user) : authentication_error!(result.error)
-      end
-    end
-  end
-end
+```python
+class Evidence(Base):
+    fact_id: UUID          # What fact this proves
+    source_id: UUID        # Where it came from
+    excerpt: str           # Exact quote from source
+    confidence: float      # 0-1 confidence score
 ```
 
-**Detailed documentation:** See `api-development.md`
+### 3. User Isolation (RLS)
 
-### 3. Grape-Entity Serialization
+All data is scoped by user_id via Row Level Security:
 
-All JSON responses use Grape-Entity for consistent serialization.
+```python
+# Always filter by user_id
+result = await session.execute(
+    select(Entity).where(Entity.user_id == user_id)
+)
 
-**When to use:**
-
-- Serializing models to JSON
-- Defining API response structure
-- Adding computed fields to responses
-
-**Location:** `app/entities/`
-
-**Key patterns:**
-
-```ruby
-class UserEntity < ApplicationEntity
-  expose :id
-  expose :email
-  expose :first_name
-  expose :last_name
-  expose(:role) { |user| user.role.name }
-end
+# SQL RLS policy
+# CREATE POLICY "Users can only see their own data"
+# ON entities FOR ALL
+# USING (user_id = auth.uid());
 ```
 
-### 4. Response Helpers
+### 4. Dependency Injection
 
-Standardized response methods for API endpoints.
+Use FastAPI's Depends() for session and auth:
 
-**Location:** `app/api/response_helpers.rb`
+```python
+from fastapi import Depends, APIRouter
+from backend.db.session import get_session
+from backend.core.auth import get_current_user_id
 
-**Key methods:**
+router = APIRouter()
 
-```ruby
-ok(payload) # 200 with auto-serialization
-created(payload) # 201 with auto-serialization
-no_content # 204
-validation_error!(message) # 422
-authentication_error!(message) # 401
-not_found_error!(message) # 404
+@router.get("/entities")
+async def list_entities(
+    session: AsyncSession = Depends(get_session),
+    user_id: UUID = Depends(get_current_user_id),
+):
+    # Both session and user_id injected
+    ...
 ```
 
-### 5. Auto-Representation
+### 5. Pydantic for Everything
 
-Entities are automatically applied based on naming convention:
+Request/response schemas, settings, and memory records use Pydantic:
 
-- `User` model → `UserEntity`
-- `Client` model → `ClientEntity`
+```python
+from pydantic import BaseModel, Field
 
-This happens automatically in response helpers when you call `ok(user)` or
-`created(user)`.
+class EntityCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    entity_type: str
+    metadata: dict | None = None
+
+class EntityResponse(EntityCreate):
+    id: UUID
+    user_id: UUID
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+```
 
 ## Core Domain Models
 
 ### User
+Represents a person in the system (synced with Supabase Auth).
 
-Represents a person in the system.
+### Entity
+People, places, projects, concepts extracted from user data.
 
-**Key attributes:**
+### Relationship
+Connections between entities (knows, works_at, etc.).
 
-- `email` - User's email address
-- `first_name`, `last_name` - Name fields
-- `role` - User's role in the system
-- `country` - User's country
-- `terms_accepted_at` - When user accepted terms
+### Evidence
+Proof linking facts to source data with excerpts.
 
-**Roles:**
+### DataSource
+Gmail, Calendar, Notes - origins of imported data.
 
-- `client` - Company hiring talent
-- `talent` - Individual on the platform
-- `staff` - Internal Andela team member
-- `admin` - Administrator
+### RawArtifact
+Original source documents before processing.
 
-### Organization
+### Embedding
+Vector embeddings for semantic search.
 
-Represents a company or entity.
+## Memory Layer (JSON-LD)
 
-**Key associations:**
+Canonical records represent cognitive memory:
 
-- has_many :users
-- has_many :memberships
+```python
+from backend.memory.schemas import ClaimRecord
 
-### Role
+claim = ClaimRecord(
+    user_id=str(user_id),
+    claim_text="John works at Acme Corp",
+    confidence=0.9,
+    verification_status="verified",
+)
 
-Defines user permissions and access levels.
-
-## Common Workflows
-
-### User Authentication Flow
-
-1. User submits email/password via `POST /api/sessions`
-2. `AuthenticateUser` actor validates credentials
-3. Two-factor code generated and sent
-4. User verifies code via `POST /api/sessions/verify`
-5. Session token returned on success
-
-```ruby
-# POST /api/sessions
-result = AuthenticateUser.result(email:, password:)
-if result.success?
-  # Two-factor code sent
-else
-  authentication_error!(result.error)
-end
+# Serialize for storage
+json_ld = claim.model_dump(by_alias=True)
+# {"@context": "...", "@type": "ClaimRecord", "@id": "urn:..."}
 ```
 
-### User Signup Flow
+**Key record types:**
+- `EvidenceRecord` - Source evidence
+- `ClaimRecord` - Factual claims
+- `EpisodeRecord` - Events and experiences
+- `PreferenceRecord` - User preferences
+- `SemanticKnowledgeRecord` - Domain knowledge
 
-1. User submits registration via `POST /api/clients`
-2. `SignUpClient` actor creates user and organization
-3. Magic link email sent for verification
-4. User clicks link to verify account
+**Detailed docs:** See `memory-schemas.md`
 
-```ruby
-# POST /api/clients
-result = SignUpClient.result(user_attributes: params)
-result.success? ? created(result.user) : validation_error!(result.error)
+## Extractors
+
+LLM-powered extraction from raw data to canonical records:
+
+```python
+from backend.extractors import PersonExtractor
+
+extractor = PersonExtractor()
+persons = await extractor.extract(user_id, contacts_data)
 ```
 
-### API Request Flow
+**Detailed docs:** See `extractors.md`
 
-1. Request hits Grape endpoint
-2. Parameter validation via `params do` block
-3. Actor called for business logic
-4. Response helper formats response
-5. Entity serializes to JSON
+## Graph Service
 
-## Andela-Specific Conventions
+Neo4j for relationship queries and vector search:
 
-### Error Handling with `error:` Key
+```python
+from backend.graph import Neo4jService
 
-Always use `fail!(error: 'message')` in actors, never `fail!(errors: ...)`:
-
-```ruby
-# Correct
-fail!(error: 'Invalid credentials')
-
-# Incorrect - deprecated
-fail!(errors: { email: 'is invalid' })
+graph = Neo4jService()
+await graph.index_record(record, embedding)
+results = await graph.vector_search(user_id, query_embedding, limit=10)
 ```
 
-This is enforced by the `Andela/UseErrorInFail` RuboCop cop.
+**Detailed docs:** See `graph-service.md`
 
-### Transaction Wrapping
+## Storage Layer
 
-Wrap multi-step operations in transactions:
+Provider-agnostic storage for canonical JSON:
 
-```ruby
-def call
-  ActiveRecord::Base.transaction do
-    create_user
-    create_organization
-    send_verification_email
-  end
-end
+```python
+from backend.storage import get_storage_service
+
+storage = get_storage_service()
+await storage.write_memory(user_id, "claim", record_id, data)
+claim = await storage.read_memory(user_id, "claim", record_id, ClaimRecord)
 ```
 
-### Memoization in Actors
-
-Use `memoize` for expensive operations:
-
-```ruby
-class ProcessUser < Actor
-  input :user_id
-
-  def call
-    process(user)
-  end
-
-  private
-
-  memoize def user
-    User.find(user_id)
-  end
-end
-```
-
-### Logging
-
-Use Rails logger with context:
-
-```ruby
-Rails.logger.info "Processing user:#{user.id} in organization:#{org.id}"
-```
+**Detailed docs:** See `storage-layer.md`
 
 ## Testing Philosophy
 
-Andela follows TDD principles:
+Continuum uses pytest with async support:
 
-1. **Write failing test first** (Red)
-2. **Implement minimum code to pass** (Green)
-3. **Refactor while keeping tests green**
+```python
+import pytest
+from backend.db.models import Entity
 
-**Test structure:**
+@pytest.mark.asyncio
+async def test_create_entity(db_session, test_user):
+    entity = Entity(
+        user_id=test_user.id,
+        entity_type="person",
+        canonical_name="Test Person",
+    )
+    db_session.add(entity)
+    await db_session.commit()
+    assert entity.id is not None
+```
 
-- `spec/actors/` - Actor unit tests using `.result()` and `.call()`
-- `spec/api/` - API request specs
-- `spec/models/` - Model specs
-- `spec/factories/` - FactoryBot factories
+**Key fixtures:**
+- `db_session` - Async database session with fresh tables
+- `test_user` - Pre-created test user
+- `authenticated_client` - TestClient with auth
 
-**Detailed documentation:** See `testing-patterns.md`
+**Detailed docs:** See `testing-patterns.md`
 
-## Common Gotchas
+## Common Patterns
 
-1. **Use `error:` not `errors:`** - The `errors:` key is deprecated in
-   ServiceActor
-2. **Auto-representation** - Entities are auto-applied, don't manually serialize
-   unless needed
-3. **Actor failures** - Use `result.success?` to check, errors in `result.error`
-4. **Parameter validation** - Grape validates params before endpoint code runs
-5. **Response helpers** - Always use helpers like `ok()`, never raw `render`
+### API Error Handling
+
+```python
+from fastapi import HTTPException, status
+
+@router.get("/entities/{entity_id}")
+async def get_entity(
+    entity_id: UUID,
+    session: AsyncSession = Depends(get_session),
+    user_id: UUID = Depends(get_current_user_id),
+):
+    entity = await session.get(Entity, entity_id)
+    if not entity or entity.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entity not found",
+        )
+    return entity
+```
+
+### Lazy Service Initialization
+
+```python
+class MyExtractor:
+    def __init__(self, llm_provider=None, storage_service=None):
+        self._llm = llm_provider
+        self._storage = storage_service
+
+    @property
+    def llm(self):
+        if self._llm is None:
+            self._llm = get_llm_provider()
+        return self._llm
+```
+
+### RAG with Citations
+
+```python
+async def chat(message: str, user_id: UUID):
+    # Vector search for relevant facts
+    context = await search_embeddings(message, user_id)
+    # Generate response with citations
+    response = await llm.chat(
+        system=PROVENANCE_PROMPT,
+        context=context,
+    )
+    return ChatResponse(message=response, citations=context.sources)
+```
 
 ## File Naming Conventions
 
-- Actors: `app/actors/create_user.rb` → `CreateUser`
-- Entities: `app/entities/user_entity.rb` → `UserEntity`
-- API endpoints: `app/api/users/create.rb` → `Api::Users::Create`
-- Specs mirror source: `spec/actors/create_user_spec.rb`
+- Models: `backend/db/models/entity.py` → `Entity`
+- Schemas: `backend/api/v1/schemas/entity.py` → `EntityCreate`, `EntityResponse`
+- Extractors: `backend/extractors/person.py` → `PersonExtractor`
+- Tests mirror source: `tests/test_api/test_entities.py`
 
 ## Further Reading
 
 For specific patterns and implementations:
 
-- Service objects → `service-objects.md`
+- Memory schemas → `memory-schemas.md`
+- Extractors → `extractors.md`
+- Graph service → `graph-service.md`
+- Storage layer → `storage-layer.md`
 - API development → `api-development.md`
 - Database operations → `database-operations.md`
 - Testing → `testing-patterns.md`

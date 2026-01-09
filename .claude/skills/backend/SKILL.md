@@ -107,6 +107,54 @@ Common patterns:
 - Use `select()` for queries
 - Always filter by `user_id`
 
+### For Memory Schemas
+
+**When:** Working with JSON-LD canonical records, cognitive memory layer
+
+**Read:** `references/memory-schemas.md`
+
+Common patterns:
+- Inherit from `CanonicalRecord`
+- Use `Field(alias='@type')` for JSON-LD fields
+- Serialize with `model_dump(by_alias=True)`
+- Confidence scores 0.0-1.0
+
+### For Extractors
+
+**When:** Building LLM-powered extraction, processing raw data
+
+**Read:** `references/extractors.md`
+
+Common patterns:
+- Lazy service initialization via `@property`
+- Dependency injection for testing
+- Wrap LLM JSON parsing in try/except
+- Store records AND index in graph
+
+### For Graph Service
+
+**When:** Working with Neo4j, relationship queries, vector search
+
+**Read:** `references/graph-service.md`
+
+Common patterns:
+- Always include `user_id` in queries
+- Use parameterized Cypher queries
+- Vector search requires indexed embeddings
+- Pre-defined queries in `queries.py`
+
+### For Storage Layer
+
+**When:** Reading/writing canonical records, handling sync data
+
+**Read:** `references/storage-layer.md`
+
+Common patterns:
+- Use `get_storage_service()` factory
+- Path format: `users/{user_id}/memories/{type}/{id}.json`
+- Use `model_dump(by_alias=True)` for JSON-LD
+- Provider configured via env var
+
 ### For Testing Work
 
 **When:** Writing pytest tests, mocking external services
@@ -115,9 +163,9 @@ Common patterns:
 
 Common patterns:
 - `pytest-asyncio` for async tests
-- Fixtures for database setup
-- Mock OpenAI and external APIs
-- Test both success and error cases
+- `db_session`, `test_user` fixtures
+- `authenticated_client` for API tests
+- Mock OpenAI, storage, and graph services
 
 ## Quick Decision Tree
 
@@ -125,7 +173,11 @@ Common patterns:
 Is this about...
 ├─ API endpoints/routes? → Read api-development.md
 ├─ Database models/queries? → Read database-operations.md
-├─ AI agents/RAG? → Read core-patterns.md
+├─ Memory records/JSON-LD? → Read memory-schemas.md
+├─ LLM extraction? → Read extractors.md
+├─ Neo4j/graph queries? → Read graph-service.md
+├─ File storage? → Read storage-layer.md
+├─ Architecture overview? → Read core-patterns.md
 └─ Writing tests? → Read testing-patterns.md
 ```
 
@@ -328,4 +380,8 @@ All reference files are in `references/` directory:
 - `core-patterns.md` - Continuum architecture and system overview
 - `api-development.md` - FastAPI routes and schemas
 - `database-operations.md` - SQLAlchemy async patterns
+- `memory-schemas.md` - JSON-LD canonical records
+- `extractors.md` - LLM-powered entity extraction
+- `graph-service.md` - Neo4j knowledge graph
+- `storage-layer.md` - File storage abstraction
 - `testing-patterns.md` - pytest patterns
