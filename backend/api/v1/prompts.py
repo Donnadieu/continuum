@@ -73,9 +73,14 @@ async def list_prompts(
         prompt_type=prompt_type,
     )
 
+    total = await prompt_queue.count_pending_prompts(
+        user_id=current_user.id,
+        prompt_type=prompt_type,
+    )
+
     return PromptListResponse(
         items=[PromptResponse.model_validate(p) for p in prompts],
-        total=len(prompts),
+        total=total,
     )
 
 

@@ -137,6 +137,42 @@ class PromptQueueService:
         result = await self.session.execute(query)
         return list(result.scalars().all())
 
+    async def count_pending_prompts(
+        self,
+        user_id: UUID,
+        prompt_type: Optional[str] = None,
+    ) -> int:
+        """Count pending prompts for a user.
+
+        Args:
+            user_id: User's UUID
+            prompt_type: Optional filter by prompt type
+
+        Returns:
+            Total count of pending prompts matching criteria
+        """
+        now = datetime.now(timezone.utc)
+
+        conditions = [
+            UserPrompt.user_id == user_id,
+            UserPrompt.status == "pending",
+            or_(
+                UserPrompt.show_after.is_(None),
+                UserPrompt.show_after <= now,
+            ),
+            or_(
+                UserPrompt.expires_at.is_(None),
+                UserPrompt.expires_at > now,
+            ),
+        ]
+
+        if prompt_type:
+            conditions.append(UserPrompt.prompt_type == prompt_type)
+
+        query = select(func.count(UserPrompt.id)).where(and_(*conditions))
+        result = await self.session.execute(query)
+        return result.scalar() or 0
+
     async def get_prompt_by_id(
         self,
         prompt_id: UUID,
