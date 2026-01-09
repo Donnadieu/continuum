@@ -143,6 +143,18 @@ POST   /api/v1/sync         # Trigger manual sync (request body required)
 GET    /api/v1/sync/status  # Get sync status
 ```
 
+### Prompts (Progressive Capture)
+```
+GET    /api/v1/prompts                      # List pending prompts
+POST   /api/v1/prompts                      # Create manual prompt
+GET    /api/v1/prompts/stats                # Get prompt statistics
+POST   /api/v1/prompts/generate             # Generate prompts for low-confidence entities
+GET    /api/v1/prompts/{id}                 # Get specific prompt
+POST   /api/v1/prompts/{id}/respond         # Submit answer to prompt
+POST   /api/v1/prompts/{id}/skip            # Skip prompt for later
+POST   /api/v1/prompts/{id}/dismiss         # Permanently dismiss prompt
+```
+
 ## Key Patterns
 
 ### 1. Provenance-First Design

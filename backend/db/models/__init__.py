@@ -14,6 +14,7 @@ from backend.db.models.relationship import Relationship
 from backend.db.models.event import Event
 from backend.db.models.embedding import Embedding
 from backend.db.models.conversation import Conversation, Message
+from backend.db.models.user_prompt import UserPrompt
 
 __all__ = [
     "Base",
@@ -27,4 +28,5 @@ __all__ = [
     "Embedding",
     "Conversation",
     "Message",
+    "UserPrompt",
 ]

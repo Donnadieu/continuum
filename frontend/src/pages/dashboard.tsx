@@ -16,6 +16,7 @@ import {
   MessageSquare
 } from "lucide-react";
 import { Link } from "wouter";
+import { PromptQueue } from "@/components/prompts";
 
 // TODO: Replace MEMORY_STATS with real API call to /api/v1/stats or /api/v1/memory/stats
 // Should fetch actual counts of entities, events, knowledge items, and connected sources
@@ -144,6 +145,9 @@ export default function DashboardPage() {
             </form>
           </CardContent>
         </Card>
+
+        {/* Progressive Capture Prompts */}
+        <PromptQueue maxDisplay={3} defaultCollapsed={false} />
 
         {/* Memory Stats Grid */}
         <div>

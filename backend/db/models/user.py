@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from backend.db.models.entity import Entity
     from backend.db.models.conversation import Conversation
     from backend.db.models.raw_artifact import RawArtifact
+    from backend.db.models.user_prompt import UserPrompt
 
 
 class User(Base, TimestampMixin):
@@ -63,6 +64,11 @@ class User(Base, TimestampMixin):
     )
     raw_artifacts: Mapped[List["RawArtifact"]] = relationship(
         "RawArtifact",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    prompts: Mapped[List["UserPrompt"]] = relationship(
+        "UserPrompt",
         back_populates="user",
         cascade="all, delete-orphan",
     )

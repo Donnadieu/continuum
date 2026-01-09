@@ -188,3 +188,59 @@ export interface PaginatedResponse<T> {
   pageSize: number;
   hasMore: boolean;
 }
+
+// Prompt types for progressive capture
+export interface PromptOption {
+  value: string;
+  label: string;
+}
+
+export interface Prompt {
+  id: string;
+  promptType: 'relationship' | 'preference' | 'significance' | 'disambiguation' | 'confirmation';
+  question: string;
+  context?: string | null;
+  entityId?: string | null;
+  entityType?: string | null;
+  entityName?: string | null;
+  options?: PromptOption[] | null;
+  allowCustom: boolean;
+  status: 'pending' | 'answered' | 'skipped' | 'dismissed' | 'expired';
+  answer?: string | null;
+  customInput?: string | null;
+  answeredAt?: string | null;
+  priority: number;
+  showAfter?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PromptListResponse {
+  items: Prompt[];
+  total: number;
+}
+
+export interface PromptRespondRequest {
+  answer: string;
+  customInput?: string;
+}
+
+export interface PromptStats {
+  totalPending: number;
+  totalAnswered: number;
+  totalSkipped: number;
+  totalDismissed: number;
+  byType: Record<string, number>;
+}
+
+export interface GeneratePromptsResponse {
+  promptsCreated: number;
+  message: string;
+}
+
+export interface ApplyAnswerResponse {
+  success: boolean;
+  message: string;
+  prompt: Prompt;
+}

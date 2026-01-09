@@ -143,6 +143,42 @@ export const integrationsApi = {
     }),
 };
 
+// Prompts API
+export const promptsApi = {
+  list: (params?: { promptType?: string; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.promptType) query.set('prompt_type', params.promptType);
+    if (params?.limit) query.set('limit', params.limit.toString());
+    const queryString = query.toString();
+    return apiRequest<import('@/types').PromptListResponse>(
+      `/prompts${queryString ? `?${queryString}` : ''}`
+    );
+  },
+  get: (id: string) =>
+    apiRequest<import('@/types').Prompt>(`/prompts/${id}`),
+  getStats: () =>
+    apiRequest<import('@/types').PromptStats>('/prompts/stats'),
+  respond: (id: string, data: import('@/types').PromptRespondRequest) =>
+    apiRequest<import('@/types').ApplyAnswerResponse>(`/prompts/${id}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  skip: (id: string, showAfterHours: number = 24) =>
+    apiRequest<import('@/types').Prompt>(`/prompts/${id}/skip`, {
+      method: 'POST',
+      body: JSON.stringify({ show_after_hours: showAfterHours }),
+    }),
+  dismiss: (id: string) =>
+    apiRequest<import('@/types').Prompt>(`/prompts/${id}/dismiss`, {
+      method: 'POST',
+    }),
+  generate: (maxPrompts: number = 20) =>
+    apiRequest<import('@/types').GeneratePromptsResponse>('/prompts/generate', {
+      method: 'POST',
+      body: JSON.stringify({ max_prompts: maxPrompts }),
+    }),
+};
+
 // Export all APIs
 export const api = {
   auth: authApi,
@@ -153,4 +189,5 @@ export const api = {
   chat: chatApi,
   onboarding: onboardingApi,
   integrations: integrationsApi,
+  prompts: promptsApi,
 };

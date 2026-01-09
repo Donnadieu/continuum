@@ -1,0 +1,105 @@
+"""Pydantic schemas for the prompts API."""
+
+from datetime import datetime
+from typing import List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class PromptOption(BaseModel):
+    """Single answer option for a prompt."""
+
+    value: str = Field(..., description="Option value to be stored")
+    label: str = Field(..., description="Display label for the option")
+
+
+class PromptBase(BaseModel):
+    """Base prompt fields."""
+
+    prompt_type: str = Field(..., description="Type: relationship, preference, significance, disambiguation, confirmation")
+    question: str = Field(..., description="The question to display")
+    context: Optional[str] = Field(None, description="Additional context")
+    entity_id: Optional[str] = Field(None, description="URN reference to the entity")
+    entity_type: Optional[str] = Field(None, description="Type: person, organization, place, episode")
+    entity_name: Optional[str] = Field(None, description="Display name for the entity")
+
+
+class PromptCreate(PromptBase):
+    """Schema for creating a prompt."""
+
+    options: Optional[List[PromptOption]] = Field(None, description="Answer options")
+    allow_custom: bool = Field(True, description="Allow custom free-form answers")
+    priority: int = Field(0, ge=0, description="Display priority (higher = more important)")
+    expires_in_days: Optional[int] = Field(30, ge=1, description="Days until expiration")
+
+
+class PromptResponse(PromptBase):
+    """Schema for a prompt response."""
+
+    id: UUID = Field(..., description="Prompt UUID")
+    options: Optional[List[PromptOption]] = Field(None, description="Answer options")
+    allow_custom: bool = Field(..., description="Allow custom free-form answers")
+    status: str = Field(..., description="Status: pending, answered, skipped, dismissed, expired")
+    answer: Optional[str] = Field(None, description="Selected answer value")
+    custom_input: Optional[str] = Field(None, description="Custom input text")
+    answered_at: Optional[datetime] = Field(None, description="When answered")
+    priority: int = Field(..., description="Display priority")
+    show_after: Optional[datetime] = Field(None, description="When to show again (for skipped)")
+    expires_at: Optional[datetime] = Field(None, description="When this prompt expires")
+    created_at: datetime = Field(..., description="Creation timestamp")
+    updated_at: datetime = Field(..., description="Last update timestamp")
+
+    class Config:
+        from_attributes = True
+
+
+class PromptListResponse(BaseModel):
+    """Schema for listing prompts."""
+
+    items: List[PromptResponse] = Field(..., description="List of prompts")
+    total: int = Field(..., ge=0, description="Total count of matching prompts")
+
+
+class PromptRespondRequest(BaseModel):
+    """Schema for responding to a prompt."""
+
+    answer: str = Field(..., min_length=1, description="Selected answer value")
+    custom_input: Optional[str] = Field(None, max_length=1000, description="Custom input if 'other' selected")
+
+
+class PromptSkipRequest(BaseModel):
+    """Schema for skipping a prompt."""
+
+    show_after_hours: int = Field(24, ge=1, le=168, description="Hours until prompt shows again (1-168)")
+
+
+class PromptStats(BaseModel):
+    """Schema for prompt statistics."""
+
+    total_pending: int = Field(..., ge=0, description="Pending prompts count")
+    total_answered: int = Field(..., ge=0, description="Answered prompts count")
+    total_skipped: int = Field(..., ge=0, description="Skipped prompts count")
+    total_dismissed: int = Field(..., ge=0, description="Dismissed prompts count")
+    by_type: dict = Field(..., description="Pending counts by prompt type")
+
+
+class GeneratePromptsRequest(BaseModel):
+    """Schema for triggering prompt generation."""
+
+    max_prompts: int = Field(20, ge=1, le=100, description="Maximum prompts to generate")
+
+
+class GeneratePromptsResponse(BaseModel):
+    """Schema for prompt generation response."""
+
+    prompts_created: int = Field(..., ge=0, description="Number of prompts created")
+    message: str = Field(..., description="Status message")
+
+
+class ApplyAnswerResponse(BaseModel):
+    """Schema for answer application response."""
+
+    success: bool = Field(..., description="Whether the answer was applied")
+    message: str = Field(..., description="Status message")
+    prompt: PromptResponse = Field(..., description="Updated prompt")
