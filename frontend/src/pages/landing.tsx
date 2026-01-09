@@ -17,7 +17,12 @@ export default function LandingPage() {
     e.preventDefault();
     if (isSignUp) {
       signup({ email, password }, {
-        onSuccess: () => toast({ title: "Check your email to confirm your account" }),
+        onSuccess: () => {
+          toast({ title: "Check your email to confirm your account" });
+          setShowAuth(false);
+          setEmail("");
+          setPassword("");
+        },
         onError: (err) => toast({ title: "Sign up failed", description: err.message, variant: "destructive" })
       });
     } else {

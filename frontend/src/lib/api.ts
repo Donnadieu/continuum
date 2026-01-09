@@ -118,15 +118,17 @@ export const onboardingApi = {
   getStatus: () =>
     apiRequest<import('@/types').OnboardingStatus>('/onboarding/status'),
   complete: () =>
-    apiRequest<import('@/types').OnboardingCompleteResponse>('/onboarding/complete', {
+    apiRequest<import('@/types').OnboardingCompleteResponse>('/onboarding/completions', {
       method: 'POST',
     }),
 };
 
 // Integrations API
 export const integrationsApi = {
-  list: () =>
-    apiRequest<import('@/types').DataSource[]>('/integrations'),
+  list: async () => {
+    const response = await apiRequest<{ items: import('@/types').DataSource[] }>('/integrations');
+    return response.items;
+  },
   getGoogleAuthUrl: (services: string[] = ['gmail', 'calendar', 'contacts']) =>
     apiRequest<import('@/types').GoogleAuthUrlResponse>(
       `/integrations/google/auth-url?services=${services.join('&services=')}`
