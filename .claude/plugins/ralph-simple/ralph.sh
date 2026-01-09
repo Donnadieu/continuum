@@ -38,19 +38,43 @@ if [ -n "$PRD_INPUT" ]; then
   PROMPT_CONTENT=$(cat "$CONVERT_PROMPT")
 
   # Combine prompt with PRD content and pipe to Claude
-  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}\n\nOutput ONLY the JSON, no markdown code fences." | \
+  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}\n\nIMPORTANT: Output ONLY the raw JSON object. No markdown, no code fences, no explanation, no tables. Start with { and end with }." | \
     claude --dangerously-skip-permissions --print > "$PRD_FILE.tmp" 2>/dev/null
 
-  # Extract JSON from output (in case Claude adds extra text)
+  # Extract JSON from output using jq to validate
   if grep -q '{' "$PRD_FILE.tmp"; then
-    # Extract from first { to last }
-    sed -n '/{/,/}$/p' "$PRD_FILE.tmp" > "$PRD_FILE"
-    rm "$PRD_FILE.tmp"
-    echo "✅ PRD converted to prd.json"
+    # Find first { and extract to matching }
+    # Use awk to extract JSON block
+    awk '/^{/{p=1} p{print} /^}/{if(p)exit}' "$PRD_FILE.tmp" > "$PRD_FILE.json"
+
+    # Validate JSON with jq
+    if jq empty "$PRD_FILE.json" 2>/dev/null; then
+      mv "$PRD_FILE.json" "$PRD_FILE"
+      rm -f "$PRD_FILE.tmp"
+      echo "✅ PRD converted to prd.json"
+      # Show summary
+      STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
+      echo "   $STORY_COUNT user stories created"
+    else
+      # Try to extract JSON more aggressively - find content between first { and last }
+      sed -n '/{/,/}/p' "$PRD_FILE.tmp" | head -1000 > "$PRD_FILE.json"
+      if jq empty "$PRD_FILE.json" 2>/dev/null; then
+        mv "$PRD_FILE.json" "$PRD_FILE"
+        rm -f "$PRD_FILE.tmp"
+        echo "✅ PRD converted to prd.json"
+        STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
+        echo "   $STORY_COUNT user stories created"
+      else
+        echo "❌ Failed to extract valid JSON from output"
+        echo "Raw output saved to: $PRD_FILE.tmp"
+        rm -f "$PRD_FILE.json"
+        exit 1
+      fi
+    fi
   else
     echo "❌ Failed to convert PRD - no JSON output"
     cat "$PRD_FILE.tmp"
-    rm "$PRD_FILE.tmp"
+    rm -f "$PRD_FILE.tmp"
     exit 1
   fi
 fi
