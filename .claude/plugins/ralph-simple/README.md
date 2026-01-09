@@ -27,12 +27,11 @@ Memory persists via git commits, `progress.txt`, and `prd.json`.
 # 1. Copy this folder to your project
 cp -r ralph-simple /path/to/your/project/
 
-# 2. Create your PRD
-# Use /prd command or write manually, then convert:
-# Use /ralph command to convert PRD to prd.json
-
-# 3. Run Ralph
+# 2. Run Ralph with a PRD file (auto-converts to prd.json)
 cd /path/to/your/project/ralph-simple
+./ralph.sh path/to/your-prd.md 10
+
+# Or if you already have prd.json:
 ./ralph.sh 10  # Run up to 10 iterations
 ```
 
@@ -105,6 +104,10 @@ Or manually create `prd.json`:
 ### 3. Run Ralph
 
 ```bash
+# With PRD file (auto-converts to prd.json)
+./ralph.sh .claude/prds/my-feature.md 10
+
+# Or with existing prd.json
 ./ralph.sh 10  # Max 10 iterations
 ```
 

@@ -1,12 +1,59 @@
 #!/bin/bash
 # Ralph Wiggum - Long-running AI agent loop (Claude Code version)
-# Usage: ./ralph.sh [max_iterations]
+# Usage: ./ralph.sh [prd.md] [max_iterations]
+#        ./ralph.sh [max_iterations]
 
 set -e
 
-MAX_ITERATIONS=${1:-10}
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PRD_FILE="$SCRIPT_DIR/prd.json"
+
+# Parse arguments - detect if first arg is a markdown file
+if [[ "$1" == *.md ]]; then
+  PRD_INPUT="$1"
+  MAX_ITERATIONS=${2:-10}
+else
+  PRD_INPUT=""
+  MAX_ITERATIONS=${1:-10}
+fi
+
+# Convert PRD markdown to prd.json if provided
+if [ -n "$PRD_INPUT" ]; then
+  if [ ! -f "$PRD_INPUT" ]; then
+    echo "❌ PRD file not found: $PRD_INPUT"
+    exit 1
+  fi
+
+  echo "Converting PRD to prd.json..."
+
+  # Create conversion prompt
+  CONVERT_PROMPT="$SCRIPT_DIR/.claude/commands/ralph.md"
+  if [ ! -f "$CONVERT_PROMPT" ]; then
+    echo "❌ Conversion prompt not found: $CONVERT_PROMPT"
+    exit 1
+  fi
+
+  # Run Claude to convert PRD to JSON
+  PRD_CONTENT=$(cat "$PRD_INPUT")
+  PROMPT_CONTENT=$(cat "$CONVERT_PROMPT")
+
+  # Combine prompt with PRD content and pipe to Claude
+  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}\n\nOutput ONLY the JSON, no markdown code fences." | \
+    claude --dangerously-skip-permissions --print > "$PRD_FILE.tmp" 2>/dev/null
+
+  # Extract JSON from output (in case Claude adds extra text)
+  if grep -q '{' "$PRD_FILE.tmp"; then
+    # Extract from first { to last }
+    sed -n '/{/,/}$/p' "$PRD_FILE.tmp" > "$PRD_FILE"
+    rm "$PRD_FILE.tmp"
+    echo "✅ PRD converted to prd.json"
+  else
+    echo "❌ Failed to convert PRD - no JSON output"
+    cat "$PRD_FILE.tmp"
+    rm "$PRD_FILE.tmp"
+    exit 1
+  fi
+fi
 PROGRESS_FILE="$SCRIPT_DIR/progress.txt"
 ARCHIVE_DIR="$SCRIPT_DIR/archive"
 LAST_BRANCH_FILE="$SCRIPT_DIR/.last-branch"
