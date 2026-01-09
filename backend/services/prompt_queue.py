@@ -15,6 +15,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.models.user_prompt import UserPrompt
+from backend.db.repositories.prompts import PromptRepository
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +87,13 @@ class PromptQueueService:
             session: Async SQLAlchemy session
         """
         self.session = session
+        self.repository = PromptRepository(session)
 
     async def get_pending_prompts(
         self,
         user_id: UUID,
         limit: int = 10,
+        offset: int = 0,
         prompt_type: Optional[str] = None,
     ) -> List[UserPrompt]:
         """Get pending prompts for a user.
@@ -98,6 +101,7 @@ class PromptQueueService:
         Args:
             user_id: User's UUID
             limit: Maximum prompts to return (default 10)
+            offset: Number of prompts to skip (for pagination)
             prompt_type: Optional filter by prompt type
 
         Returns:
@@ -126,6 +130,7 @@ class PromptQueueService:
             select(UserPrompt)
             .where(and_(*conditions))
             .order_by(UserPrompt.priority.desc(), UserPrompt.created_at.asc())
+            .offset(offset)
             .limit(limit)
         )
 
@@ -451,14 +456,8 @@ class PromptQueueService:
         Returns:
             True if a pending prompt exists, False otherwise
         """
-        query = select(func.count(UserPrompt.id)).where(
-            and_(
-                UserPrompt.user_id == user_id,
-                UserPrompt.entity_id == entity_id,
-                UserPrompt.prompt_type == prompt_type,
-                UserPrompt.status.in_(["pending", "skipped"]),
-            )
+        return await self.repository.has_pending_prompt_for_entity(
+            user_id=user_id,
+            entity_id=entity_id,
+            prompt_type=prompt_type,
         )
-        result = await self.session.execute(query)
-        count = result.scalar()
-        return count > 0

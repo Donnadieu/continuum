@@ -57,16 +57,19 @@ async def list_prompts(
     prompt_queue: Annotated[PromptQueueService, Depends(get_prompt_queue)],
     prompt_type: Optional[str] = Query(None, description="Filter by prompt type"),
     limit: int = Query(10, ge=1, le=50, description="Maximum prompts to return"),
+    offset: int = Query(0, ge=0, description="Number of prompts to skip"),
 ) -> PromptListResponse:
     """
     List pending prompts for the current user.
 
     Returns prompts ordered by priority (highest first), then by creation date.
     Only shows prompts that are ready to be displayed (not skipped or expired).
+    Supports pagination via limit and offset parameters.
     """
     prompts = await prompt_queue.get_pending_prompts(
         user_id=current_user.id,
         limit=limit,
+        offset=offset,
         prompt_type=prompt_type,
     )
 
