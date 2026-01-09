@@ -26,6 +26,16 @@ from backend.memory.schemas.base import create_urn
 
 logger = logging.getLogger(__name__)
 
+# Maximum content length for LLM extraction to avoid token limits
+MAX_CONTENT_LENGTH = 8000
+
+
+class ExtractionError(Exception):
+    """Raised when extraction fails due to an error (not just empty results)."""
+
+    pass
+
+
 EVENT_EXTRACTION_PROMPT = """
 Analyze the following content and extract any significant events or episodes.
 
@@ -215,6 +225,7 @@ class EventExtractor:
         raw_data: Dict[str, Any],
         source_type: str,
         user_id: str,
+        raise_on_error: bool = False,
     ) -> List[EpisodeRecord]:
         """Extract Episode records using LLM for unstructured content.
 
@@ -222,15 +233,27 @@ class EventExtractor:
             raw_data: Raw content data (email, note, etc.)
             source_type: Type of source
             user_id: Owner user ID
+            raise_on_error: If True, raise ExtractionError on LLM failure.
+                If False (default), return empty list and log error.
 
         Returns:
             List of extracted EpisodeRecord instances
+
+        Raises:
+            ExtractionError: If raise_on_error=True and LLM extraction fails.
         """
         # Build content string from raw data
         content = self._build_content_string(raw_data, source_type)
 
         if not content:
             return []
+
+        # Limit content length to avoid exceeding LLM token limits
+        if len(content) > MAX_CONTENT_LENGTH:
+            logger.debug(
+                f"Content truncated from {len(content)} to {MAX_CONTENT_LENGTH} chars"
+            )
+            content = content[:MAX_CONTENT_LENGTH]
 
         # Format prompt
         prompt = EVENT_EXTRACTION_PROMPT.format(
@@ -266,6 +289,8 @@ class EventExtractor:
 
         except Exception as e:
             logger.error(f"LLM extraction failed: {e}")
+            if raise_on_error:
+                raise ExtractionError(f"LLM extraction failed: {e}") from e
             return []
 
     def _create_episode_from_llm(

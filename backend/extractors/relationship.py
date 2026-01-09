@@ -100,11 +100,29 @@ class RelationshipExtractor:
         return self._storage
 
     @property
-    def graph(self) -> Neo4jService:
-        """Get Neo4j service, initializing if needed."""
-        if self._graph is None:
-            self._graph = Neo4jService()
+    def graph(self) -> Optional[Neo4jService]:
+        """Get Neo4j service (may be None if not configured)."""
         return self._graph
+
+    async def _ensure_graph_connected(self) -> bool:
+        """Ensure graph service is connected.
+
+        Attempts to connect if not already connected.
+
+        Returns:
+            True if graph is connected, False otherwise.
+        """
+        if self._graph is None:
+            return False
+
+        if not self._graph.is_connected:
+            try:
+                await self._graph.connect()
+            except Exception as e:
+                logger.warning(f"Failed to connect to Neo4j: {e}")
+                return False
+
+        return self._graph.is_connected
 
     async def extract_from_raw(
         self,
@@ -376,10 +394,7 @@ class RelationshipExtractor:
         Returns:
             Person node data if found, None otherwise.
         """
-        if not self.graph.is_connected:
-            await self.graph.connect()
-
-        if not self.graph.is_connected:
+        if not await self._ensure_graph_connected():
             logger.warning("Neo4j not connected, skipping person lookup")
             return None
 
@@ -392,7 +407,7 @@ class RelationshipExtractor:
         """
 
         try:
-            results = await self.graph.query(
+            results = await self._graph.query(
                 query,
                 {"user_id": user_id, "name": person_name},
             )
@@ -421,15 +436,12 @@ class RelationshipExtractor:
         Returns:
             True if edge created, False otherwise.
         """
-        if not self.graph.is_connected:
-            await self.graph.connect()
-
-        if not self.graph.is_connected:
+        if not await self._ensure_graph_connected():
             logger.warning("Neo4j not connected, skipping edge creation")
             return False
 
         try:
-            await self.graph.create_relationship(
+            await self._graph.create_relationship(
                 from_id=user_entity_id,
                 from_type="Entity",
                 to_id=person_entity_id,
@@ -466,10 +478,7 @@ class RelationshipExtractor:
         Returns:
             List of person entities with id and name.
         """
-        if not self.graph.is_connected:
-            await self.graph.connect()
-
-        if not self.graph.is_connected:
+        if not await self._ensure_graph_connected():
             logger.warning("Neo4j not connected, returning empty known people list")
             return []
 
@@ -480,7 +489,7 @@ class RelationshipExtractor:
         """
 
         try:
-            results = await self.graph.query(query, {"user_id": user_id})
+            results = await self._graph.query(query, {"user_id": user_id})
             return [{"id": r["id"], "name": r["name"]} for r in results]
         except Exception as e:
             logger.error(f"Failed to get known people: {e}")
@@ -495,10 +504,7 @@ class RelationshipExtractor:
         Returns:
             User's Entity node ID if exists, None otherwise.
         """
-        if not self.graph.is_connected:
-            await self.graph.connect()
-
-        if not self.graph.is_connected:
+        if not await self._ensure_graph_connected():
             return None
 
         query = """
@@ -508,7 +514,7 @@ class RelationshipExtractor:
         """
 
         try:
-            results = await self.graph.query(query, {"user_id": user_id})
+            results = await self._graph.query(query, {"user_id": user_id})
             if results:
                 return results[0].get("id")
             return None

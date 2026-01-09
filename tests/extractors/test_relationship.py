@@ -499,6 +499,130 @@ class TestRelationshipExtractorGraphOperations:
         assert result == "user-entity-123"
 
 
+class TestRelationshipEdgeUpdate:
+    """Tests for updating existing relationship edges."""
+
+    @pytest.fixture
+    def mock_llm(self):
+        """Create a mock LLM provider."""
+        llm = MagicMock()
+        llm.generate = AsyncMock()
+        return llm
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create a mock storage service."""
+        storage = MagicMock()
+        storage.write_memory = AsyncMock(return_value="path/to/memory.json")
+        return storage
+
+    @pytest.fixture
+    def mock_graph(self):
+        """Create a mock Neo4j service."""
+        graph = MagicMock()
+        graph.is_connected = True
+        graph.connect = AsyncMock()
+        graph.query = AsyncMock(return_value=[])
+        graph.create_relationship = AsyncMock()
+        return graph
+
+    @pytest.fixture
+    def extractor(self, mock_llm, mock_storage, mock_graph):
+        """Create a RelationshipExtractor with mocks."""
+        return RelationshipExtractor(
+            llm=mock_llm,
+            storage=mock_storage,
+            graph=mock_graph,
+        )
+
+    @pytest.fixture
+    def test_user_id(self):
+        """Generate a test user ID."""
+        return str(uuid4())
+
+    @pytest.mark.asyncio
+    async def test_create_knows_edge_updates_properties(
+        self, extractor, mock_graph, test_user_id
+    ):
+        """Test that KNOWS edge creation includes all relationship properties."""
+        relationship = {
+            "person_name": "John Smith",
+            "relationship_type": "colleague",
+            "relationship_subtype": "manager",
+            "trust_level": "high",
+            "emotional_valence": "positive",
+            "how_met": "work project",
+            "confidence": 0.95,
+        }
+
+        result = await extractor._create_knows_edge(
+            user_id=test_user_id,
+            user_entity_id="user-entity-1",
+            person_entity_id="person-entity-2",
+            relationship=relationship,
+        )
+
+        assert result is True
+        mock_graph.create_relationship.assert_called_once()
+
+        call_kwargs = mock_graph.create_relationship.call_args[1]
+        props = call_kwargs["properties"]
+
+        # All relationship properties should be included
+        assert props["relationship_type"] == "colleague"
+        assert props["relationship_subtype"] == "manager"
+        assert props["trust_level"] == "high"
+        assert props["emotional_valence"] == "positive"
+        assert props["how_met"] == "work project"
+        assert props["confidence"] == 0.95
+        assert "updated_at" in props
+
+    @pytest.mark.asyncio
+    async def test_create_knows_edge_with_changed_relationship_type(
+        self, extractor, mock_graph, test_user_id
+    ):
+        """Test creating edge when relationship type changes (e.g., colleague to friend)."""
+        # First relationship
+        relationship1 = {
+            "person_name": "John Smith",
+            "relationship_type": "colleague",
+            "trust_level": "medium",
+            "emotional_valence": "neutral",
+            "confidence": 0.7,
+        }
+
+        await extractor._create_knows_edge(
+            user_id=test_user_id,
+            user_entity_id="user-entity-1",
+            person_entity_id="person-entity-2",
+            relationship=relationship1,
+        )
+
+        # Second relationship with updated type
+        relationship2 = {
+            "person_name": "John Smith",
+            "relationship_type": "friend",  # Changed from colleague
+            "trust_level": "high",  # Changed
+            "emotional_valence": "positive",  # Changed
+            "confidence": 0.9,  # Higher confidence
+        }
+
+        result = await extractor._create_knows_edge(
+            user_id=test_user_id,
+            user_entity_id="user-entity-1",
+            person_entity_id="person-entity-2",
+            relationship=relationship2,
+        )
+
+        assert result is True
+        assert mock_graph.create_relationship.call_count == 2
+
+        # Verify second call has updated properties
+        second_call = mock_graph.create_relationship.call_args_list[1][1]
+        assert second_call["properties"]["relationship_type"] == "friend"
+        assert second_call["properties"]["trust_level"] == "high"
+
+
 class TestRelationshipExtractorProcessForUser:
     """Tests for the main process_for_user method."""
 

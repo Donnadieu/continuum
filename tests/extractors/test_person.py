@@ -329,12 +329,13 @@ class TestCreatePersonWithProvenance:
         )
 
         evidence = result["evidence"]
-        assert evidence["@type"] == "EvidenceRecord"
-        assert evidence["@id"].startswith("urn:continuum:evidence:")
-        assert evidence["user_id"] == user_id
-        assert evidence["source_type"] == "email"
-        assert evidence["source_integration"] == "gmail"
-        assert evidence["source_id"] == "source123"
+        # Evidence is now a Pydantic model (EvidenceRecord)
+        assert evidence.type_name == "EvidenceRecord"
+        assert evidence.id.startswith("urn:continuum:evidence:")
+        assert evidence.user_id == user_id
+        assert evidence.source_type == "email"
+        assert evidence.source_integration == "gmail"
+        assert evidence.source_id == "source123"
 
     @pytest.mark.asyncio
     async def test_claim_record_structure(self, extractor, sample_email_raw_data):
@@ -355,14 +356,15 @@ class TestCreatePersonWithProvenance:
         )
 
         claim = result["claim"]
-        assert claim["@type"] == "ClaimRecord"
-        assert claim["@id"].startswith("urn:continuum:claim:")
-        assert claim["user_id"] == user_id
-        assert claim["claim_type"] == "fact"
-        assert claim["subject_type"] == "person"
-        assert claim["confidence"] == 0.85
-        assert claim["verification_status"] == VerificationStatus.UNVERIFIED.value
-        assert len(claim["evidence"]) == 1
+        # Claim is now a Pydantic model (ClaimRecord)
+        assert claim.type_name == "ClaimRecord"
+        assert claim.id.startswith("urn:continuum:claim:")
+        assert claim.user_id == user_id
+        assert claim.claim_type == "fact"
+        assert claim.subject_type == "person"
+        assert claim.confidence == 0.85
+        assert claim.verification_status == VerificationStatus.UNVERIFIED
+        assert len(claim.evidence) == 1
 
     @pytest.mark.asyncio
     async def test_claim_links_to_evidence(self, extractor, sample_email_raw_data):
@@ -380,9 +382,9 @@ class TestCreatePersonWithProvenance:
         claim = result["claim"]
         evidence = result["evidence"]
 
-        # Claim should reference the evidence
-        assert claim["evidence"][0]["@id"] == evidence["@id"]
-        assert claim["evidence"][0]["@type"] == "EvidenceRecord"
+        # Claim should reference the evidence (using Pydantic model attributes)
+        assert claim.evidence[0].id == evidence.id
+        assert claim.evidence[0].type == "EvidenceRecord"
 
 
 class TestBuildClaimText:
@@ -461,8 +463,8 @@ class TestExtractAndStore:
         assert "evidence" in results[0]
         assert "claim" in results[0]
 
-        # Verify storage was called
-        assert mock_storage.write_raw_data.call_count == 3  # person, evidence, claim
+        # Verify storage was called (using write_memory for all record types)
+        assert mock_storage.write_memory.call_count == 3  # evidence, claim, person
 
     @pytest.mark.asyncio
     async def test_extract_and_store_indexes_in_graph(
@@ -527,7 +529,7 @@ class TestExtractAndStore:
         )
 
         assert results == []
-        mock_storage.write_raw_data.assert_not_called()
+        mock_storage.write_memory.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_extract_and_store_continues_on_storage_error(
@@ -540,14 +542,12 @@ class TestExtractAndStore:
     ):
         """Test that extraction continues if one storage write fails."""
         mock_llm.generate.return_value = llm_response_multiple_people
-        # First person storage fails, second succeeds
-        mock_storage.write_raw_data.side_effect = [
-            Exception("Storage error"),
-            "path1",
-            "path2",
-            "path3",
-            "path4",
-            "path5",
+        # First person storage fails (on evidence write), second person succeeds
+        mock_storage.write_memory.side_effect = [
+            Exception("Storage error"),  # First person's evidence fails
+            "path1",  # Second person's evidence
+            "path2",  # Second person's claim
+            "path3",  # Second person's person record
         ]
         user_id = str(uuid4())
 
@@ -560,6 +560,113 @@ class TestExtractAndStore:
         # Should have results from successful extractions
         # First person fails, second succeeds
         assert len(results) == 1
+
+
+class TestDuplicatePersonHandling:
+    """Tests for handling duplicate person extraction."""
+
+    @pytest.mark.asyncio
+    async def test_extracts_same_person_from_multiple_sources(
+        self,
+        extractor,
+        mock_llm,
+        mock_storage,
+        mock_graph,
+    ):
+        """Test extracting the same person from different sources creates separate records."""
+        user_id = str(uuid4())
+
+        # Same person mentioned in two different emails
+        email1 = {
+            "source_type": "email",
+            "source_integration": "gmail",
+            "body": "Meeting with John Smith from Acme Corp tomorrow.",
+        }
+        email2 = {
+            "source_type": "email",
+            "source_integration": "gmail",
+            "body": "John Smith from Acme Corp sent the report.",
+        }
+
+        mock_llm.generate.return_value = json.dumps([
+            {
+                "name": "John Smith",
+                "email": "john.smith@acme.com",
+                "role": "Manager",
+                "organization": "Acme Corp",
+                "confidence": 0.9,
+            }
+        ])
+
+        # Extract from first source
+        results1 = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=email1,
+            source_id="email-1",
+        )
+
+        # Extract from second source
+        results2 = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=email2,
+            source_id="email-2",
+        )
+
+        # Both should succeed (duplicate detection is a future feature)
+        assert len(results1) == 1
+        assert len(results2) == 1
+
+        # Each extraction creates separate records (evidence from different sources)
+        # Storage should be called 6 times total (2 x (evidence + claim + person))
+        assert mock_storage.write_memory.call_count == 6
+
+    @pytest.mark.asyncio
+    async def test_extracts_different_people_with_same_name(
+        self,
+        extractor,
+        mock_llm,
+        mock_storage,
+    ):
+        """Test extracting different people with the same name."""
+        user_id = str(uuid4())
+
+        # Two different people named John Smith
+        raw_data = {
+            "source_type": "email",
+            "source_integration": "gmail",
+            "body": "John Smith from Acme Corp and John Smith from XYZ Inc both attended.",
+        }
+
+        mock_llm.generate.return_value = json.dumps([
+            {
+                "name": "John Smith",
+                "email": "john.smith@acme.com",
+                "organization": "Acme Corp",
+                "confidence": 0.85,
+            },
+            {
+                "name": "John Smith",
+                "email": "j.smith@xyz.com",
+                "organization": "XYZ Inc",
+                "confidence": 0.85,
+            },
+        ])
+
+        results = await extractor.extract_and_store(
+            user_id=user_id,
+            raw_data=raw_data,
+            source_id="email-multi",
+        )
+
+        # Should extract both people as separate entities
+        assert len(results) == 2
+
+        # Both should be named John Smith but with different organizations
+        names = [r["person"]["name"] for r in results]
+        orgs = [r["person"]["organization"] for r in results]
+        assert names.count("John Smith") == 2
+        assert "Acme Corp" in orgs
+        assert "XYZ Inc" in orgs
 
 
 class TestExtractContent:

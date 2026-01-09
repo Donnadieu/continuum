@@ -23,6 +23,12 @@ from backend.storage.interface import StorageService, get_storage_service
 logger = logging.getLogger(__name__)
 
 
+class ExtractionError(Exception):
+    """Raised when extraction fails due to an error (not just empty results)."""
+
+    pass
+
+
 PERSON_EXTRACTION_PROMPT = """
 Analyze the following content and extract information about people mentioned.
 
@@ -257,54 +263,50 @@ class PersonExtractor:
             name=person_data.get("name", ""),
         )
 
-        # 1. Create Evidence record
-        evidence_id = create_urn("evidence", user_id)
-        evidence = {
-            "@context": "https://continuum.dev/schema/v1",
-            "@type": "EvidenceRecord",
-            "@id": evidence_id,
-            "user_id": user_id,
-            "source_type": source_type,
-            "source_integration": source_integration,
-            "source_id": source_id,
-            "extracted_text": excerpt,
-            "occurred_at": raw_data.get("occurred_at") or raw_data.get("date") or now.isoformat() + "Z",
-            "metadata": {
+        # Parse occurred_at from raw data
+        occurred_at_str = raw_data.get("occurred_at") or raw_data.get("date")
+        if occurred_at_str:
+            try:
+                occurred_at = datetime.fromisoformat(occurred_at_str.replace("Z", "+00:00"))
+            except (ValueError, AttributeError):
+                occurred_at = now
+        else:
+            occurred_at = now
+
+        # 1. Create Evidence record using Pydantic model
+        evidence = EvidenceRecord.create(
+            user_id=user_id,
+            source_type=source_type,
+            source_integration=source_integration,
+            source_id=source_id,
+            extracted_text=excerpt,
+            occurred_at=occurred_at,
+            metadata={
                 "person_name": person_data.get("name"),
                 "extraction_context": person_data.get("context"),
             },
-            "created_at": now.isoformat() + "Z",
-            "updated_at": now.isoformat() + "Z",
-            "version": 1,
-        }
+        )
 
-        # 2. Create Claim record
-        claim_id = create_urn("claim", user_id)
+        # 2. Create Claim record using Pydantic model
         claim_text = self._build_claim_text(person_data)
-        confidence = person_data.get("confidence", 0.8)
+        confidence = min(max(person_data.get("confidence", 0.8), 0.0), 1.0)
 
-        claim = {
-            "@context": "https://continuum.dev/schema/v1",
-            "@type": "ClaimRecord",
-            "@id": claim_id,
-            "user_id": user_id,
-            "claim_type": "fact",
-            "subject_type": "person",
-            "claim_text": claim_text,
-            "confidence": confidence,
-            "verification_status": VerificationStatus.UNVERIFIED.value,
-            "evidence": [
-                {
-                    "@id": evidence_id,
-                    "@type": "EvidenceRecord",
-                }
-            ],
-            "created_at": now.isoformat() + "Z",
-            "updated_at": now.isoformat() + "Z",
-            "version": 1,
-        }
+        evidence_ref = EvidenceRefLink(
+            id=evidence.id,
+            type="EvidenceRecord",
+            confidence=confidence,
+        )
 
-        # 3. Create Person entity record
+        claim = ClaimRecord.create(
+            user_id=user_id,
+            claim_type="fact",
+            subject_type="person",
+            claim_text=claim_text,
+            confidence=confidence,
+            evidence=[evidence_ref],
+        )
+
+        # 3. Create Person entity record (still a dict since no Person model exists)
         person_id = create_urn("person", user_id)
         person = {
             "@context": "https://continuum.dev/schema/v1",
@@ -317,7 +319,7 @@ class PersonExtractor:
             "organization": person_data.get("organization"),
             "context": person_data.get("context"),
             "confidence": confidence,
-            "claims": [claim_id],
+            "claims": [claim.id],
             "created_at": now.isoformat() + "Z",
             "updated_at": now.isoformat() + "Z",
             "version": 1,
@@ -432,6 +434,25 @@ class PersonExtractor:
 
         return all_records
 
+    def _parse_user_uuid(self, user_id: str) -> UUID:
+        """Parse user_id string to UUID with validation.
+
+        Args:
+            user_id: User ID as string or UUID.
+
+        Returns:
+            UUID instance.
+
+        Raises:
+            ValueError: If user_id is not a valid UUID.
+        """
+        if isinstance(user_id, UUID):
+            return user_id
+        try:
+            return UUID(user_id)
+        except (ValueError, AttributeError) as e:
+            raise ValueError(f"Invalid user_id format: {user_id}") from e
+
     async def extract_and_store(
         self,
         user_id: str,
@@ -455,7 +476,13 @@ class PersonExtractor:
         Returns:
             List of created record sets, each containing person, evidence,
             and claim records.
+
+        Raises:
+            ValueError: If user_id is not a valid UUID format.
         """
+        # Validate user_id early
+        user_uuid = self._parse_user_uuid(user_id)
+
         # Extract people using LLM
         people = await self.extract_from_raw(user_id, raw_data)
 
@@ -463,7 +490,6 @@ class PersonExtractor:
             return []
 
         results = []
-        user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
 
         for person_data in people:
             # Create provenance chain
@@ -474,49 +500,52 @@ class PersonExtractor:
                 source_id=source_id,
             )
 
-            # Store records
+            # Store records using write_memory for proper memory types
             try:
-                # Write person as a memory record
-                await self.storage.write_raw_data(
+                # Write evidence record (Pydantic model)
+                evidence = records["evidence"]
+                await self.storage.write_memory(
                     user_id=user_uuid,
-                    data_type="person",
-                    data_id=records["person"]["@id"].split(":")[-1],
-                    data=records["person"],
+                    memory_type="evidence",
+                    memory_id=UUID(evidence.id.split(":")[-1]),
+                    data=evidence,
                 )
 
-                # Write evidence record
-                await self.storage.write_raw_data(
+                # Write claim record (Pydantic model)
+                claim = records["claim"]
+                await self.storage.write_memory(
                     user_id=user_uuid,
-                    data_type="evidence",
-                    data_id=records["evidence"]["@id"].split(":")[-1],
-                    data=records["evidence"],
+                    memory_type="claim",
+                    memory_id=UUID(claim.id.split(":")[-1]),
+                    data=claim,
                 )
 
-                # Write claim record
-                await self.storage.write_raw_data(
+                # Write person entity (dict - no Pydantic model exists yet)
+                person = records["person"]
+                await self.storage.write_memory(
                     user_id=user_uuid,
-                    data_type="claim",
-                    data_id=records["claim"]["@id"].split(":")[-1],
-                    data=records["claim"],
+                    memory_type="person",
+                    memory_id=UUID(person["@id"].split(":")[-1]),
+                    data=person,
                 )
 
                 # Index in Neo4j if available
                 if self.graph and self.graph.is_connected:
                     await self.graph.index_record(
-                        record_id=records["person"]["@id"],
+                        record_id=person["@id"],
                         record_type="Person",
                         user_id=user_id,
                         properties={
-                            "name": records["person"].get("name"),
-                            "email": records["person"].get("email"),
-                            "role": records["person"].get("role"),
-                            "organization": records["person"].get("organization"),
-                            "confidence": records["person"].get("confidence"),
+                            "name": person.get("name"),
+                            "email": person.get("email"),
+                            "role": person.get("role"),
+                            "organization": person.get("organization"),
+                            "confidence": person.get("confidence"),
                         },
                     )
 
                 results.append(records)
-                logger.info(f"Stored person {records['person'].get('name')} for user {user_id}")
+                logger.info(f"Stored person {person.get('name')} for user {user_id}")
 
             except Exception as e:
                 logger.error(f"Failed to store person records: {e}")

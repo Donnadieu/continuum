@@ -127,6 +127,7 @@ class FactExtractor:
         try:
             response = await self.llm.generate(
                 prompt=prompt,
+                system_prompt="You are a fact extraction assistant. Extract factual knowledge about the user from content and return valid JSON.",
                 temperature=0.3,  # Lower temperature for more consistent extraction
                 max_tokens=2000,
             )

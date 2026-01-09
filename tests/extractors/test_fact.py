@@ -624,6 +624,84 @@ class TestParseLLMResponse:
         assert result == []
 
 
+class TestEmbeddingGeneration:
+    """Tests for embedding generation during knowledge creation."""
+
+    @pytest.mark.asyncio
+    async def test_embedding_failure_continues_processing(
+        self, extractor, mock_llm_provider, mock_graph_service, mock_storage_service, test_user_id
+    ):
+        """Test that processing continues when embedding generation fails."""
+        mock_graph_service.semantic_search.return_value = []
+
+        # Setup: Make embedding fail for first call, succeed for second
+        mock_llm_provider.embed.side_effect = [
+            Exception("Embedding API error"),  # First fact fails
+            [0.1] * 1536,  # Second fact succeeds
+        ]
+
+        artifacts = [
+            {"id": "art-1", "content": "I program in Python."},
+            {"id": "art-2", "content": "I enjoy hiking."},
+        ]
+
+        mock_llm_provider.generate.side_effect = [
+            json.dumps([{
+                "domain": "technology",
+                "topic": "Python",
+                "fact": "User programs in Python",
+                "fact_type": "skill",
+                "confidence": 0.8,
+            }]),
+            json.dumps([{
+                "domain": "personal",
+                "topic": "Hobbies",
+                "fact": "User enjoys hiking",
+                "fact_type": "preference",
+                "confidence": 0.9,
+            }]),
+        ]
+
+        results = await extractor.process_artifacts(
+            artifacts=artifacts,
+            user_id=test_user_id,
+            source_type="note",
+            source_integration="manual",
+        )
+
+        # Processing should continue despite embedding failure
+        # At least one result should be returned
+        assert len(results) >= 1
+
+    @pytest.mark.asyncio
+    async def test_embedding_generated_for_new_knowledge(
+        self, extractor, mock_llm_provider, mock_graph_service, test_user_id
+    ):
+        """Test that embeddings are generated for new knowledge."""
+        mock_graph_service.semantic_search.return_value = []
+        mock_llm_provider.embed.return_value = [0.5] * 1536
+
+        raw_data = {"content": "I am learning machine learning."}
+        mock_llm_provider.generate.return_value = json.dumps([{
+            "domain": "technology",
+            "topic": "Machine Learning",
+            "fact": "User is learning machine learning",
+            "fact_type": "skill",
+            "confidence": 0.85,
+        }])
+
+        await extractor.extract_from_raw(
+            raw_data=raw_data,
+            user_id=test_user_id,
+            source_type="note",
+            source_integration="manual",
+            source_id="note-embed",
+        )
+
+        # Verify embed was called with the fact text
+        mock_llm_provider.embed.assert_called()
+
+
 class TestSerializeContent:
     """Tests for _serialize_content method."""
 
