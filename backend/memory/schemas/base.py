@@ -4,9 +4,9 @@ Defines the canonical record format and reference link structures used
 across all memory layers. All memory schemas inherit from these base types.
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from typing import Optional, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 
@@ -101,12 +101,7 @@ class CanonicalRecord(BaseModel):
     - Timestamp tracking (created_at, updated_at)
     - Version tracking for optimistic concurrency control
     """
-    model_config = ConfigDict(
-        populate_by_name=True,
-        json_encoders={
-            datetime: lambda v: v.isoformat() + 'Z' if v else None
-        }
-    )
+    model_config = ConfigDict(populate_by_name=True)
 
     context: str = Field(
         alias='@context',
@@ -125,9 +120,23 @@ class CanonicalRecord(BaseModel):
     )
 
     user_id: str = Field(description="Owner user ID for data isolation (RLS)")
-    created_at: datetime = Field(default_factory=datetime.utcnow, description="Record creation timestamp")
-    updated_at: datetime = Field(default_factory=datetime.utcnow, description="Last update timestamp")
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="Record creation timestamp"
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="Last update timestamp"
+    )
     version: int = Field(default=1, ge=1, description="Record version for optimistic locking")
+
+    @field_serializer('created_at', 'updated_at')
+    @classmethod
+    def serialize_datetime(cls, v: datetime) -> str | None:
+        """Serialize datetime to ISO format with Z suffix for UTC."""
+        if v is None:
+            return None
+        return v.isoformat().replace('+00:00', 'Z')
 
     def generate_id(self, record_type: str) -> str:
         """Generate a new URN identifier for a specific record type."""

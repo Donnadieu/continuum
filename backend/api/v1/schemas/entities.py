@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api.v1.schemas.common import PaginationMetadata
 
@@ -21,17 +21,18 @@ class EntityBrief(BaseModel):
 class EntityAliasResponse(BaseModel):
     """An alias for an entity (alternative name, email, etc.)."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     alias_type: str = Field(..., description="Type: name, email, phone, nickname")
     alias_value: str
     source_artifact_id: Optional[UUID] = None
 
-    class Config:
-        from_attributes = True
-
 
 class RelationshipResponse(BaseModel):
     """A relationship between two entities."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     from_entity_id: UUID
@@ -48,12 +49,11 @@ class RelationshipResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class EntityResponse(BaseModel):
     """Full entity details."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     entity_type: str = Field(..., description="Type: person, organization, place")
@@ -64,9 +64,6 @@ class EntityResponse(BaseModel):
     relationships: List[RelationshipResponse] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class EntityListResponse(BaseModel):

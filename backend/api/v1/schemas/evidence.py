@@ -4,11 +4,13 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EvidenceLinkResponse(BaseModel):
     """An evidence link connecting a claim to its source."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     claim_type: str = Field(..., description="Type: entity_attribute, relationship, event, fact")
@@ -22,9 +24,6 @@ class EvidenceLinkResponse(BaseModel):
     extracted_text: str = Field(..., description="The text supporting this claim")
     confidence_score: float = Field(..., ge=0, le=1)
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class EvidenceVerifyRequest(BaseModel):

@@ -188,37 +188,30 @@ class TestEvidenceEndpoints:
 
 
 class TestChatEndpoints:
-    """Tests for /api/v1/chat endpoints."""
+    """Tests for /api/v1/chat endpoints.
+
+    These tests use the authenticated_client fixture which provides:
+    - A test user created in the database
+    - Database session dependency properly overridden
+    - User authentication dependency properly overridden
+
+    Tests marked with # Requires database require the test database to be running:
+    docker compose -f docker-compose.test.yml up -d
+    """
 
     @pytest.fixture
     def client(self) -> TestClient:
-        """Create a test client."""
+        """Create a basic test client (no auth/db overrides)."""
         return TestClient(app)
 
     @pytest.fixture
     def mock_user(self) -> User:
-        """Create a mock user."""
+        """Create a mock user for tests that don't need database."""
         return create_mock_user()
 
-    # POST /api/v1/chat
-    def test_chat_not_implemented(self, client, mock_user):
-        """Test sending a chat message returns not implemented."""
-        app.dependency_overrides[get_current_user] = lambda: mock_user
-        try:
-            response = client.post(
-                "/api/v1/chat",
-                json={"message": "Hello, how are you?"},
-                headers={"Authorization": "Bearer test-token"},
-            )
-            # Currently returns 501 (not yet implemented)
-            assert response.status_code == 501
-            data = response.json()
-            assert "not yet implemented" in data["detail"].lower()
-        finally:
-            app.dependency_overrides.clear()
-
+    # POST /api/v1/chat - validation tests (no DB needed)
     def test_chat_missing_message(self, client, mock_user):
-        """Test chat without message field."""
+        """Test chat without message field returns 422."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
@@ -231,7 +224,7 @@ class TestChatEndpoints:
             app.dependency_overrides.clear()
 
     def test_chat_unauthorized(self, client):
-        """Test chat without authentication."""
+        """Test chat without authentication returns 401."""
         app.dependency_overrides[get_current_user] = create_auth_error
         try:
             response = client.post(
@@ -242,24 +235,23 @@ class TestChatEndpoints:
         finally:
             app.dependency_overrides.clear()
 
-    # GET /api/v1/chat/conversations
-    def test_list_conversations_empty(self, client, mock_user):
-        """Test listing conversations returns empty list."""
-        app.dependency_overrides[get_current_user] = lambda: mock_user
-        try:
-            response = client.get(
-                "/api/v1/chat/conversations",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 200
-            data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 0
-        finally:
-            app.dependency_overrides.clear()
+    # GET /api/v1/chat/conversations - tests with database
+    # Requires database
+    def test_list_conversations_empty(self, authenticated_client):
+        """Test listing conversations returns empty list for new user."""
+        response = authenticated_client.get(
+            "/api/v1/chat/conversations",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        assert "total" in data
+        assert data["total"] == 0
+        assert data["items"] == []
 
     def test_list_conversations_unauthorized(self, client):
-        """Test listing conversations without authentication."""
+        """Test listing conversations without authentication returns 401."""
         app.dependency_overrides[get_current_user] = create_auth_error
         try:
             response = client.get("/api/v1/chat/conversations")
@@ -268,21 +260,18 @@ class TestChatEndpoints:
             app.dependency_overrides.clear()
 
     # GET /api/v1/chat/conversations/{conversation_id}
-    def test_get_conversation_not_found(self, client, mock_user):
-        """Test getting non-existent conversation."""
+    # Requires database
+    def test_get_conversation_not_found(self, authenticated_client):
+        """Test getting non-existent conversation returns 404."""
         conversation_id = uuid4()
-        app.dependency_overrides[get_current_user] = lambda: mock_user
-        try:
-            response = client.get(
-                f"/api/v1/chat/conversations/{conversation_id}",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 404
-        finally:
-            app.dependency_overrides.clear()
+        response = authenticated_client.get(
+            f"/api/v1/chat/conversations/{conversation_id}",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        assert response.status_code == 404
 
     def test_get_conversation_invalid_uuid(self, client, mock_user):
-        """Test getting conversation with invalid UUID."""
+        """Test getting conversation with invalid UUID returns 422."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.get(
@@ -294,18 +283,15 @@ class TestChatEndpoints:
             app.dependency_overrides.clear()
 
     # DELETE /api/v1/chat/conversations/{conversation_id}
-    def test_delete_conversation_not_implemented(self, client, mock_user):
-        """Test deleting conversation returns not implemented."""
+    # Requires database
+    def test_delete_conversation_not_found(self, authenticated_client):
+        """Test deleting non-existent conversation returns 404."""
         conversation_id = uuid4()
-        app.dependency_overrides[get_current_user] = lambda: mock_user
-        try:
-            response = client.delete(
-                f"/api/v1/chat/conversations/{conversation_id}",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 501
-        finally:
-            app.dependency_overrides.clear()
+        response = authenticated_client.delete(
+            f"/api/v1/chat/conversations/{conversation_id}",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        assert response.status_code == 404
 
 
 class TestOnboardingEndpoints:

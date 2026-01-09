@@ -4,7 +4,7 @@ Defines schemas for capturing user's reasoning patterns and communication
 profiles as part of the Cognitive Memory layer.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import ConfigDict, Field
 from typing import Optional, List
 from datetime import datetime
 from backend.memory.schemas.base import CanonicalRecord, RefLink
@@ -49,8 +49,7 @@ class ReasoningPatternRecord(CanonicalRecord):
         description="Evidence supporting this reasoning pattern"
     )
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class CommunicationProfileRecord(CanonicalRecord):
@@ -94,5 +93,4 @@ class CommunicationProfileRecord(CanonicalRecord):
         description="Evidence supporting this communication profile"
     )
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)

@@ -1,7 +1,8 @@
 """FastAPI application entry point."""
 
-import os
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import AsyncGenerator
 
 import structlog
 from fastapi import FastAPI, Request
@@ -38,6 +39,20 @@ structlog.configure(
 logger = structlog.get_logger()
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Application lifespan context manager for startup/shutdown events."""
+    settings = get_settings()
+    logger.info(
+        "Starting Continuum",
+        app_name=settings.app_name,
+        environment=settings.app_env,
+        debug=settings.debug,
+    )
+    yield
+    logger.info("Shutting down Continuum")
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
@@ -49,6 +64,7 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
         openapi_url="/openapi.json" if settings.debug else None,
+        lifespan=lifespan,
     )
 
     # Add security middleware (order matters - LIFO)
@@ -91,21 +107,6 @@ def create_app() -> FastAPI:
     async def health_check() -> dict:
         """Health check endpoint."""
         return {"status": "healthy", "app": settings.app_name}
-
-    @app.on_event("startup")
-    async def startup_event() -> None:
-        """Run on application startup."""
-        logger.info(
-            "Starting Continuum",
-            app_name=settings.app_name,
-            environment=settings.app_env,
-            debug=settings.debug,
-        )
-
-    @app.on_event("shutdown")
-    async def shutdown_event() -> None:
-        """Run on application shutdown."""
-        logger.info("Shutting down Continuum")
 
     # Serve static frontend files in production (must be last due to catch-all route)
     static_dir = Path(__file__).parent.parent / "dist" / "public"

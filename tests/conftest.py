@@ -1,5 +1,6 @@
 """Pytest configuration and fixtures."""
 
+from datetime import datetime, timezone
 from typing import AsyncGenerator
 from uuid import uuid4
 
@@ -10,8 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.config import Settings
 from backend.db.models.base import Base
+from backend.db.models.user import User
+from backend.db.session import get_db_session
+from backend.dependencies import get_current_user
 from backend.main import app
 from backend.middleware.rate_limit import limiter
+
+
+# Test database URL - use port 5433 for Docker test container
+TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"
 
 
 # Disable rate limiting for all tests
@@ -23,9 +31,6 @@ def disable_rate_limiting():
     yield
     # Re-enable after test (optional, since tests are isolated)
     limiter.enabled = True
-
-# Test database URL - use port 5433 for Docker test container
-TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"
 
 
 # Test settings override
@@ -46,30 +51,89 @@ def settings() -> Settings:
     )
 
 
-# Test database session
-@pytest_asyncio.fixture
-async def db_session(settings: Settings) -> AsyncGenerator[AsyncSession, None]:
-    """Create a test database session."""
-    engine = create_async_engine(settings.database_url, echo=False)
+# Store engine/session per test for proper isolation
+_current_engine = None
+_current_session_factory = None
 
-    # Create all tables
+
+@pytest_asyncio.fixture(scope="function")
+async def db_session() -> AsyncGenerator[AsyncSession, None]:
+    """Create a test database session with proper table setup/teardown."""
+    global _current_engine, _current_session_factory
+
+    # Create fresh engine for each test
+    engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+    _current_engine = engine
+
+    # Drop all tables first, then create fresh - ensures clean slate
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
-    # Create session
-    async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    async with async_session() as session:
+    # Create session factory
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    _current_session_factory = session_factory
+
+    async with session_factory() as session:
         yield session
+        await session.rollback()
 
-    # Drop all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-
+    # Cleanup
     await engine.dispose()
+    _current_engine = None
+    _current_session_factory = None
 
 
-# Test client
+@pytest_asyncio.fixture(scope="function")
+async def test_user(db_session: AsyncSession) -> User:
+    """Create a test user in the database."""
+    user = User(
+        id=uuid4(),
+        email="test@example.com",
+        display_name="Test User",
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+async def get_test_db_session() -> AsyncGenerator[AsyncSession, None]:
+    """Dependency override for get_db_session in tests."""
+    global _current_session_factory
+    if _current_session_factory is None:
+        raise RuntimeError("Test database not initialized. Use authenticated_client fixture.")
+    async with _current_session_factory() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
+@pytest.fixture
+def authenticated_client(test_user: User) -> TestClient:
+    """
+    Create a test client with authenticated user and test database.
+
+    This fixture properly overrides both the user authentication
+    and database session dependencies.
+    """
+    # Override dependencies
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_db_session] = get_test_db_session
+
+    client = TestClient(app)
+    yield client
+
+    # Clean up overrides
+    app.dependency_overrides.clear()
+
+
+# Basic test client (no overrides)
 @pytest.fixture
 def client() -> TestClient:
     """Create a test client for the FastAPI app."""

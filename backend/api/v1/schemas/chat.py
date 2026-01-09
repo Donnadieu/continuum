@@ -1,10 +1,10 @@
 """Chat-related Pydantic schemas."""
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api.v1.schemas.entities import EntityBrief
 
@@ -45,8 +45,23 @@ class ChatResponse(BaseModel):
     confidence_score: float = Field(..., ge=0, le=1, description="Overall confidence")
 
 
+class StreamChunk(BaseModel):
+    """A single chunk in a streaming response."""
+
+    token: str = Field(..., description="The token or text chunk")
+    done: bool = Field(False, description="Whether this is the final chunk")
+    entities: Optional[List[Dict[str, Any]]] = Field(
+        None, description="Entities mentioned (only in final chunk)"
+    )
+    confidence: Optional[float] = Field(
+        None, ge=0, le=1, description="Overall confidence (only in final chunk)"
+    )
+
+
 class MessageResponse(BaseModel):
     """A single message in a conversation."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     role: str = Field(..., description="user or assistant")
@@ -55,12 +70,11 @@ class MessageResponse(BaseModel):
     entity_ids: List[UUID] = Field(default_factory=list)
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class ConversationResponse(BaseModel):
     """A conversation with message history."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     title: Optional[str] = None
@@ -68,5 +82,13 @@ class ConversationResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+
+class ConversationListResponse(BaseModel):
+    """Paginated list of conversations."""
+
+    items: List[ConversationResponse] = Field(
+        default_factory=list, description="List of conversations"
+    )
+    total: int = Field(..., description="Total number of conversations")
+    page: int = Field(..., description="Current page number (1-indexed)")
+    page_size: int = Field(..., description="Number of items per page")
