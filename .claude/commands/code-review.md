@@ -169,25 +169,9 @@ fi
 echo "SUCCESS:$diff_file:$review_file"
 ```
 
-### 1. Load Project Standards and Discover Context
+### 1. Load Project Standards
 
-Before launching agents, gather project context:
-
-1. **Core Documentation**:
-   - Read `CLAUDE.md` if it exists at project root
-
-2. **Skills Discovery** (graceful fallback if not present):
-   - Check if `.claude/skills/` directory exists
-   - If present, read `SKILL.md` files for relevant domains (backend, frontend)
-   - These define project-specific patterns and conventions
-
-3. **Agents Discovery** (graceful fallback if not present):
-   - Check if `.claude/agents/` directory exists
-   - If present, read agent definitions so sub-agents know what specialized
-     agents are available to spawn if needed
-
-If skills/agents directories don't exist, proceed without them - the review
-will still work.
+Read `CLAUDE.md` for project-wide code style and testing preferences.
 
 ### 2. Launch Parallel Specialized Agents
 
@@ -248,14 +232,7 @@ Task:
        - Consistent code style per project config
 
     ## Output Format
-    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
-    For each issue, include:
-    - File path and line number
-    - The problematic code snippet (3-5 lines with context)
-    - What's wrong and why it matters
-    - Suggested fix (with code if applicable)
-
-    Also include positive findings (what's done well) and a summary of issue counts.
+    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW) for each file and a summary of issue counts.
 ```
 
 #### Agent 2: Backend Infrastructure Agent
@@ -294,14 +271,7 @@ Task:
     7. **Tests**: Coverage, test quality, proper mocking, factory usage (FactoryBot)
 
     ## Output Format
-    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
-    For each issue, include:
-    - File path and line number
-    - The problematic code snippet (3-5 lines with context)
-    - What's wrong and why it matters
-    - Suggested fix (with code if applicable)
-
-    Also include positive findings (what's done well) and a summary of issue counts.
+    Return a structured report with severity levels for each area and a summary.
 ```
 
 #### Agent 3: Frontend Agent
@@ -342,14 +312,7 @@ Task:
     8. **Accessibility**: Proper ARIA attributes, keyboard navigation, semantic HTML
 
     ## Output Format
-    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
-    For each issue, include:
-    - File path and line number
-    - The problematic code snippet (3-5 lines with context)
-    - What's wrong and why it matters
-    - Suggested fix (with code if applicable)
-
-    Also include positive findings (what's done well) and a summary of issue counts.
+    Return a structured report with severity levels for each area and a summary.
 ```
 
 #### Agent 4: Architecture Agent
@@ -382,225 +345,160 @@ Task:
     7. **Scalability Concerns**: Will this work at scale? Bottlenecks?
 
     ## Output Format
-    Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW).
-    For each architectural issue, include:
-    - Affected files/components
-    - What's the concern and why it matters
-    - Suggested approach to address it
-
-    Also include:
+    Return a structured report with:
     - Data flow diagram (text-based)
     - State machine analysis (if applicable)
     - List of race conditions with risk levels
     - Security assessment
-    - Positive findings (good architectural decisions)
-    - Summary of issue counts
+    - Recommendations prioritized by importance
 ```
 
 ### 3. Wait for All Agents to Complete
 
 Use TaskOutput to retrieve results from all 4 agents. Wait for each to complete.
 
-### 4. Launch Formatter Agent
+### 4. Orchestrate Findings into Final Review
 
-After all 4 analysis agents complete, launch a **Formatter Agent** to transform
-the raw findings into a polished, Socratic code review.
+After all agents complete, compile their findings into a comprehensive review:
 
-```yaml
-Task:
-  description: "Format code review findings with Socratic tone"
-  subagent_type: "general-purpose"
-  prompt: |
-    You are a code review formatter. Your job is to take raw findings from
-    4 analysis agents and format them into a polished, Socratic code review.
+```markdown
+# Code Review: [Feature Name]
 
-    ## Input - Raw Findings from Analysis Agents
+## Comprehensive Review by Parallel Agent Analysis
 
-    ### Backend API Agent Findings:
-    {agent1_output}
+This review was conducted by 4 specialized agents:
 
-    ### Backend Infrastructure Agent Findings:
-    {agent2_output}
+- **Backend API/Controllers Agent**: Rails controllers, Grape API endpoints,
+  entities
+- **Backend Infrastructure Agent**: Models, jobs, actors, migrations, CI/CD
+- **Frontend Agent**: React/TypeScript components, hooks, state management
+- **Architecture Agent**: System design, data flow, race conditions
 
-    ### Frontend Agent Findings:
-    {agent3_output}
+---
 
-    ### Architecture Agent Findings:
-    {agent4_output}
+## Executive Summary
 
-    ## Your Task
+| Category      | Critical | High  | Medium | Low   |
+| ------------- | -------- | ----- | ------ | ----- |
+| Backend API   | X        | X     | X      | X     |
+| Backend Infra | X        | X     | X      | X     |
+| Frontend      | X        | X     | X      | X     |
+| Architecture  | X        | X     | X      | X     |
+| **Total**     | **X**    | **X** | **X**  | **X** |
 
-    1. **Preserve ALL issues** - Do not drop any findings. Every issue from
-       every agent must appear in the final review.
+---
 
-    2. **Re-categorize severity**:
-       - CRITICAL + HIGH → **🚫 BLOCKING** (must fix before merge)
-       - MEDIUM → **⚠️ NON-BLOCKING** (should address or create TODO)
-       - LOW → **💡 SUGGESTIONS** (nice to have)
+## 🚫 CRITICAL Issues (Must Fix Before Merge)
 
-    3. **For each issue**, format with:
-       - Clear title
-       - File location with line number: `file:line`
-       - Code snippet showing the problem (use the snippets from agents)
-       - Socratic question (e.g., "Could we consider...?", "What would happen if...?")
-       - Context explaining why it matters
-       - Suggested fix with actual code
+[Consolidate all CRITICAL findings from all agents]
 
-    4. **Add these sections**:
-       - Executive summary table (Blocking/Non-Blocking/Suggestions by category)
-       - "✅ What I Really Liked" (consolidate positive findings from all agents)
-       - "❓ Questions for Discussion" (product/business questions that arose)
-       - Architecture diagrams (from Architecture agent)
-       - Summary checklists with file locations
+---
 
-    ## Output Format
+## ⚠️ HIGH Priority Issues
 
-    Use this exact structure:
+[Consolidate all HIGH findings]
 
-    ```markdown
-    # Code Review: [Feature Name]
+---
 
-    ## Overview
-    [Empathetic summary - acknowledge good work first, then provide context]
+## ⚠️ MEDIUM Priority Issues
 
-    ---
+[Consolidate all MEDIUM findings]
 
-    ## Executive Summary
+---
 
-    | Category      | Blocking | Non-Blocking | Suggestions |
-    | ------------- | -------- | ------------ | ----------- |
-    | Backend API   | X        | X            | X           |
-    | Backend Infra | X        | X            | X           |
-    | Frontend      | X        | X            | X           |
-    | Architecture  | X        | X            | X           |
-    | **Total**     | **X**    | **X**        | **X**       |
+## 💡 Suggestions (LOW Priority)
 
-    ---
+[Consolidate suggestions]
 
-    ## 🚫 Blocking Issues
+---
 
-    ### 1. [Issue Title]
-    **Location**: `file:line`
+## ✅ What's Good
 
-    **Current Code**:
-    ```[language]
-    // the problematic code
-    ```
+[Consolidate positive findings from all agents]
 
-    **Question**: [Socratic question]
+---
 
-    **Context**: [Why this matters]
+## Architecture Diagram
 
-    **Suggested Fix**:
-    ```[language]
-    // the fix
-    ```
+[Include any diagrams from Architecture agent]
 
-    ---
+---
 
-    ## ⚠️ Non-Blocking Issues
-    [Same format as blocking]
+## Summary Checklists
 
-    ---
+### Must Fix Before Merge
 
-    ## 💡 Suggestions
-    [Same format, can be more concise]
+- [ ] Issue 1
+- [ ] Issue 2
 
-    ---
+### Should Fix
 
-    ## ✅ What I Really Liked
-    [Specific examples of good patterns, clean code, thoughtful design]
+- [ ] Issue 1
+- [ ] Issue 2
 
-    ---
+### Nice to Have
 
-    ## ❓ Questions for Discussion
-    [Product/business questions that arose during review]
-
-    ---
-
-    ## Architecture Diagram
-    [Include diagrams from Architecture agent]
-
-    ---
-
-    ## Summary
-
-    **Must Address Before Merge:**
-    - [ ] Issue 1 (`file:line`)
-    - [ ] Issue 2 (`file:line`)
-
-    **Should Address (or create TODO):**
-    - [ ] Issue 1
-    - [ ] Issue 2
-
-    **Nice to Have:**
-    - [ ] Suggestion 1
-    - [ ] Suggestion 2
-    ```
-
-    Remember: Your job is to FORMAT, not to filter. Include ALL issues from
-    ALL agents. The analysis agents did the hard work of finding issues -
-    you're making them presentable and actionable.
+- [ ] Issue 1
+- [ ] Issue 2
 ```
 
 ### 5. Write Review Output
 
-Write the Formatter Agent's output to the review file:
+Write the orchestrated review to the review file:
 
 ```yaml
 Write:
   file_path: "{review_file}"
-  content: "{formatter_agent_output}"
+  content: "{orchestrated_review}"
 ```
 
 ### 6. Inform User
 
 ```
-✅ Code review complete!
+✅ Comprehensive parallel-agent code review complete!
 
 📄 Diff saved to: {diff_file}
 📄 Review saved to: {review_file}
 
 ## Results Summary
 
-| Category      | Blocking | Non-Blocking | Suggestions |
-|---------------|----------|--------------|-------------|
-| Backend API   | X        | X            | X           |
-| Backend Infra | X        | X            | X           |
-| Frontend      | X        | X            | X           |
-| Architecture  | X        | X            | X           |
-| **Total**     | **X**    | **X**        | **X**       |
+| Category | Critical | High | Medium | Low |
+|----------|----------|------|--------|-----|
+| Backend API | X | X | X | X |
+| Backend Infra | X | X | X | X |
+| Frontend | X | X | X | X |
+| Architecture | X | X | X | X |
+| **Total** | **X** | **X** | **X** | **X** |
 
-## Top Blocking Issues
-1. [Issue 1] - `file:line`
-2. [Issue 2] - `file:line`
-3. [Issue 3] - `file:line`
+## Top Critical Issues
+1. [Issue 1]
+2. [Issue 2]
+3. [Issue 3]
 
 Next steps:
 1. Review the detailed feedback in {review_file}
-2. Address BLOCKING issues before requesting PR approval
-3. Consider NON-BLOCKING issues (or create TODOs)
-4. Discuss questions with your team
+2. Address critical issues before requesting PR approval
+3. Consider high/medium priority issues
+4. Discuss architectural concerns with your team
 ```
 
 ## Tips
 
-- **Parallel execution**: All 4 analysis agents run simultaneously
-- **Deep analysis**: Each agent focuses on a specific domain
-- **Architecture review**: Catches systemic issues that line-by-line review misses
-- **Formatter Agent**: Transforms raw findings into Socratic, actionable review
-- **No issue loss**: Formatter preserves ALL findings from analysis agents
+- **Parallel execution**: All 4 agents run simultaneously, reducing total review
+  time
+- **Deep analysis**: Each agent focuses on a specific domain, enabling thorough
+  review
+- **Architecture review**: Catches systemic issues that line-by-line review
+  misses
 - **Rebase strategy**: Uses `git rebase` to keep clean linear history with main
-- **Incremental file naming**: Automatically creates `-diff-1.txt`, `-diff-2.txt`
-- **Dynamic discovery**: Loads project skills and agents if available
+- **Incremental file naming**: Automatically creates `-diff-1.txt`,
+  `-diff-2.txt`, etc. to avoid overwriting previous reviews
 
 ## Agent Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    Code Review Orchestrator                  │
-├─────────────────────────────────────────────────────────────┤
-│  Step 1: Discover skills/agents (graceful fallback)         │
 ├─────────────┬─────────────┬─────────────┬──────────────────┤
 │  Backend    │  Backend    │  Frontend   │   Architecture   │
 │  API Agent  │  Infra      │  Agent      │   Agent          │
@@ -615,22 +513,10 @@ Next steps:
 │             │ - Mailers   │ - Utils     │                  │
 └─────────────┴─────────────┴─────────────┴──────────────────┘
                               │
-                              │ (Raw findings: CRITICAL/HIGH/MEDIUM/LOW)
                               ▼
                     ┌─────────────────┐
-                    │ Formatter Agent │
-                    │ - Re-categorize │
-                    │ - Socratic tone │
-                    │ - Code snippets │
-                    │ - Suggested fix │
-                    └─────────────────┘
-                              │
-                              │ (Formatted: BLOCKING/NON-BLOCKING/SUGGESTIONS)
-                              ▼
-                    ┌─────────────────┐
+                    │  Orchestrated   │
                     │  Final Review   │
-                    │  (Socratic +    │
-                    │   Empathetic)   │
                     └─────────────────┘
 ```
 
@@ -638,18 +524,16 @@ Next steps:
 
 This command provides a principal engineer-level review using:
 
-- **Parallel specialized agents**: 4 analysis agents with domain expertise run
-  simultaneously to find ALL issues
-- **Formatter Agent**: Transforms raw findings into polished Socratic review
-  without losing any issues
+- **Parallel specialized agents**: 4 agents with domain expertise run
+  simultaneously
 - **Deep analysis**: Each agent thoroughly reviews its domain (not surface-level
   scanning)
 - **Architecture review**: Dedicated agent for systemic issues, race conditions,
   and design
 - **Comprehensive coverage**: Rails backend, React frontend, and architecture
-- **Socratic method**: Questions like "Could we consider...?" instead of demands
-- **Empathetic tone**: Acknowledges good work before providing constructive feedback
-- **Prioritized findings**: BLOCKING → NON-BLOCKING → SUGGESTIONS
+- **Socratic method**: Collaborative, question-based feedback
+- **Prioritized findings**: Issues categorized by severity for actionable
+  results
 
-The two-stage approach (analysis → formatting) catches significantly more issues
-than single-pass review while producing polished, actionable output.
+The parallel approach catches significantly more issues than single-pass review,
+especially architectural and cross-cutting concerns.
