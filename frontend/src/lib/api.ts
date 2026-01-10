@@ -145,6 +145,12 @@ export const integrationsApi = {
     }),
 };
 
+// Sync API
+export const syncApi = {
+  getProgress: () =>
+    apiRequest<import('@/types').SyncProgress>('/sync/progress'),
+};
+
 // Prompts API
 export const promptsApi = {
   list: (params?: { promptType?: string; limit?: number }) => {
@@ -191,5 +197,6 @@ export const api = {
   chat: chatApi,
   onboarding: onboardingApi,
   integrations: integrationsApi,
+  sync: syncApi,
   prompts: promptsApi,
 };

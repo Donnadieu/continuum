@@ -244,3 +244,12 @@ export interface ApplyAnswerResponse {
   message: string;
   prompt: Prompt;
 }
+
+// Sync progress types
+export interface SyncProgress {
+  allComplete: boolean;
+  sourcesPending: number;
+  sourcesSyncing: number;
+  sourcesCompleted: number;
+  sourcesError: number;
+}
