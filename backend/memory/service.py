@@ -357,6 +357,56 @@ class MemoryService:
             model_class=RelationshipRecord,
         )
 
+    async def list_relationships(
+        self,
+        user_id: UUID,
+    ) -> list[RelationshipRecord]:
+        """List all relationship records for a user.
+
+        Args:
+            user_id: Owner user ID
+
+        Returns:
+            List of RelationshipRecord objects
+        """
+        memory_ids = await self.storage.list_memories(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_RELATIONSHIP,
+        )
+
+        relationships: list[RelationshipRecord] = []
+        for memory_id in memory_ids:
+            relationship = await self.storage.read_memory(
+                user_id=user_id,
+                memory_type=MEMORY_TYPE_RELATIONSHIP,
+                memory_id=memory_id,
+                model_class=RelationshipRecord,
+            )
+            if relationship:
+                relationships.append(relationship)
+
+        return relationships
+
+    async def get_relationships_for_person(
+        self,
+        user_id: UUID,
+        person_id: str,
+    ) -> list[RelationshipRecord]:
+        """Get all relationships for a specific person.
+
+        Args:
+            user_id: Owner user ID
+            person_id: URN or UUID of the person
+
+        Returns:
+            List of RelationshipRecord objects where person_ref matches
+        """
+        all_relationships = await self.list_relationships(user_id)
+        return [
+            rel for rel in all_relationships
+            if rel.person_ref.id == person_id
+        ]
+
     # =========================================================================
     # Evidence Operations
     # =========================================================================

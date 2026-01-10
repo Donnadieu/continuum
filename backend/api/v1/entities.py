@@ -1,6 +1,10 @@
-"""Entity management endpoints."""
+"""Entity management endpoints.
 
-from typing import Annotated, List, Optional
+Provides REST API for managing entities (people, organizations, places)
+using MemoryService backed by Supabase Storage.
+"""
+
+from typing import Annotated
 from uuid import UUID
 
 import structlog
@@ -8,23 +12,127 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.entities import (
+    EntityAliasResponse,
     EntityListResponse,
     EntityResponse,
     RelationshipResponse,
 )
 from backend.api.v1.schemas.evidence import EvidenceLinkResponse
 from backend.db.models.user import User
-from backend.dependencies import get_current_user
+from backend.dependencies import get_current_user, get_memory_service
+from backend.memory.schemas.base import create_urn, extract_id_from_urn
+from backend.memory.service import MemoryService
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 
+def _extract_uuid_from_id(id_str: str) -> UUID:
+    """Extract UUID from a URN or raw UUID string."""
+    result = extract_id_from_urn(id_str)
+    if result:
+        _, _, record_id = result
+        return UUID(record_id)
+    return UUID(id_str)
+
+
+def _person_to_entity_response(
+    person,
+    relationships: list | None = None,
+) -> EntityResponse:
+    """Convert PersonRecord to EntityResponse."""
+    # Extract UUID from the person URN
+    person_uuid = _extract_uuid_from_id(person.id)
+
+    # Build alias responses from the person's aliases and emails
+    aliases = []
+    for alias in person.aliases:
+        aliases.append(
+            EntityAliasResponse(
+                id=person_uuid,  # Use person's UUID for alias
+                alias_type="name",
+                alias_value=alias,
+                source_artifact_id=None,
+            )
+        )
+    for email in person.emails:
+        aliases.append(
+            EntityAliasResponse(
+                id=person_uuid,
+                alias_type="email",
+                alias_value=email,
+                source_artifact_id=None,
+            )
+        )
+    for phone in person.phones:
+        aliases.append(
+            EntityAliasResponse(
+                id=person_uuid,
+                alias_type="phone",
+                alias_value=phone,
+                source_artifact_id=None,
+            )
+        )
+
+    # Convert relationships if provided
+    relationship_responses = []
+    if relationships:
+        for rel in relationships:
+            rel_uuid = _extract_uuid_from_id(rel.id)
+            person_ref_uuid = _extract_uuid_from_id(rel.person_ref.id)
+            relationship_responses.append(
+                RelationshipResponse(
+                    id=rel_uuid,
+                    from_entity_id=person_uuid,  # The user (self)
+                    to_entity_id=person_ref_uuid,
+                    from_entity_name=None,  # User's name not available here
+                    to_entity_name=person.canonical_name,
+                    relationship_type=rel.relationship_type.value,
+                    strength=rel.relationship_strength,
+                    confidence_score=rel.confidence,
+                    is_inferred=not rel.is_verified,
+                    inference_reason=None,
+                    valid_from=rel.first_interaction_date,
+                    valid_until=None,
+                    created_at=rel.created_at,
+                    updated_at=rel.updated_at,
+                )
+            )
+
+    # Build attributes dict from person fields
+    attributes = {}
+    if person.current_company:
+        attributes["current_company"] = person.current_company
+    if person.current_title:
+        attributes["current_title"] = person.current_title
+    if person.source_type and person.source_type != "unknown":
+        attributes["source_type"] = person.source_type
+    if person.interaction_count > 1:
+        attributes["interaction_count"] = person.interaction_count
+    if person.first_seen_at:
+        attributes["first_seen_at"] = person.first_seen_at.isoformat()
+    if person.last_seen_at:
+        attributes["last_seen_at"] = person.last_seen_at.isoformat()
+
+    return EntityResponse(
+        id=person_uuid,
+        entity_type="person",
+        canonical_name=person.canonical_name,
+        attributes=attributes,
+        confidence_score=person.confidence,
+        aliases=aliases,
+        relationships=relationship_responses,
+        created_at=person.created_at,
+        updated_at=person.updated_at,
+    )
+
+
 @router.get("", response_model=EntityListResponse)
 async def list_entities(
     current_user: Annotated[User, Depends(get_current_user)],
-    entity_type: Optional[str] = Query(None, description="Filter by type: person, organization, place"),
-    search: Optional[str] = Query(None, description="Search by name or alias"),
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+    entity_type: str | None = Query(None, description="Filter by type: person, organization, place"),
+    search: str | None = Query(None, description="Search by name or alias"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> EntityListResponse:
@@ -32,15 +140,48 @@ async def list_entities(
     List all entities for the current user.
 
     Entities are people, organizations, and places extracted from the user's
-    data sources.
+    data sources. Currently only 'person' type is supported.
     """
-    # TODO: Implement with database query
-    total = 0
+    logger.info("list_entities", user_id=str(current_user.id), entity_type=entity_type, search=search)
+
+    # Currently only person entities are supported
+    if entity_type and entity_type != "person":
+        # Return empty list for unsupported entity types
+        return EntityListResponse(
+            items=[],
+            pagination=PaginationMetadata(
+                total=0,
+                page=page,
+                page_size=page_size,
+                total_pages=1,
+                has_more=False,
+            ),
+        )
+
+    # Get persons based on search or list all
+    if search:
+        persons = await memory_service.query_persons_by_name(current_user.id, search)
+    else:
+        persons = await memory_service.list_persons(current_user.id)
+
+    # Calculate pagination
+    total = len(persons)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     has_more = page < total_pages
 
+    # Apply pagination
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    paginated_persons = persons[start_idx:end_idx]
+
+    # Convert to response format
+    items = [
+        _person_to_entity_response(person)
+        for person in paginated_persons
+    ]
+
     return EntityListResponse(
-        items=[],
+        items=items,
         pagination=PaginationMetadata(
             total=total,
             page=page,
@@ -55,48 +196,166 @@ async def list_entities(
 async def get_entity(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
 ) -> EntityResponse:
     """
     Get detailed information about a specific entity.
 
     Includes aliases and relationships.
     """
-    # TODO: Implement entity retrieval
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="Entity not found",
+    logger.info("get_entity", user_id=str(current_user.id), entity_id=str(entity_id))
+
+    # Build URN for the person
+    person_urn = create_urn("person", str(current_user.id), str(entity_id))
+
+    # Try to get from storage
+    person = await memory_service.get_person(current_user.id, person_urn)
+
+    if person is None:
+        # Also try with raw UUID in case the URN format differs
+        person = await memory_service.get_person(current_user.id, str(entity_id))
+
+    if person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entity not found",
+        )
+
+    # Get relationships for this person
+    relationships = await memory_service.get_relationships_for_person(
+        current_user.id, person.id
     )
 
+    return _person_to_entity_response(person, relationships)
 
-@router.get("/{entity_id}/evidence", response_model=List[EvidenceLinkResponse])
+
+@router.get("/{entity_id}/evidence", response_model=list[EvidenceLinkResponse])
 async def get_entity_evidence(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    claim_field: Optional[str] = Query(None, description="Filter by specific field"),
-) -> List[EvidenceLinkResponse]:
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+    claim_field: str | None = Query(None, description="Filter by specific field"),
+) -> list[EvidenceLinkResponse]:
     """
     Get all evidence supporting claims about an entity.
 
     This shows exactly why we know what we know about this entity.
     """
-    # TODO: Implement evidence retrieval
-    return []
+    logger.info("get_entity_evidence", user_id=str(current_user.id), entity_id=str(entity_id))
+
+    # Build URN for the person
+    person_urn = create_urn("person", str(current_user.id), str(entity_id))
+
+    # Get the person to check evidence refs
+    person = await memory_service.get_person(current_user.id, person_urn)
+    if person is None:
+        person = await memory_service.get_person(current_user.id, str(entity_id))
+
+    if person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entity not found",
+        )
+
+    # Get evidence records from person's evidence_refs
+    evidence_responses = []
+    for evidence_ref in person.evidence_refs:
+        evidence = await memory_service.get_evidence(current_user.id, evidence_ref.id)
+        if evidence:
+            evidence_uuid = _extract_uuid_from_id(evidence.id)
+            # Create a simplified evidence link response
+            # Note: EvidenceRecord doesn't have extraction_method field,
+            # so we use default and the ref's confidence if available
+            evidence_responses.append(
+                EvidenceLinkResponse(
+                    id=evidence_uuid,
+                    claim_type="entity_attribute",
+                    claim_id=entity_id,
+                    claim_field=claim_field,
+                    source_artifact_id=evidence_uuid,  # Use evidence ID as artifact ref
+                    source_artifact_type=evidence.source_type,
+                    source_artifact_date=evidence.occurred_at,
+                    extraction_method="direct",  # Default extraction method
+                    extraction_prompt=None,
+                    extracted_text=evidence.extracted_text or "",
+                    confidence_score=evidence_ref.confidence or 0.5,
+                    created_at=evidence.created_at,
+                )
+            )
+
+    return evidence_responses
 
 
-@router.get("/{entity_id}/relationships", response_model=List[RelationshipResponse])
+@router.get("/{entity_id}/relationships", response_model=list[RelationshipResponse])
 async def get_entity_relationships(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    relationship_type: Optional[str] = Query(None, description="Filter by type"),
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+    relationship_type: str | None = Query(None, description="Filter by type"),
     include_inferred: bool = Query(True, description="Include inferred relationships"),
-) -> List[RelationshipResponse]:
+) -> list[RelationshipResponse]:
     """
     Get all relationships for an entity.
 
     Shows connections to other entities with confidence scores.
     """
-    # TODO: Implement relationship retrieval
-    return []
+    logger.info("get_entity_relationships", user_id=str(current_user.id), entity_id=str(entity_id))
+
+    # Build URN for the person
+    person_urn = create_urn("person", str(current_user.id), str(entity_id))
+
+    # Verify entity exists
+    person = await memory_service.get_person(current_user.id, person_urn)
+    if person is None:
+        person = await memory_service.get_person(current_user.id, str(entity_id))
+
+    if person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entity not found",
+        )
+
+    # Get relationships for this person
+    relationships = await memory_service.get_relationships_for_person(
+        current_user.id, person.id
+    )
+
+    # Filter by type if specified
+    if relationship_type:
+        relationships = [
+            r for r in relationships
+            if r.relationship_type.value == relationship_type
+        ]
+
+    # Filter out inferred if not requested
+    if not include_inferred:
+        relationships = [r for r in relationships if r.is_verified]
+
+    # Convert to response format
+    responses = []
+    for rel in relationships:
+        rel_uuid = _extract_uuid_from_id(rel.id)
+        person_ref_uuid = _extract_uuid_from_id(rel.person_ref.id)
+        responses.append(
+            RelationshipResponse(
+                id=rel_uuid,
+                from_entity_id=entity_id,
+                to_entity_id=person_ref_uuid,
+                from_entity_name=None,
+                to_entity_name=person.canonical_name,
+                relationship_type=rel.relationship_type.value,
+                strength=rel.relationship_strength,
+                confidence_score=rel.confidence,
+                is_inferred=not rel.is_verified,
+                inference_reason=None,
+                valid_from=rel.first_interaction_date,
+                valid_until=None,
+                created_at=rel.created_at,
+                updated_at=rel.updated_at,
+            )
+        )
+
+    return responses
 
 
 @router.post("/{entity_id}/merges")
@@ -111,12 +370,7 @@ async def merge_entities(
     Use this when two entities represent the same real-world person/org.
     The entity specified by merge_with will be merged into entity_id.
     """
-    # TODO: Implement entity merging
-    # 1. Verify user owns both entities
-    # 2. Merge aliases
-    # 3. Update relationships to point to canonical entity
-    # 4. Update evidence links
-    # 5. Mark merged entity as merged
+    # TODO: Implement entity merging with MemoryService
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Entity merging not yet implemented",
@@ -127,16 +381,15 @@ async def merge_entities(
 async def update_entity(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    canonical_name: Optional[str] = None,
-    entity_type: Optional[str] = None,
+    canonical_name: str | None = None,
+    entity_type: str | None = None,
 ) -> EntityResponse:
     """
     Manually update an entity.
 
     Use this to correct automatically extracted information.
     """
-    # TODO: Implement entity update
-    # Note: Should create an evidence link showing this was a manual correction
+    # TODO: Implement entity update with MemoryService
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Entity update not yet implemented",

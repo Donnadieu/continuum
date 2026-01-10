@@ -1,17 +1,17 @@
 """FastAPI dependency injection providers."""
 
-from typing import Annotated, AsyncGenerator
+from typing import Annotated
 
 import structlog
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
-from supabase import create_client, Client
 
-from backend.config import get_settings, Settings
-from backend.db.session import get_db_session
-from backend.db.models.user import User
+from backend.config import Settings, get_settings
 from backend.core.exceptions import AuthenticationError
+from backend.db.models.user import User
+from backend.db.session import get_db_session
+from supabase import Client, create_client
 
 logger = structlog.get_logger()
 
@@ -81,7 +81,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from e
     except Exception as e:
         logger.error("Authentication error", error=str(e), error_type=type(e).__name__)
         import traceback
@@ -90,7 +90,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication failed",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from e
 
 
 async def get_current_user_optional(
@@ -109,3 +109,14 @@ async def get_current_user_optional(
         return await get_current_user(credentials, db, settings)
     except HTTPException:
         return None
+
+
+def get_memory_service():
+    """Get the MemoryService instance.
+
+    Returns a MemoryService with Storage service. Neo4j graph service
+    is optional and must be configured separately if needed.
+    """
+    from backend.memory.service import get_memory_service as _get_memory_service
+
+    return _get_memory_service()
