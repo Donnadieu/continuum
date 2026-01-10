@@ -12,6 +12,7 @@ from backend.memory.schemas import (
     VerificationStatus,
 )
 from backend.memory.coordinator import MemoryCoordinator, get_memory_coordinator
+from backend.memory.service import MemoryService, get_memory_service
 
 __all__ = [
     "SCHEMA_CONTEXT",
@@ -25,4 +26,6 @@ __all__ = [
     "VerificationStatus",
     "MemoryCoordinator",
     "get_memory_coordinator",
+    "MemoryService",
+    "get_memory_service",
 ]
