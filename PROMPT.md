@@ -102,7 +102,7 @@
 - [x] Index on `(user_id, conversation_type)` for efficient queries
 - [x] SQLAlchemy Conversation model updated
 - [x] Onboarding chat creates conversations with type "onboarding" (via US-006)
-- [x] `uv run pytest` passes (857 tests passing)
+- [x] `uv run pytest` passes (869 tests passing)
 
 **Status**: COMPLETED
 
