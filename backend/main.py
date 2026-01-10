@@ -71,6 +71,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 run_immediately=False,
             )
 
+            # Schedule 24-hour periodic sync for all users
+            scheduler.schedule_daily(
+                "sync.all_users",
+                run_immediately=False,
+                stale_hours=24,
+            )
+
             # Store scheduler in app state for API access
             app.state.scheduler = scheduler
             app.state.worker = worker
