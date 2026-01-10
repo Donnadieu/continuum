@@ -33,60 +33,85 @@ if [ -n "$PRD_INPUT" ]; then
     exit 1
   fi
 
-  # Record prd.json timestamp before conversion (if exists)
-  OLD_MTIME=""
-  if [ -f "$PRD_FILE" ]; then
-    # Linux uses -c, macOS uses -f
-    OLD_MTIME=$(stat -c %Y "$PRD_FILE" 2>/dev/null || stat -f %m "$PRD_FILE" 2>/dev/null)
-  fi
-
-  # Run Claude to convert PRD - it will write prd.json directly
+  # Run Claude to convert PRD - capture JSON output directly
   PRD_CONTENT=$(cat "$PRD_INPUT")
   PROMPT_CONTENT=$(cat "$CONVERT_PROMPT")
 
-  echo -e "${PROMPT_CONTENT}\n\n---\n\n# PRD Content:\n\n${PRD_CONTENT}" | \
-    claude --dangerously-skip-permissions --print > /dev/null 2>&1
+  # Build the conversion prompt - ask for raw JSON output only
+  FULL_PROMPT="You are converting a PRD to JSON format. Output ONLY valid JSON, no markdown code fences, no explanation.
 
-  # Check if prd.json was created/updated
-  if [ -f "$PRD_FILE" ]; then
-    # Linux uses -c, macOS uses -f
-    NEW_MTIME=$(stat -c %Y "$PRD_FILE" 2>/dev/null || stat -f %m "$PRD_FILE" 2>/dev/null)
-    if [ "$NEW_MTIME" != "$OLD_MTIME" ] || [ -z "$OLD_MTIME" ]; then
-      # Validate JSON - try jq first, fall back to python
-      if command -v jq > /dev/null 2>&1; then
-        if jq '.' "$PRD_FILE" > /dev/null 2>&1; then
-          echo "✅ PRD converted to prd.json"
-          STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
-          echo "   $STORY_COUNT user stories created"
-        else
-          echo "❌ prd.json is not valid JSON"
-          exit 1
-        fi
-      elif command -v python3 > /dev/null 2>&1; then
-        if python3 -c "import json; json.load(open('$PRD_FILE'))" 2>/dev/null; then
-          echo "✅ PRD converted to prd.json"
-          STORY_COUNT=$(python3 -c "import json; print(len(json.load(open('$PRD_FILE'))['userStories']))")
-          echo "   $STORY_COUNT user stories created"
-        else
-          echo "❌ prd.json is not valid JSON"
-          exit 1
-        fi
+${PROMPT_CONTENT}
+
+---
+
+# PRD Content:
+
+${PRD_CONTENT}
+
+---
+
+OUTPUT ONLY THE JSON. No \`\`\`json fences. No explanation. Just the raw JSON object starting with { and ending with }."
+
+  # Capture Claude's output
+  JSON_OUTPUT=$(echo "$FULL_PROMPT" | claude --dangerously-skip-permissions --print 2>/dev/null) || true
+
+  # Extract JSON from output (in case there's any wrapper text)
+  if command -v python3 > /dev/null 2>&1; then
+    CLEANED_JSON=$(python3 -c "
+import sys
+import re
+text = sys.stdin.read()
+# Remove markdown code fences if present
+text = re.sub(r'\`\`\`json\s*', '', text)
+text = re.sub(r'\`\`\`\s*', '', text)
+# Find JSON object
+match = re.search(r'\{.*\}', text, re.DOTALL)
+if match:
+    print(match.group(0))
+" <<< "$JSON_OUTPUT")
+  else
+    # Fallback: strip code fences and extract JSON
+    CLEANED_JSON=$(echo "$JSON_OUTPUT" | sed 's/```json//g' | sed 's/```//g' | tr -d '\n' | grep -o '{.*}')
+  fi
+
+  # Write to prd.json if we got valid output
+  if [ -n "$CLEANED_JSON" ]; then
+    echo "$CLEANED_JSON" > "$PRD_FILE"
+  fi
+
+  # Validate the result
+  if [ -f "$PRD_FILE" ] && [ -s "$PRD_FILE" ]; then
+    if command -v jq > /dev/null 2>&1; then
+      if jq '.' "$PRD_FILE" > /dev/null 2>&1; then
+        jq '.' "$PRD_FILE" > "$PRD_FILE.tmp" && mv "$PRD_FILE.tmp" "$PRD_FILE"
+        echo "✅ PRD converted to prd.json"
+        STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
+        echo "   $STORY_COUNT user stories created"
       else
-        # No validator available, just check file exists and has content
-        if [ -s "$PRD_FILE" ] && grep -q '"userStories"' "$PRD_FILE"; then
-          echo "✅ PRD converted to prd.json"
-          echo "   (install jq for story count)"
-        else
-          echo "❌ prd.json appears invalid"
-          exit 1
-        fi
+        echo "❌ prd.json is not valid JSON"
+        exit 1
+      fi
+    elif command -v python3 > /dev/null 2>&1; then
+      if python3 -c "import json; json.load(open('$PRD_FILE'))" 2>/dev/null; then
+        echo "✅ PRD converted to prd.json"
+        STORY_COUNT=$(python3 -c "import json; print(len(json.load(open('$PRD_FILE'))['userStories']))")
+        echo "   $STORY_COUNT user stories created"
+      else
+        echo "❌ prd.json is not valid JSON"
+        exit 1
       fi
     else
-      echo "❌ Claude did not update prd.json"
-      exit 1
+      if grep -q '"userStories"' "$PRD_FILE"; then
+        echo "✅ PRD converted to prd.json"
+        echo "   (install jq for story count)"
+      else
+        echo "❌ prd.json appears invalid"
+        exit 1
+      fi
     fi
   else
-    echo "❌ Claude did not create prd.json"
+    echo "❌ Claude did not produce valid JSON output"
+    echo "   Check if claude CLI is working: echo 'hello' | claude --print"
     exit 1
   fi
 fi
