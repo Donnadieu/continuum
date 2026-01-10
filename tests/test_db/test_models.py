@@ -2,6 +2,10 @@
 
 These tests require PostgreSQL running (docker-compose.test.yml).
 Run: docker compose -f docker-compose.test.yml up -d
+
+Note: Entity, EntityAlias, Relationship, Event, RawArtifact, and Embedding
+models were removed as part of Technical Spec v3 migration. Entity and
+relationship data is now stored in Supabase Storage as canonical JSON records.
 """
 
 import asyncio
@@ -15,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 from backend.db.models.user import User
-from backend.db.models.entity import Entity, EntityAlias
-from backend.db.models.relationship import Relationship
+from backend.db.models.data_source import DataSource
+from backend.db.models.conversation import Conversation, Message
 
 # Test database URL - matches docker-compose.test.yml
 TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/continuum_test"
@@ -71,50 +75,47 @@ class TestModelSchema:
         assert "created_at" in columns
         assert "updated_at" in columns
 
-    def test_entity_has_required_columns(self):
-        """Test Entity model has expected columns."""
-        columns = [col.name for col in Entity.__table__.columns]
+    def test_data_source_has_required_columns(self):
+        """Test DataSource model has expected columns."""
+        columns = [col.name for col in DataSource.__table__.columns]
         assert "id" in columns
         assert "user_id" in columns
-        assert "entity_type" in columns
-        assert "canonical_name" in columns
-        assert "confidence_score" in columns
+        assert "source_type" in columns
+        assert "credentials_encrypted" in columns
+        assert "sync_status" in columns
 
-    def test_entity_alias_has_required_columns(self):
-        """Test EntityAlias model has expected columns."""
-        columns = [col.name for col in EntityAlias.__table__.columns]
-        assert "id" in columns
-        assert "entity_id" in columns
-        assert "alias_type" in columns
-        assert "alias_value" in columns
-
-    def test_relationship_has_required_columns(self):
-        """Test Relationship model has expected columns."""
-        columns = [col.name for col in Relationship.__table__.columns]
+    def test_conversation_has_required_columns(self):
+        """Test Conversation model has expected columns."""
+        columns = [col.name for col in Conversation.__table__.columns]
         assert "id" in columns
         assert "user_id" in columns
-        assert "from_entity_id" in columns
-        assert "to_entity_id" in columns
-        assert "relationship_type" in columns
-        assert "confidence_score" in columns
+        assert "title" in columns
+        assert "created_at" in columns
+
+    def test_message_has_required_columns(self):
+        """Test Message model has expected columns."""
+        columns = [col.name for col in Message.__table__.columns]
+        assert "id" in columns
+        assert "conversation_id" in columns
+        assert "role" in columns
+        assert "content" in columns
 
     def test_user_has_uuid_primary_key(self):
         """Test User model uses UUID as primary key."""
         pk_columns = [col.name for col in User.__mapper__.primary_key]
         assert "id" in pk_columns
 
-    def test_entity_has_user_foreign_key(self):
-        """Test Entity model has foreign key to User."""
+    def test_data_source_has_user_foreign_key(self):
+        """Test DataSource model has foreign key to User."""
         fk_columns = [
             fk.target_fullname
-            for col in Entity.__table__.columns
+            for col in DataSource.__table__.columns
             for fk in col.foreign_keys
         ]
         assert "users.id" in fk_columns
 
 
 # Database integration tests - require PostgreSQL
-# Database integration test
 @pytest.mark.asyncio
 class TestUserModel:
     """Test User model with database."""
@@ -124,7 +125,6 @@ class TestUserModel:
         user = User(
             id=uuid4(),
             email="test@example.com",
-            display_name="Test User",
         )
         session.add(user)
         await session.commit()
@@ -150,101 +150,81 @@ class TestUserModel:
 
 # Database integration test
 @pytest.mark.asyncio
-class TestEntityModel:
-    """Test Entity model with database."""
+class TestDataSourceModel:
+    """Test DataSource model with database."""
 
-    async def test_create_entity(self, session: AsyncSession):
-        """Test creating an entity."""
+    async def test_create_data_source(self, session: AsyncSession):
+        """Test creating a data source."""
         # First create a user
-        user = User(id=uuid4(), email="entity_test@example.com")
+        user = User(id=uuid4(), email="datasource_test@example.com")
         session.add(user)
         await session.commit()
 
-        # Create entity
-        entity = Entity(
+        # Create data source (credentials_encrypted is optional bytes)
+        data_source = DataSource(
             id=uuid4(),
             user_id=user.id,
-            entity_type="person",
-            canonical_name="John Doe",
-            confidence_score=0.9,
+            source_type="google_gmail",
         )
-        session.add(entity)
+        session.add(data_source)
         await session.commit()
-        await session.refresh(entity)
+        await session.refresh(data_source)
 
-        assert entity.id is not None
-        assert entity.entity_type == "person"
-        assert entity.canonical_name == "John Doe"
-
-    async def test_entity_with_alias(self, session: AsyncSession):
-        """Test entity with alias."""
-        user = User(id=uuid4(), email="alias_test@example.com")
-        session.add(user)
-        await session.commit()
-
-        entity = Entity(
-            id=uuid4(),
-            user_id=user.id,
-            entity_type="person",
-            canonical_name="Jane Smith",
-        )
-        session.add(entity)
-        await session.commit()
-
-        alias = EntityAlias(
-            id=uuid4(),
-            entity_id=entity.id,
-            alias_type="nickname",
-            alias_value="Janie",
-        )
-        session.add(alias)
-        await session.commit()
-        await session.refresh(alias)
-
-        assert alias.entity_id == entity.id
+        assert data_source.id is not None
+        assert data_source.source_type == "google_gmail"
+        assert data_source.sync_status == "pending"  # default status
 
 
 # Database integration test
 @pytest.mark.asyncio
-class TestRelationshipModel:
-    """Test Relationship model with database."""
+class TestConversationModel:
+    """Test Conversation model with database."""
 
-    async def test_create_relationship(self, session: AsyncSession):
-        """Test creating a relationship between entities."""
-        user = User(id=uuid4(), email="rel_test@example.com")
+    async def test_create_conversation(self, session: AsyncSession):
+        """Test creating a conversation."""
+        user = User(id=uuid4(), email="conv_test@example.com")
         session.add(user)
         await session.commit()
 
-        entity1 = Entity(
+        conversation = Conversation(
             id=uuid4(),
             user_id=user.id,
-            entity_type="person",
-            canonical_name="Person A",
+            title="Test Conversation",
         )
-        entity2 = Entity(
-            id=uuid4(),
-            user_id=user.id,
-            entity_type="person",
-            canonical_name="Person B",
-        )
-        session.add_all([entity1, entity2])
+        session.add(conversation)
+        await session.commit()
+        await session.refresh(conversation)
+
+        assert conversation.id is not None
+        assert conversation.title == "Test Conversation"
+
+    async def test_create_message(self, session: AsyncSession):
+        """Test creating a message in a conversation."""
+        user = User(id=uuid4(), email="msg_test@example.com")
+        session.add(user)
         await session.commit()
 
-        relationship = Relationship(
+        conversation = Conversation(
             id=uuid4(),
             user_id=user.id,
-            from_entity_id=entity1.id,
-            to_entity_id=entity2.id,
-            relationship_type="knows",
-            confidence_score=0.8,
+            title="Message Test",
         )
-        session.add(relationship)
+        session.add(conversation)
         await session.commit()
-        await session.refresh(relationship)
 
-        assert relationship.from_entity_id == entity1.id
-        assert relationship.to_entity_id == entity2.id
-        assert relationship.relationship_type == "knows"
+        message = Message(
+            id=uuid4(),
+            conversation_id=conversation.id,
+            role="user",
+            content="Hello, world!",
+        )
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+
+        assert message.id is not None
+        assert message.role == "user"
+        assert message.content == "Hello, world!"
 
 
 # Database integration test
