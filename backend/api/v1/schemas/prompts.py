@@ -4,17 +4,33 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class PromptOption(BaseModel):
+def to_camel(string: str) -> str:
+    """Convert snake_case to camelCase."""
+    components = string.split("_")
+    return components[0] + "".join(x.title() for x in components[1:])
+
+
+class CamelCaseModel(BaseModel):
+    """Base model that converts snake_case to camelCase for JSON serialization."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        serialize_by_alias=True,
+    )
+
+
+class PromptOption(CamelCaseModel):
     """Single answer option for a prompt."""
 
     value: str = Field(..., description="Option value to be stored")
     label: str = Field(..., description="Display label for the option")
 
 
-class PromptBase(BaseModel):
+class PromptBase(CamelCaseModel):
     """Base prompt fields."""
 
     prompt_type: str = Field(..., description="Type: relationship, preference, significance, disambiguation, confirmation")
@@ -37,6 +53,8 @@ class PromptCreate(PromptBase):
 class PromptResponse(PromptBase):
     """Schema for a prompt response."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID = Field(..., description="Prompt UUID")
     options: Optional[List[PromptOption]] = Field(None, description="Answer options")
     allow_custom: bool = Field(..., description="Allow custom free-form answers")
@@ -50,31 +68,28 @@ class PromptResponse(PromptBase):
     created_at: datetime = Field(..., description="Creation timestamp")
     updated_at: datetime = Field(..., description="Last update timestamp")
 
-    class Config:
-        from_attributes = True
 
-
-class PromptListResponse(BaseModel):
+class PromptListResponse(CamelCaseModel):
     """Schema for listing prompts."""
 
     items: List[PromptResponse] = Field(..., description="List of prompts")
     total: int = Field(..., ge=0, description="Total count of matching prompts")
 
 
-class PromptRespondRequest(BaseModel):
+class PromptRespondRequest(CamelCaseModel):
     """Schema for responding to a prompt."""
 
     answer: str = Field(..., min_length=1, description="Selected answer value")
     custom_input: Optional[str] = Field(None, max_length=1000, description="Custom input if 'other' selected")
 
 
-class PromptSkipRequest(BaseModel):
+class PromptSkipRequest(CamelCaseModel):
     """Schema for skipping a prompt."""
 
     show_after_hours: int = Field(24, ge=1, le=168, description="Hours until prompt shows again (1-168)")
 
 
-class PromptStats(BaseModel):
+class PromptStats(CamelCaseModel):
     """Schema for prompt statistics."""
 
     total_pending: int = Field(..., ge=0, description="Pending prompts count")
@@ -84,20 +99,20 @@ class PromptStats(BaseModel):
     by_type: dict = Field(..., description="Pending counts by prompt type")
 
 
-class GeneratePromptsRequest(BaseModel):
+class GeneratePromptsRequest(CamelCaseModel):
     """Schema for triggering prompt generation."""
 
     max_prompts: int = Field(20, ge=1, le=100, description="Maximum prompts to generate")
 
 
-class GeneratePromptsResponse(BaseModel):
+class GeneratePromptsResponse(CamelCaseModel):
     """Schema for prompt generation response."""
 
     prompts_created: int = Field(..., ge=0, description="Number of prompts created")
     message: str = Field(..., description="Status message")
 
 
-class ApplyAnswerResponse(BaseModel):
+class ApplyAnswerResponse(CamelCaseModel):
     """Schema for answer application response."""
 
     success: bool = Field(..., description="Whether the answer was applied")

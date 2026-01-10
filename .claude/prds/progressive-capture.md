@@ -1,7 +1,7 @@
 ---
 name: progressive-capture
 description: Progressive capture system for user-driven memory refinement through intelligent prompts
-status: backlog
+status: complete
 created: 2026-01-09T05:44:14Z
 ---
 
@@ -16,6 +16,7 @@ Implement a progressive capture system that enables Continuum to learn from user
 ### What problem are we solving?
 
 After initial data ingestion (email, calendar, etc.), Continuum extracts entities and relationships with varying confidence levels. Many extracted facts are uncertain:
+
 - Relationship types between people are often inferred but not confirmed
 - Episode significance is unknown without user context
 - Duplicate entities may exist (same person, different names)
@@ -40,15 +41,19 @@ A professional who has connected their email and calendar to Continuum and wants
 ### User Journeys
 
 **Journey 1: Relationship Clarification**
+
 > "I see Continuum extracted 'John Smith' from my emails, but it doesn't know he's my manager. When I answer the prompt 'How would you describe your relationship with John Smith?', the system should remember this permanently."
 
 **Journey 2: Entity Confirmation**
+
 > "Continuum found someone named 'Sarah' in my calendar. I've never heard of this person - maybe it was a typo or someone else's meeting. I should be able to dismiss this entity."
 
 **Journey 3: Duplicate Resolution**
+
 > "There are two 'Mike Johnson' entries - one from my work email and one from personal. They're the same person and should be merged."
 
 **Journey 4: Episode Significance**
+
 > "Continuum found a meeting from 2 years ago. It asks 'How significant was this event?' I can mark it as 'Major' because it was when I got promoted."
 
 ### Acceptance Criteria
@@ -66,6 +71,7 @@ A professional who has connected their email and calendar to Continuum and wants
 ### Functional Requirements
 
 #### FR1: Prompt Queue System
+
 - Store prompts in Supabase Postgres with user isolation (RLS)
 - Support prompt types: relationship, preference, significance, disambiguation, confirmation
 - Track prompt status: pending, answered, skipped, dismissed, expired
@@ -73,6 +79,7 @@ A professional who has connected their email and calendar to Continuum and wants
 - Expiration and "show after" scheduling for skipped prompts
 
 #### FR2: Confidence Scoring
+
 - Query Neo4j for entities with confidence below threshold (default 0.7)
 - Identify relationships without type classification
 - Find episodes with default significance (0.5)
@@ -80,6 +87,7 @@ A professional who has connected their email and calendar to Continuum and wants
 - Generate appropriate prompts for each low-confidence scenario
 
 #### FR3: Answer Application
+
 - Apply user answers to canonical JSON storage
 - Update Neo4j index with verified information
 - Set confidence to 1.0 for user-verified entities
@@ -87,6 +95,7 @@ A professional who has connected their email and calendar to Continuum and wants
 - Increment version numbers on updates
 
 #### FR4: Prompt UI
+
 - Display prompts in dashboard sidebar
 - Card-based UI with question, options, and context
 - Multiple choice with optional custom input
@@ -97,16 +106,19 @@ A professional who has connected their email and calendar to Continuum and wants
 ### Non-Functional Requirements
 
 #### NFR1: Performance
+
 - Prompt generation should complete in < 2 seconds
 - Answer application should complete in < 500ms
 - Dashboard should load prompts in < 1 second
 
 #### NFR2: Data Consistency
+
 - All corrections must update BOTH storage and Neo4j
 - Use transactions where possible
 - Handle partial failures gracefully
 
 #### NFR3: User Experience
+
 - Prompts should feel conversational, not interrogative
 - Limit to 10 prompts displayed at once
 - Auto-refresh prompt list after actions
@@ -115,36 +127,39 @@ A professional who has connected their email and calendar to Continuum and wants
 
 ### Infrastructure
 
-| Component | Technology |
-|-----------|------------|
-| Prompt Queue | Supabase Postgres (session/metadata table) |
+| Component              | Technology                                        |
+| ---------------------- | ------------------------------------------------- |
+| Prompt Queue           | Supabase Postgres (session/metadata table)        |
 | Corrections Applied To | Supabase Storage (canonical JSON) + Neo4j (index) |
-| Confidence Analysis | Neo4j queries for low-confidence entities |
+| Confidence Analysis    | Neo4j queries for low-confidence entities         |
 
 ### New Files
 
 **Backend:**
+
 - `backend/services/prompt_queue.py` - Prompt queue management
 - `backend/services/confidence.py` - Confidence scoring and prompt generation
 - `backend/api/v1/prompts.py` - REST API endpoints
 
 **Frontend:**
+
 - `frontend/src/components/prompts/PromptCard.tsx` - Single prompt display
 - `frontend/src/components/prompts/PromptQueue.tsx` - Prompt list with mutations
 
 **Database:**
+
 - `supabase/migrations/xxx_create_user_prompts.sql` - Prompt table schema
 
 ### API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/v1/prompts` | List pending prompts |
-| POST | `/api/v1/prompts/{id}/respond` | Submit answer |
-| POST | `/api/v1/prompts/{id}/skip` | Skip for later |
-| POST | `/api/v1/prompts/{id}/dismiss` | Permanently dismiss |
-| GET | `/api/v1/prompts/stats` | Get prompt statistics |
-| POST | `/api/v1/prompts/generate` | Trigger prompt generation |
+| Method | Endpoint                       | Description               |
+| ------ | ------------------------------ | ------------------------- |
+| GET    | `/api/v1/prompts`              | List pending prompts      |
+| POST   | `/api/v1/prompts/{id}/respond` | Submit answer             |
+| POST   | `/api/v1/prompts/{id}/skip`    | Skip for later            |
+| POST   | `/api/v1/prompts/{id}/dismiss` | Permanently dismiss       |
+| GET    | `/api/v1/prompts/stats`        | Get prompt statistics     |
+| POST   | `/api/v1/prompts/generate`     | Trigger prompt generation |
 
 ## Success Criteria
 
@@ -165,16 +180,19 @@ A professional who has connected their email and calendar to Continuum and wants
 ## Constraints & Assumptions
 
 ### Technical Constraints
+
 - Must use existing Supabase Postgres for prompt storage (not separate DB)
 - Must maintain backward compatibility with existing canonical schema
 - Neo4j must remain the source of truth for graph queries
 
 ### Assumptions
+
 - Users will engage with 2-5 prompts per session
 - Low-confidence threshold of 0.7 captures meaningful uncertainty
 - Relationship type options cover 80% of professional relationships
 
 ### Timeline Constraints
+
 - Part of Weeks 9-10 implementation
 - Prerequisites: Weeks 1-8 complete (extraction pipeline, Neo4j indexed)
 
@@ -192,17 +210,20 @@ The following are explicitly NOT part of this PRD:
 ## Dependencies
 
 ### External Dependencies
+
 - Supabase Postgres (prompt storage)
 - Supabase Storage (canonical records)
 - Neo4j (graph index and queries)
 
 ### Internal Dependencies
+
 - `backend/storage/interface.py` - StorageService for canonical updates
 - `backend/graph/service.py` - Neo4jService for graph updates
 - `backend/memory/schemas/base.py` - URN utilities
 - `frontend/src/lib/api.ts` - API client
 
 ### Prerequisite Work
+
 - Week 1-8 complete (extraction pipeline operational)
 - Query interface returning results
 - Neo4j indexed with extracted entities
