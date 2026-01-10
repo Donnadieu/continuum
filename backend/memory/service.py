@@ -464,6 +464,59 @@ class MemoryService:
             model_class=EvidenceRecord,
         )
 
+    async def list_evidence(
+        self,
+        user_id: UUID,
+    ) -> list[EvidenceRecord]:
+        """List all evidence records for a user.
+
+        Args:
+            user_id: Owner user ID
+
+        Returns:
+            List of EvidenceRecord objects
+        """
+        memory_ids = await self.storage.list_memories(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_EVIDENCE,
+        )
+
+        evidence_list: list[EvidenceRecord] = []
+        for memory_id in memory_ids:
+            evidence = await self.storage.read_memory(
+                user_id=user_id,
+                memory_type=MEMORY_TYPE_EVIDENCE,
+                memory_id=memory_id,
+                model_class=EvidenceRecord,
+            )
+            if evidence:
+                evidence_list.append(evidence)
+
+        return evidence_list
+
+    async def get_evidence_for_artifact(
+        self,
+        user_id: UUID,
+        artifact_id: str,
+    ) -> list[EvidenceRecord]:
+        """Get all evidence records derived from a specific artifact.
+
+        Searches evidence records by source_id or raw_data_ref matching
+        the artifact ID.
+
+        Args:
+            user_id: Owner user ID
+            artifact_id: ID of the source artifact
+
+        Returns:
+            List of EvidenceRecord objects from this artifact
+        """
+        all_evidence = await self.list_evidence(user_id)
+        return [
+            ev for ev in all_evidence
+            if ev.source_id == artifact_id or ev.raw_data_ref == artifact_id
+        ]
+
     # =========================================================================
     # Search Operations
     # =========================================================================
