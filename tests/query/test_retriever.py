@@ -2,16 +2,16 @@
 
 Tests cover:
 - Query analysis
-- Evidence retrieval
+- Evidence retrieval (with MemoryService integration)
 - Response generation
 - who_is specialized query
 - Empty results handling
+- Graceful degradation when Neo4j unavailable
 """
 
 import json
-from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -19,10 +19,7 @@ from backend.query.retriever import (
     Citation,
     QueryResult,
     RetrievalOrchestrator,
-    QUERY_UNDERSTANDING_PROMPT,
-    RESPONSE_GENERATION_PROMPT,
 )
-
 
 # ==============================================================================
 # Fixtures
@@ -57,18 +54,31 @@ def mock_storage():
 
 
 @pytest.fixture
+def mock_memory_service():
+    """Create a mock MemoryService."""
+    memory = MagicMock()
+    memory.graph_available = True
+    memory.semantic_search = AsyncMock(return_value=[])
+    memory.list_persons = AsyncMock(return_value=[])
+    memory.get_person = AsyncMock(return_value=None)
+    memory.query_persons_by_name = AsyncMock(return_value=[])
+    return memory
+
+
+@pytest.fixture
 def user_id() -> str:
     """Create a test user ID."""
     return str(uuid4())
 
 
 @pytest.fixture
-def orchestrator(mock_llm, mock_graph, mock_storage):
+def orchestrator(mock_llm, mock_graph, mock_storage, mock_memory_service):
     """Create a RetrievalOrchestrator with mocked dependencies."""
     return RetrievalOrchestrator(
         llm=mock_llm,
         graph=mock_graph,
         storage=mock_storage,
+        memory_service=mock_memory_service,
     )
 
 
@@ -143,17 +153,19 @@ class TestQueryResult:
 class TestRetrievalOrchestratorInit:
     """Tests for RetrievalOrchestrator initialization."""
 
-    def test_init_with_explicit_dependencies(self, mock_llm, mock_graph, mock_storage):
+    def test_init_with_explicit_dependencies(self, mock_llm, mock_graph, mock_storage, mock_memory_service):
         """Test initialization with explicit dependencies."""
         orchestrator = RetrievalOrchestrator(
             llm=mock_llm,
             graph=mock_graph,
             storage=mock_storage,
+            memory_service=mock_memory_service,
         )
 
         assert orchestrator.llm == mock_llm
         assert orchestrator.graph == mock_graph
         assert orchestrator.storage == mock_storage
+        assert orchestrator.memory_service == mock_memory_service
 
     def test_lazy_initialization_llm(self):
         """Test lazy initialization of LLM provider."""
@@ -186,6 +198,28 @@ class TestRetrievalOrchestratorInit:
             _ = orchestrator.graph
 
             mock_neo4j.assert_called_once()
+
+    def test_lazy_initialization_memory_service(self, mock_storage, mock_graph):
+        """Test lazy initialization of memory service."""
+        with patch("backend.query.retriever.get_memory_service") as mock_get_memory:
+            mock_service = MagicMock()
+            mock_get_memory.return_value = mock_service
+
+            orchestrator = RetrievalOrchestrator(
+                storage=mock_storage,
+                graph=mock_graph,
+            )
+
+            # Memory service should not be initialized yet
+            mock_get_memory.assert_not_called()
+
+            # Access memory_service property to trigger lazy init
+            _ = orchestrator.memory_service
+
+            mock_get_memory.assert_called_once_with(
+                storage=mock_storage,
+                graph=mock_graph,
+            )
 
 
 # ==============================================================================
@@ -367,11 +401,12 @@ class TestEvidenceRetrieval:
 
     @pytest.mark.asyncio
     async def test_retrieve_evidence_semantic_search_fallback(
-        self, orchestrator, mock_graph, mock_llm, user_id
+        self, orchestrator, mock_graph, mock_llm, mock_memory_service, user_id
     ):
         """Test semantic search fallback when no direct matches."""
         mock_graph.query.return_value = []
-        mock_graph.semantic_search.return_value = [
+        # Configure memory_service.semantic_search to return results
+        mock_memory_service.semantic_search.return_value = [
             {
                 "id": "entity-semantic",
                 "canonical_name": "Related Entity",
@@ -394,6 +429,7 @@ class TestEvidenceRetrieval:
         semantic_evidence = [e for e in evidence if e.get("type") == "semantic_match"]
         assert len(semantic_evidence) >= 1
         mock_llm.embed.assert_called()
+        mock_memory_service.semantic_search.assert_called()
 
     @pytest.mark.asyncio
     async def test_retrieve_evidence_graph_not_connected(self, orchestrator, mock_graph, user_id):
@@ -759,7 +795,6 @@ class TestWhoIsQuery:
     @pytest.mark.asyncio
     async def test_who_is_with_uuid(self, orchestrator, mock_graph, mock_llm):
         """Test who_is with UUID user_id."""
-        from uuid import UUID
 
         user_uuid = UUID("12345678-1234-5678-1234-567812345678")
 
@@ -971,9 +1006,9 @@ class TestHelperMethods:
         assert results[0]["claim_text"] == "John is the CTO"
 
     @pytest.mark.asyncio
-    async def test_semantic_search(self, orchestrator, mock_graph, mock_llm, user_id):
-        """Test _semantic_search method."""
-        mock_graph.semantic_search.return_value = [
+    async def test_semantic_search(self, orchestrator, mock_memory_service, mock_llm, user_id):
+        """Test _semantic_search method using MemoryService."""
+        mock_memory_service.semantic_search.return_value = [
             {
                 "id": "e1",
                 "canonical_name": "Similar Entity",
@@ -987,12 +1022,34 @@ class TestHelperMethods:
         assert results[0]["name"] == "Similar Entity"
         assert results[0]["score"] == 0.85
         mock_llm.embed.assert_called_with("test query")
+        mock_memory_service.semantic_search.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_semantic_search_failure(self, orchestrator, mock_graph, mock_llm, user_id):
+    async def test_semantic_search_failure(self, orchestrator, mock_memory_service, mock_llm, user_id):
         """Test _semantic_search handles failures gracefully."""
         mock_llm.embed.side_effect = Exception("Embedding failed")
 
         results = await orchestrator._semantic_search(user_id, "test query")
 
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_semantic_search_graceful_degradation(
+        self, mock_llm, mock_storage, user_id
+    ):
+        """Test semantic search returns empty when Neo4j unavailable via MemoryService."""
+        # Create memory service with no graph available
+        mock_memory_no_graph = MagicMock()
+        mock_memory_no_graph.graph_available = False
+        mock_memory_no_graph.semantic_search = AsyncMock(return_value=[])
+
+        orchestrator = RetrievalOrchestrator(
+            llm=mock_llm,
+            storage=mock_storage,
+            memory_service=mock_memory_no_graph,
+        )
+
+        results = await orchestrator._semantic_search(user_id, "test query")
+
+        # Should return empty results (graceful degradation)
         assert results == []

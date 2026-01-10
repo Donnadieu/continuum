@@ -2,7 +2,7 @@
 
 Provides the RetrievalOrchestrator class for:
 - Analyzing user queries to understand intent
-- Retrieving relevant evidence from Neo4j graph
+- Retrieving relevant evidence from Neo4j graph via MemoryService
 - Generating responses with proper citations
 - Specialized queries like "who is X"
 """
@@ -15,6 +15,7 @@ from uuid import UUID
 
 from backend.agents.llm_provider import LLMProvider, get_llm_provider
 from backend.graph.service import Neo4jService
+from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -113,8 +114,8 @@ explain what information is available and what is missing."""
 class RetrievalOrchestrator:
     """Orchestrates query understanding, evidence retrieval, and response generation.
 
-    Uses Neo4j for graph queries, LLM for query analysis and response generation,
-    and storage for accessing detailed memory records.
+    Uses MemoryService for semantic search and memory access, Neo4j for graph queries,
+    and LLM for query analysis and response generation.
     """
 
     def __init__(
@@ -122,6 +123,7 @@ class RetrievalOrchestrator:
         llm: Optional[LLMProvider] = None,
         graph: Optional[Neo4jService] = None,
         storage: Optional[StorageService] = None,
+        memory_service: Optional[MemoryService] = None,
     ):
         """Initialize the retrieval orchestrator.
 
@@ -132,10 +134,14 @@ class RetrievalOrchestrator:
                    If None, initialized lazily on first use.
             storage: Storage service for memory record access.
                      If None, initialized lazily on first use.
+            memory_service: MemoryService for unified memory operations.
+                           If None, initialized lazily on first use.
+                           This is the preferred interface for semantic search.
         """
         self._llm = llm
         self._graph = graph
         self._storage = storage
+        self._memory_service = memory_service
 
     @property
     def llm(self) -> LLMProvider:
@@ -157,6 +163,16 @@ class RetrievalOrchestrator:
         if self._storage is None:
             self._storage = get_storage_service()
         return self._storage
+
+    @property
+    def memory_service(self) -> MemoryService:
+        """Get the memory service, initializing if needed."""
+        if self._memory_service is None:
+            self._memory_service = get_memory_service(
+                storage=self.storage,
+                graph=self.graph,
+            )
+        return self._memory_service
 
     async def query(
         self,
@@ -549,25 +565,26 @@ class RetrievalOrchestrator:
     ) -> List[Dict[str, Any]]:
         """Perform semantic vector search for relevant content.
 
+        Uses MemoryService.semantic_search() which provides graceful
+        degradation when Neo4j is unavailable.
+
         Args:
             user_id: User ID for data isolation
             query: Query text to embed and search
 
         Returns:
-            List of semantically similar evidence
+            List of semantically similar evidence.
+            Returns empty list with logged warning if Neo4j unavailable.
         """
-        if not self.graph or not self.graph.is_connected:
-            return []
-
         try:
             # Generate embedding for the query
             embedding = await self.llm.embed(query)
 
-            # Search for similar entities
-            results = await self.graph.semantic_search(
-                embedding=embedding,
-                user_id=user_id,
-                node_type="Entity",
+            # Use MemoryService for semantic search (handles Neo4j unavailability)
+            user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
+            results = await self.memory_service.semantic_search(
+                user_id=user_uuid,
+                query_embedding=embedding,
                 limit=5,
                 score_threshold=0.6,
             )
