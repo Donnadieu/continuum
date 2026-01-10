@@ -121,6 +121,14 @@ export const onboardingApi = {
     apiRequest<import('@/types').OnboardingCompleteResponse>('/onboarding/completions', {
       method: 'POST',
     }),
+  // Onboarding chat endpoints
+  startChat: () =>
+    apiRequest<import('@/types').OnboardingChatStartResponse>('/onboarding/chat/start'),
+  sendChatMessage: (data: import('@/types').OnboardingChatRequest) =>
+    apiRequest<import('@/types').OnboardingChatResponse>('/onboarding/chat', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };
 
 // Integrations API
