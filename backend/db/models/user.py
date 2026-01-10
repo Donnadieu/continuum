@@ -12,9 +12,7 @@ from backend.db.models.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
     from backend.db.models.data_source import DataSource
-    from backend.db.models.entity import Entity
     from backend.db.models.conversation import Conversation
-    from backend.db.models.raw_artifact import RawArtifact
     from backend.db.models.user_prompt import UserPrompt
 
 
@@ -59,23 +57,15 @@ class User(Base, TimestampMixin):
     )
 
     # Relationships (PostgreSQL-backed only)
+    # Note: entities and raw_artifacts have been moved to Supabase Storage
+    # as part of Technical Spec v3 migration. See backend/memory/ for details.
     data_sources: Mapped[List["DataSource"]] = relationship(
         "DataSource",
         back_populates="user",
         cascade="all, delete-orphan",
     )
-    entities: Mapped[List["Entity"]] = relationship(
-        "Entity",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
     conversations: Mapped[List["Conversation"]] = relationship(
         "Conversation",
-        back_populates="user",
-        cascade="all, delete-orphan",
-    )
-    raw_artifacts: Mapped[List["RawArtifact"]] = relationship(
-        "RawArtifact",
         back_populates="user",
         cascade="all, delete-orphan",
     )

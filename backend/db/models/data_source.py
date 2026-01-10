@@ -1,7 +1,7 @@
 """Data source model for connected integrations."""
 
 from datetime import datetime
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, String, LargeBinary, DateTime, UniqueConstraint
@@ -13,7 +13,6 @@ from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
     from backend.db.models.user import User
-    from backend.db.models.raw_artifact import RawArtifact
 
 
 class DataSource(Base, UUIDMixin, TimestampMixin):
@@ -63,12 +62,9 @@ class DataSource(Base, UUIDMixin, TimestampMixin):
     )
 
     # Relationships
+    # Note: artifacts have been moved to Supabase Storage as part of
+    # Technical Spec v3 migration. See backend/storage/ for details.
     user: Mapped["User"] = relationship("User", back_populates="data_sources")
-    artifacts: Mapped[List["RawArtifact"]] = relationship(
-        "RawArtifact",
-        back_populates="data_source",
-        cascade="all, delete-orphan",
-    )
 
     def __repr__(self) -> str:
         return f"<DataSource {self.source_type} for user {self.user_id}>"
