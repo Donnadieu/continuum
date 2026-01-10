@@ -8,14 +8,17 @@ import {
   ToastViewport,
 } from "@/components/ui/toast"
 
+/** Default duration for toasts without explicit duration (in ms) */
+const DEFAULT_TOAST_DURATION = 1000000
+
 export function Toaster() {
   const { toasts } = useToast()
 
   return (
-    <ToastProvider>
-      {toasts.map(function ({ id, title, description, action, ...props }) {
+    <ToastProvider duration={DEFAULT_TOAST_DURATION}>
+      {toasts.map(function ({ id, title, description, action, duration, ...props }) {
         return (
-          <Toast key={id} {...props}>
+          <Toast key={id} duration={duration} {...props}>
             <div className="grid gap-1">
               {title && <ToastTitle>{title}</ToastTitle>}
               {description && (
