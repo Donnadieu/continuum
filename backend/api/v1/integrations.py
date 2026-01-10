@@ -21,6 +21,7 @@ from backend.integrations.google.auth import (
     get_google_auth_service,
     SCOPE_TO_SOURCE_TYPE,
 )
+from backend.services.background_sync import trigger_background_sync
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -210,6 +211,24 @@ async def google_oauth_callback(
             "Google OAuth completed successfully",
             user_id=str(state_user_id),
             services=services,
+        )
+
+        # Trigger background sync for the newly connected sources
+        # This runs asynchronously and doesn't block the redirect
+        source_types = [
+            SCOPE_TO_SOURCE_TYPE.get(service)
+            for service in services
+            if SCOPE_TO_SOURCE_TYPE.get(service)
+        ]
+        await trigger_background_sync(
+            user_id=state_user_id,
+            source_types=source_types,
+        )
+
+        logger.info(
+            "Background sync triggered after OAuth",
+            user_id=str(state_user_id),
+            source_types=source_types,
         )
 
         # Redirect to frontend
