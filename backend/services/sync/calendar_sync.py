@@ -8,7 +8,7 @@ import structlog
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from backend.api.v1.schemas.sync import CalendarEvent
+from backend.services.sync.models import CalendarEvent
 from backend.storage.interface import StorageService
 
 logger = structlog.get_logger()

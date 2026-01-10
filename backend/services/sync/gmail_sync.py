@@ -7,7 +7,7 @@ import structlog
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from backend.api.v1.schemas.sync import GmailMessage
+from backend.services.sync.models import GmailMessage
 from backend.storage.interface import StorageService
 
 logger = structlog.get_logger()
