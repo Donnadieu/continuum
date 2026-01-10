@@ -1,8 +1,6 @@
 """Tests for Gmail sync service."""
 
 import base64
-import json
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -39,13 +37,22 @@ class TestGmailSyncService:
         return storage
 
     @pytest.fixture
-    def service(self, mock_credentials, user_id, mock_storage):
+    def mock_memory_service(self):
+        """Create a mock memory service."""
+        memory = MagicMock()
+        memory.save_evidence = AsyncMock(return_value="test-evidence-urn")
+        return memory
+
+    @pytest.fixture
+    def service(self, mock_credentials, user_id, mock_storage, mock_memory_service):
         """Create a GmailSyncService with mocked dependencies."""
         with patch("backend.integrations.google.gmail.build") as mock_build:
             mock_gmail = MagicMock()
             mock_build.return_value = mock_gmail
-            
-            svc = GmailSyncService(mock_credentials, user_id, mock_storage)
+
+            svc = GmailSyncService(
+                mock_credentials, user_id, mock_storage, mock_memory_service
+            )
             svc._service = mock_gmail
             return svc
 
@@ -83,25 +90,36 @@ class TestGmailSyncService:
         }
 
     @pytest.mark.asyncio
-    async def test_sync_messages_success(self, service, mock_storage, user_id):
+    async def test_sync_messages_success(
+        self, service, mock_storage, mock_memory_service, user_id
+    ):
         """Test successful message sync."""
         # Setup mock responses
         mock_message = self._create_mock_message()
-        
+
         service._service.users().messages().list().execute.return_value = {
             "messages": [{"id": "msg123", "threadId": "thread123"}]
         }
         service._service.users().messages().get().execute.return_value = mock_message
-        
+
         # Execute sync
         paths = await service.sync_messages(max_results=10)
-        
-        # Verify
+
+        # Verify storage was called
         assert len(paths) == 1
         mock_storage.write_raw_data.assert_called_once()
         call_args = mock_storage.write_raw_data.call_args
         assert call_args[1]["user_id"] == user_id
         assert call_args[1]["data_type"] == "email"
+
+        # Verify EvidenceRecord was created via MemoryService
+        mock_memory_service.save_evidence.assert_called_once()
+        save_call_args = mock_memory_service.save_evidence.call_args
+        assert save_call_args[0][0] == user_id  # user_id
+        evidence = save_call_args[0][1]
+        assert evidence.source_type == "email"
+        assert evidence.source_integration == "gmail"
+        assert evidence.source_id == "msg123"
 
     @pytest.mark.asyncio
     async def test_sync_messages_with_query(self, service):
@@ -411,13 +429,22 @@ class TestGmailSyncServiceJsonLdFormat:
         return storage
 
     @pytest.fixture
-    def service(self, mock_credentials, user_id, mock_storage):
+    def mock_memory_service(self):
+        """Create a mock memory service."""
+        memory = MagicMock()
+        memory.save_evidence = AsyncMock(return_value="test-evidence-urn")
+        return memory
+
+    @pytest.fixture
+    def service(self, mock_credentials, user_id, mock_storage, mock_memory_service):
         """Create a GmailSyncService with mocked dependencies."""
         with patch("backend.integrations.google.gmail.build") as mock_build:
             mock_gmail = MagicMock()
             mock_build.return_value = mock_gmail
 
-            svc = GmailSyncService(mock_credentials, user_id, mock_storage)
+            svc = GmailSyncService(
+                mock_credentials, user_id, mock_storage, mock_memory_service
+            )
             svc._service = mock_gmail
             return svc
 

@@ -1,12 +1,12 @@
 """Google Calendar sync service.
 
 Provides calendar event synchronization from Google Calendar to canonical JSON storage.
-Events are stored in JSON-LD format with provenance tracking.
+Events are stored in JSON-LD format with provenance tracking, and EpisodeRecords
+are created via MemoryService for indexing in Neo4j.
 """
 
-import json
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -15,6 +15,13 @@ from googleapiclient.discovery import build
 
 from backend.config import Settings, get_settings
 from backend.memory.schemas.base import SCHEMA_CONTEXT, create_urn
+from backend.memory.schemas.episode import (
+    EpisodeRecord,
+    EventType,
+    LocationType,
+    Significance,
+)
+from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
 logger = structlog.get_logger()
@@ -24,14 +31,15 @@ class CalendarSyncService:
     """Service for syncing Google Calendar events to canonical storage.
 
     Fetches calendar events from Google Calendar API and stores them as
-    JSON-LD formatted files in canonical storage. Each event is stored
-    as a separate JSON file with full provenance tracking.
+    JSON-LD formatted files in canonical storage. Creates EpisodeRecords
+    via MemoryService for indexing in Neo4j.
     """
 
     def __init__(
         self,
-        storage_service: Optional[StorageService] = None,
-        settings: Optional[Settings] = None,
+        storage_service: StorageService | None = None,
+        settings: Settings | None = None,
+        memory_service: MemoryService | None = None,
     ):
         """Initialize the Calendar sync service.
 
@@ -39,9 +47,12 @@ class CalendarSyncService:
             storage_service: Storage service for writing canonical JSON files.
                 If not provided, uses the configured storage service.
             settings: Application settings. If not provided, uses default settings.
+            memory_service: Optional MemoryService for creating EpisodeRecords.
+                           If not provided, creates default instance.
         """
         self._storage = storage_service or get_storage_service()
         self._settings = settings or get_settings()
+        self._memory_service = memory_service or get_memory_service(storage=self._storage)
 
     def _build_calendar_service(self, credentials: Credentials):
         """Build the Google Calendar API service.
@@ -70,10 +81,10 @@ class CalendarSyncService:
 
     def _convert_to_jsonld(
         self,
-        event: Dict[str, Any],
+        event: dict[str, Any],
         user_id: UUID,
         calendar_id: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Convert a Google Calendar event to JSON-LD format.
 
         Args:
@@ -97,8 +108,8 @@ class CalendarSyncService:
                 "calendar_id": calendar_id,
                 "event_id": event_id,
             },
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
             # Preserve original Google Calendar data
             "raw_data": event,
             # Extract key fields for easy access
@@ -122,10 +133,10 @@ class CalendarSyncService:
     async def _store_event(
         self,
         user_id: UUID,
-        event: Dict[str, Any],
+        event: dict[str, Any],
         calendar_id: str,
     ) -> str:
-        """Store a calendar event as JSON in canonical storage.
+        """Store a calendar event as JSON and create EpisodeRecord.
 
         Args:
             user_id: The user's UUID.
@@ -136,7 +147,6 @@ class CalendarSyncService:
             The storage path where the event was written.
         """
         event_id = event.get("id", "")
-        path = self._build_raw_path(user_id, event_id)
 
         # Convert to JSON-LD format
         jsonld_event = self._convert_to_jsonld(event, user_id, calendar_id)
@@ -149,24 +159,111 @@ class CalendarSyncService:
             data=jsonld_event,
         )
 
+        # Parse event times
+        occurred_at = self._parse_event_time(event.get("start"))
+        ended_at = self._parse_event_time(event.get("end"))
+
+        # Determine location type
+        location = event.get("location")
+        location_type = LocationType.UNKNOWN
+        if event.get("hangoutLink") or event.get("conferenceData"):
+            location_type = LocationType.VIRTUAL
+        elif location:
+            location_type = LocationType.PHYSICAL
+
+        # Extract participant names from attendees
+        participant_names = self._extract_participant_names(event.get("attendees", []))
+
+        # Create EpisodeRecord via MemoryService (indexes in Neo4j if available)
+        episode = EpisodeRecord.create(
+            user_id=str(user_id),
+            summary=event.get("summary", "Untitled Event"),
+            event_type=EventType.MEETING,
+            occurred_at=occurred_at,
+            ended_at=ended_at,
+            location=location,
+            location_type=location_type,
+            participant_names=participant_names,
+            significance=Significance.MINOR,
+            confidence=0.8,  # Calendar events have high confidence
+            source_type="calendar",
+            source_id=event_id,
+            notes=event.get("description"),
+        )
+
+        await self._memory_service.save_episode(user_id, episode)
+
         logger.debug(
-            "Stored calendar event",
+            "Stored calendar event and created episode",
             user_id=str(user_id),
             event_id=event_id,
             path=path,
+            episode_id=episode.id,
         )
 
         return path
+
+    def _parse_event_time(self, time_data: dict[str, Any] | None) -> datetime | None:
+        """Parse Google Calendar event time to datetime.
+
+        Args:
+            time_data: Time data from Google Calendar (dateTime or date).
+
+        Returns:
+            Parsed datetime or None if parsing fails.
+        """
+        if not time_data:
+            return None
+
+        # Try dateTime first (for timed events)
+        date_time_str = time_data.get("dateTime")
+        if date_time_str:
+            try:
+                # Handle ISO format with timezone
+                return datetime.fromisoformat(date_time_str.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+
+        # Try date (for all-day events)
+        date_str = time_data.get("date")
+        if date_str:
+            try:
+                return datetime.strptime(date_str, "%Y-%m-%d").replace(
+                    tzinfo=UTC
+                )
+            except ValueError:
+                pass
+
+        return None
+
+    def _extract_participant_names(
+        self, attendees: list[dict[str, Any]]
+    ) -> list[str]:
+        """Extract participant names from attendees list.
+
+        Args:
+            attendees: List of attendee objects from Google Calendar.
+
+        Returns:
+            List of participant names.
+        """
+        names: list[str] = []
+        for attendee in attendees:
+            # Prefer displayName, fall back to email
+            name = attendee.get("displayName") or attendee.get("email")
+            if name:
+                names.append(name)
+        return names
 
     async def sync_events(
         self,
         user_id: UUID,
         credentials: Credentials,
         calendar_id: str = "primary",
-        time_min: Optional[datetime] = None,
-        time_max: Optional[datetime] = None,
+        time_min: datetime | None = None,
+        time_max: datetime | None = None,
         max_results: int = 100,
-    ) -> List[str]:
+    ) -> list[str]:
         """Fetch and store calendar events from a specific calendar.
 
         Args:
@@ -181,10 +278,10 @@ class CalendarSyncService:
             List of storage paths where events were written.
         """
         service = self._build_calendar_service(credentials)
-        stored_paths: List[str] = []
+        stored_paths: list[str] = []
 
         # Build request parameters
-        request_params: Dict[str, Any] = {
+        request_params: dict[str, Any] = {
             "calendarId": calendar_id,
             "maxResults": max_results,
             "singleEvents": True,  # Expand recurring events
@@ -235,10 +332,10 @@ class CalendarSyncService:
         self,
         user_id: UUID,
         credentials: Credentials,
-        time_min: Optional[datetime] = None,
-        time_max: Optional[datetime] = None,
+        time_min: datetime | None = None,
+        time_max: datetime | None = None,
         max_results_per_calendar: int = 100,
-    ) -> Dict[str, List[str]]:
+    ) -> dict[str, list[str]]:
         """Sync events from all accessible calendars for a user.
 
         Args:
@@ -252,7 +349,7 @@ class CalendarSyncService:
             Dictionary mapping calendar IDs to lists of stored paths.
         """
         service = self._build_calendar_service(credentials)
-        results: Dict[str, List[str]] = {}
+        results: dict[str, list[str]] = {}
 
         logger.info(
             "Starting full calendar sync",
@@ -309,14 +406,16 @@ class CalendarSyncService:
 
 
 def get_calendar_sync_service(
-    storage_service: Optional[StorageService] = None,
-    settings: Optional[Settings] = None,
+    storage_service: StorageService | None = None,
+    settings: Settings | None = None,
+    memory_service: MemoryService | None = None,
 ) -> CalendarSyncService:
     """Factory function to create CalendarSyncService.
 
     Args:
         storage_service: Optional storage service override.
         settings: Optional settings override.
+        memory_service: Optional MemoryService for creating EpisodeRecords.
 
     Returns:
         Configured CalendarSyncService instance.
@@ -324,4 +423,5 @@ def get_calendar_sync_service(
     return CalendarSyncService(
         storage_service=storage_service,
         settings=settings,
+        memory_service=memory_service,
     )

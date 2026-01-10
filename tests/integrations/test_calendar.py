@@ -21,6 +21,14 @@ def mock_storage_service():
 
 
 @pytest.fixture
+def mock_memory_service():
+    """Create a mock memory service."""
+    memory = MagicMock()
+    memory.save_episode = AsyncMock(return_value="test-episode-urn")
+    return memory
+
+
+@pytest.fixture
 def mock_credentials():
     """Create mock Google OAuth credentials."""
     creds = MagicMock()
@@ -92,26 +100,34 @@ class TestCalendarSyncService:
         """Test service initialization with default dependencies."""
         with patch("backend.integrations.google.calendar.get_storage_service") as mock_get_storage:
             with patch("backend.integrations.google.calendar.get_settings") as mock_get_settings:
-                mock_storage = MagicMock()
-                mock_settings = MagicMock()
-                mock_get_storage.return_value = mock_storage
-                mock_get_settings.return_value = mock_settings
+                with patch("backend.integrations.google.calendar.get_memory_service") as mock_get_mem:
+                    mock_storage = MagicMock()
+                    mock_settings = MagicMock()
+                    mock_memory = MagicMock()
+                    mock_get_storage.return_value = mock_storage
+                    mock_get_settings.return_value = mock_settings
+                    mock_get_mem.return_value = mock_memory
 
-                service = CalendarSyncService()
+                    service = CalendarSyncService()
 
-                assert service._storage == mock_storage
-                assert service._settings == mock_settings
+                    assert service._storage == mock_storage
+                    assert service._settings == mock_settings
+                    assert service._memory_service == mock_memory
 
-    def test_init_with_custom_dependencies(self, mock_storage_service):
+    def test_init_with_custom_dependencies(
+        self, mock_storage_service, mock_memory_service
+    ):
         """Test service initialization with custom dependencies."""
         mock_settings = MagicMock()
         service = CalendarSyncService(
             storage_service=mock_storage_service,
             settings=mock_settings,
+            memory_service=mock_memory_service,
         )
 
         assert service._storage == mock_storage_service
         assert service._settings == mock_settings
+        assert service._memory_service == mock_memory_service
 
     def test_build_raw_path(self, mock_storage_service):
         """Test raw storage path generation."""
@@ -177,11 +193,15 @@ class TestSyncEvents:
     async def test_sync_events_success(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
         sample_calendar_event,
     ):
         """Test successful event sync from a calendar."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         # Mock the Google Calendar API
@@ -213,15 +233,28 @@ class TestSyncEvents:
         assert call_kwargs["data_type"] == "calendar"
         assert call_kwargs["data_id"] == "test_event_123"
 
+        # Verify EpisodeRecord was created via MemoryService
+        mock_memory_service.save_episode.assert_called_once()
+        save_call_args = mock_memory_service.save_episode.call_args
+        assert save_call_args[0][0] == user_id  # user_id
+        episode = save_call_args[0][1]
+        assert episode.summary == "Team Meeting"
+        assert episode.source_type == "calendar"
+        assert episode.source_id == "test_event_123"
+
     @pytest.mark.asyncio
     async def test_sync_events_with_pagination(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
         sample_calendar_event,
     ):
         """Test event sync with pagination."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         # Create a second event
@@ -256,18 +289,23 @@ class TestSyncEvents:
 
         assert len(paths) == 2
 
-        # Verify storage was called twice
+        # Verify storage and memory service were called twice
         assert mock_storage_service.write_raw_data.call_count == 2
+        assert mock_memory_service.save_episode.call_count == 2
 
     @pytest.mark.asyncio
     async def test_sync_events_with_time_bounds(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
         sample_calendar_event,
     ):
         """Test event sync with time bounds."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         mock_events_list = MagicMock()
@@ -303,10 +341,14 @@ class TestSyncEvents:
     async def test_sync_events_empty_calendar(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
     ):
         """Test sync with empty calendar."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         mock_events_list = MagicMock()
@@ -338,12 +380,16 @@ class TestSyncAllCalendars:
     async def test_sync_all_calendars_success(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
         sample_calendar_event,
         sample_calendar_list,
     ):
         """Test syncing all calendars."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         # Mock calendar list response
@@ -387,11 +433,15 @@ class TestSyncAllCalendars:
     async def test_sync_all_calendars_handles_errors(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
         sample_calendar_list,
     ):
         """Test that errors in one calendar don't stop others."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         # Mock calendar list response
@@ -440,10 +490,14 @@ class TestSyncAllCalendars:
     async def test_sync_all_calendars_skips_no_access(
         self,
         mock_storage_service,
+        mock_memory_service,
         mock_credentials,
     ):
         """Test that calendars without read access are skipped."""
-        service = CalendarSyncService(storage_service=mock_storage_service)
+        service = CalendarSyncService(
+            storage_service=mock_storage_service,
+            memory_service=mock_memory_service,
+        )
         user_id = uuid4()
 
         # Calendar list with one inaccessible calendar
@@ -492,26 +546,34 @@ class TestFactoryFunction:
         """Test factory function with defaults."""
         with patch("backend.integrations.google.calendar.get_storage_service") as mock_get_storage:
             with patch("backend.integrations.google.calendar.get_settings") as mock_get_settings:
-                mock_storage = MagicMock()
-                mock_settings = MagicMock()
-                mock_get_storage.return_value = mock_storage
-                mock_get_settings.return_value = mock_settings
+                with patch("backend.integrations.google.calendar.get_memory_service") as mock_get_mem:
+                    mock_storage = MagicMock()
+                    mock_settings = MagicMock()
+                    mock_memory = MagicMock()
+                    mock_get_storage.return_value = mock_storage
+                    mock_get_settings.return_value = mock_settings
+                    mock_get_mem.return_value = mock_memory
 
-                service = get_calendar_sync_service()
+                    service = get_calendar_sync_service()
 
-                assert isinstance(service, CalendarSyncService)
-                assert service._storage == mock_storage
-                assert service._settings == mock_settings
+                    assert isinstance(service, CalendarSyncService)
+                    assert service._storage == mock_storage
+                    assert service._settings == mock_settings
+                    assert service._memory_service == mock_memory
 
-    def test_get_calendar_sync_service_custom(self, mock_storage_service):
+    def test_get_calendar_sync_service_custom(
+        self, mock_storage_service, mock_memory_service
+    ):
         """Test factory function with custom dependencies."""
         mock_settings = MagicMock()
 
         service = get_calendar_sync_service(
             storage_service=mock_storage_service,
             settings=mock_settings,
+            memory_service=mock_memory_service,
         )
 
         assert isinstance(service, CalendarSyncService)
         assert service._storage == mock_storage_service
         assert service._settings == mock_settings
+        assert service._memory_service == mock_memory_service
