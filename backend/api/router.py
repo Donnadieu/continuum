@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from backend.api.v1 import auth, chat, entities, evidence, export, integrations, memory, onboarding, prompts, sync
+from backend.api.v1 import auth, chat, entities, evidence, export, facts, integrations, memory, onboarding, prompts, sync
 
 api_router = APIRouter()
 
@@ -17,3 +17,4 @@ api_router.include_router(sync.router, prefix="/v1/sync", tags=["sync"])
 api_router.include_router(export.router, prefix="/v1/export", tags=["export"])
 api_router.include_router(memory.router, prefix="/v1/memory", tags=["memory"])
 api_router.include_router(prompts.router, prefix="/v1/prompts", tags=["prompts"])
+api_router.include_router(facts.router, prefix="/v1/facts", tags=["facts"])

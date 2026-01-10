@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { IngestRequest, ChatRequest, FactWithSource, Source, Entity, ChatResponse } from "@/types";
+import type { IngestRequest, ChatRequest, FactWithSource, Source, Entity, ChatResponse, DataSource } from "@/types";
 
 // ============================================
 // FACTS (MEMORY) HOOKS
@@ -68,7 +68,7 @@ export function useEntityEvidence(id: string) {
 export function useSources() {
   return useQuery({
     queryKey: ["sources"],
-    queryFn: async () => {
+    queryFn: async (): Promise<DataSource[]> => {
       return api.sources.list();
     },
   });

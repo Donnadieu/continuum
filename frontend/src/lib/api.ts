@@ -84,9 +84,9 @@ export const entitiesApi = {
     apiRequest<import('@/types').EvidenceLink[]>(`/entities/${id}/evidence`),
 };
 
-// Sources API
+// Sources API (uses integrations endpoint)
 export const sourcesApi = {
-  list: () => apiRequest<import('@/types').Source[]>('/sources'),
+  list: () => apiRequest<{ items: import('@/types').DataSource[] }>('/integrations').then(r => r.items),
 };
 
 // Ingest API

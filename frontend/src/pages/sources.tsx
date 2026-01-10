@@ -72,12 +72,56 @@ export default function SourcesPage() {
     }
   };
 
-  const getIcon = (type: string) => {
-    switch (type) {
-      case 'email': return <Mail className="w-4 h-4" />;
-      case 'calendar': return <Calendar className="w-4 h-4" />;
-      case 'linkedin': return <LinkIcon className="w-4 h-4" />;
+  const getIcon = (sourceType: string) => {
+    switch (sourceType) {
+      case 'google_gmail': return <Mail className="w-4 h-4" />;
+      case 'google_calendar': return <Calendar className="w-4 h-4" />;
+      case 'google_contacts': return <FileText className="w-4 h-4" />;
+      case 'linkedin_import': return <LinkIcon className="w-4 h-4" />;
+      case 'manual_notes': return <FileText className="w-4 h-4" />;
       default: return <FileText className="w-4 h-4" />;
+    }
+  };
+
+  const getSourceLabel = (sourceType: string) => {
+    switch (sourceType) {
+      case 'google_gmail': return 'Gmail';
+      case 'google_calendar': return 'Google Calendar';
+      case 'google_contacts': return 'Google Contacts';
+      case 'linkedin_import': return 'LinkedIn';
+      case 'manual_notes': return 'Manual Notes';
+      default: return sourceType;
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return (
+          <div className="flex items-center gap-1 text-[10px] text-green-600 bg-green-500/10 px-2 py-0.5 rounded-full border border-green-500/20">
+            <CheckCircle2 className="w-3 h-3" />
+            Synced
+          </div>
+        );
+      case 'syncing':
+        return (
+          <div className="flex items-center gap-1 text-[10px] text-blue-600 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            Syncing
+          </div>
+        );
+      case 'error':
+        return (
+          <div className="flex items-center gap-1 text-[10px] text-red-600 bg-red-500/10 px-2 py-0.5 rounded-full border border-red-500/20">
+            Error
+          </div>
+        );
+      default:
+        return (
+          <div className="flex items-center gap-1 text-[10px] text-yellow-600 bg-yellow-500/10 px-2 py-0.5 rounded-full border border-yellow-500/20">
+            Pending
+          </div>
+        );
     }
   };
 
@@ -196,9 +240,9 @@ export default function SourcesPage() {
           </Dialog>
         </div>
 
-        {/* Recent Sources List */}
+        {/* Connected Sources List */}
         <div>
-          <h2 className="text-lg font-semibold mb-4">Ingested Sources</h2>
+          <h2 className="text-lg font-semibold mb-4">Connected Sources</h2>
           <div className="border border-border rounded-xl bg-card overflow-hidden">
             {isLoading ? (
                <div className="p-8 text-center text-muted-foreground">Loading...</div>
@@ -207,23 +251,20 @@ export default function SourcesPage() {
                 {sources.map((source) => (
                   <div key={source.id} className="p-4 hover:bg-secondary/30 transition-colors flex items-start gap-4">
                     <div className="w-8 h-8 rounded bg-secondary flex items-center justify-center text-muted-foreground shrink-0 mt-1">
-                      {getIcon(source.type)}
+                      {getIcon(source.sourceType)}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="font-medium text-sm capitalize">{source.type} Source</span>
+                        <span className="font-medium text-sm">{getSourceLabel(source.sourceType)}</span>
                         <span className="text-xs text-muted-foreground">
-                          {source.createdAt ? format(new Date(source.createdAt), "PP p") : ""}
+                          {source.lastSyncAt ? format(new Date(source.lastSyncAt), "PP p") : "Never synced"}
                         </span>
                       </div>
-                      <p className="text-sm text-muted-foreground line-clamp-2 font-mono text-xs">
-                        {source.content}
+                      <p className="text-sm text-muted-foreground">
+                        Connected {source.createdAt ? format(new Date(source.createdAt), "PP") : ""}
                       </p>
                       <div className="mt-2 flex items-center gap-2">
-                         <div className="flex items-center gap-1 text-[10px] text-primary bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
-                           <CheckCircle2 className="w-3 h-3" />
-                           Processed
-                         </div>
+                        {getStatusBadge(source.syncStatus)}
                       </div>
                     </div>
                   </div>
