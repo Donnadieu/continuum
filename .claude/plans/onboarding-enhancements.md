@@ -1,264 +1,213 @@
-# Enhanced Onboarding Experience Plan
+# PRD: Enhanced Onboarding Experience
 
-## Overview
+## Introduction
 
-Implement a complete onboarding flow with:
-1. **Auto-sync after OAuth** - Background sync triggers immediately after Google connection
-2. **Personalization chat** - 4-question chat-based onboarding (name, profession, location, about)
-3. **Toast notification** - Non-intrusive popup when sync completes
-4. **24-hour periodic sync** - Daily sync for all users after onboarding
+Enhance the Continuum onboarding flow to increase user engagement, improve data quality through personalization, and reduce time-to-value by triggering data sync immediately after OAuth connection. This feature adds a conversational personalization chat, automatic background sync after Google connection, toast notifications for sync completion, and a 24-hour server-side periodic sync for all users.
 
-## Architecture Decisions
+## Goals
 
-- **Polling** for sync status (not WebSocket) - simpler, already supported
-- **Pre-written chat messages** - no AI generation, just extract data from responses
-- **User model columns** for profile data - not memory layer
+- Increase first-session engagement by adding an interactive personalization chat
+- Gather user profile information (name, profession, location, about) during onboarding
+- Start data sync immediately after OAuth completion to reduce wait time
+- Provide non-blocking sync status feedback via toast notifications
+- Maintain data freshness with automated 24-hour sync cycles
+- Use AI to extract structured profile data from free-form chat responses
 
----
+## User Stories
 
-## Phase 1: Database Schema
+### US-001: Auto-trigger sync after Google OAuth
+**Description:** As a user, I want my data to start syncing immediately after I connect my Google account so that I don't have to wait or take additional actions.
 
-### 1.1 Migration File
-**Create:** `supabase/migrations/YYYYMMDD_onboarding_enhancements.sql`
+**Acceptance Criteria:**
+- [ ] After successful Google OAuth callback, background sync job is queued automatically
+- [ ] Sync starts within 5 seconds of OAuth completion
+- [ ] User is not blocked from continuing onboarding while sync runs
+- [ ] If sync fails, system silently retries in background without blocking user
+- [ ] `uv run pytest` passes
 
-```sql
--- User profile fields
-ALTER TABLE users ADD COLUMN IF NOT EXISTS profession VARCHAR(255);
-ALTER TABLE users ADD COLUMN IF NOT EXISTS location VARCHAR(255);
-ALTER TABLE users ADD COLUMN IF NOT EXISTS about TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_chat_completed_at TIMESTAMPTZ;
+### US-002: Add sync progress polling endpoint
+**Description:** As a frontend developer, I need an API endpoint to poll sync progress so that I can display status to users.
 
--- Conversation type
-ALTER TABLE conversations ADD COLUMN IF NOT EXISTS conversation_type VARCHAR(50) DEFAULT 'general';
-CREATE INDEX IF NOT EXISTS idx_conversations_type ON conversations(user_id, conversation_type);
+**Acceptance Criteria:**
+- [ ] `GET /api/v1/sync/progress` returns sync status for current user
+- [ ] Response includes: `allComplete`, `sourcesPending`, `sourcesSyncing`, `sourcesCompleted`, `sourcesError`
+- [ ] Endpoint requires authentication
+- [ ] Returns accurate counts based on data source sync states
+- [ ] `uv run pytest` passes
+
+### US-003: Display sync progress during onboarding
+**Description:** As a user, I want to see that my data is syncing in the background so I know the system is working.
+
+**Acceptance Criteria:**
+- [ ] Sync progress indicator appears on personalization step
+- [ ] Shows loading state while any source is syncing
+- [ ] Shows checkmark when all sources complete
+- [ ] Shows warning icon if any source has errors
+- [ ] Polling stops when all sources complete
+- [ ] `npm run typecheck` passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-004: Show toast notification on sync completion
+**Description:** As a user, I want to be notified when my data sync completes so I know I can start using the full features.
+
+**Acceptance Criteria:**
+- [ ] Toast notification appears when sync completes successfully
+- [ ] Toast message: "Your data is ready!"
+- [ ] Toast auto-dismisses after 5 seconds
+- [ ] Toast does not block user interaction
+- [ ] `npm run typecheck` passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-005: Add user profile fields to database
+**Description:** As a developer, I need database columns to store user profile information collected during onboarding.
+
+**Acceptance Criteria:**
+- [ ] Migration adds `profession` (VARCHAR 255) to users table
+- [ ] Migration adds `location` (VARCHAR 255) to users table
+- [ ] Migration adds `about` (TEXT) to users table
+- [ ] Migration adds `onboarding_chat_completed_at` (TIMESTAMPTZ) to users table
+- [ ] SQLAlchemy User model updated with new columns
+- [ ] Migration runs successfully on fresh and existing databases
+- [ ] `uv run pytest` passes
+
+### US-006: Create onboarding chat backend API
+**Description:** As a user, I want to answer personalization questions in a chat interface so that Continuum can learn about me.
+
+**Acceptance Criteria:**
+- [ ] `GET /api/v1/onboarding/chat/start` returns greeting and first question
+- [ ] `POST /api/v1/onboarding/chat` accepts user message and returns next question
+- [ ] API uses LLM to extract structured data from free-form user responses
+- [ ] Extracted data saved to user profile fields (display_name, profession, location, about)
+- [ ] Response includes: `message`, `conversationId`, `isComplete`, `progress`, `nextQuestionKey`
+- [ ] Chat stores messages in conversations table with type "onboarding"
+- [ ] Sets `onboarding_chat_completed_at` when all questions answered
+- [ ] `uv run pytest` passes
+
+### US-007: Implement onboarding chat UI component
+**Description:** As a user, I want a friendly chat interface to answer personalization questions during onboarding.
+
+**Acceptance Criteria:**
+- [ ] Progress bar shows completion percentage (0-100%)
+- [ ] Chat displays message history with user messages on right, assistant on left
+- [ ] Input field with send button at bottom
+- [ ] Auto-scrolls to latest message
+- [ ] Disabled send button while waiting for response
+- [ ] Shows typing indicator while waiting for AI response
+- [ ] `npm run typecheck` passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-008: Add personalization step to onboarding flow
+**Description:** As a user, I want to complete a personalization step after connecting sources so Continuum knows who I am.
+
+**Acceptance Criteria:**
+- [ ] New "Personalize" step added between "Sources" and "Complete"
+- [ ] Step includes sync progress indicator and chat component
+- [ ] Progress indicator shows 4 steps total
+- [ ] User can complete chat while sync runs in background
+- [ ] Completing chat moves user to "Complete" step
+- [ ] `npm run typecheck` passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-009: Implement 24-hour periodic sync
+**Description:** As a user, I want my data to automatically sync daily so information stays current without manual action.
+
+**Acceptance Criteria:**
+- [ ] Server-side cron task `sync.all_users` runs every 24 hours
+- [ ] Task queries all users with stale sources (last_sync > 24h or null)
+- [ ] Task triggers sync for each stale user's sources
+- [ ] Errors for one user don't prevent syncing other users
+- [ ] Task logs sync statistics (users synced, errors)
+- [ ] `uv run pytest` passes
+
+### US-010: Add conversation type to conversations table
+**Description:** As a developer, I need to distinguish onboarding conversations from regular chat conversations.
+
+**Acceptance Criteria:**
+- [ ] Migration adds `conversation_type` column (VARCHAR 50, default 'general')
+- [ ] Index on `(user_id, conversation_type)` for efficient queries
+- [ ] SQLAlchemy Conversation model updated
+- [ ] Onboarding chat creates conversations with type "onboarding"
+- [ ] `uv run pytest` passes
+
+## Functional Requirements
+
+- FR-1: The system must trigger a background sync job within 5 seconds of successful Google OAuth callback
+- FR-2: The system must provide a `GET /api/v1/sync/progress` endpoint returning sync status counts
+- FR-3: The system must poll sync progress every 3 seconds until all sources complete
+- FR-4: The system must display a toast notification when background sync completes
+- FR-5: The system must store user profile fields (profession, location, about) in the users table
+- FR-6: The system must provide onboarding chat endpoints that guide users through 4 questions
+- FR-7: The system must use an LLM to extract structured data from free-form chat responses
+- FR-8: The system must save extracted profile data to the user record after each chat response
+- FR-9: The system must display a chat UI with progress bar, message history, and input field
+- FR-10: The system must add a "Personalize" step to onboarding between "Sources" and "Complete"
+- FR-11: The system must run a server-side cron job every 24 hours to sync stale user data
+- FR-12: The system must continue syncing other users if one user's sync fails
+- FR-13: The system must track onboarding conversations separately using conversation_type field
+- FR-14: If initial sync fails, the system must silently retry in the background without blocking the user
+
+## Non-Goals
+
+- No WebSocket connections for real-time sync updates (polling is sufficient)
+- No AI-generated chat questions (questions are pre-written)
+- No user-facing sync error messages during onboarding (silent retry)
+- No manual sync trigger button during onboarding
+- No priority levels for different data sources during sync
+- No sync scheduling configuration by users
+- No notification when 24-hour background sync runs
+
+## Design Considerations
+
+### Onboarding Flow
+```
+Welcome -> Connect Sources -> Personalize (NEW) -> Complete
 ```
 
-### 1.2 Update Models
-**Modify:** `backend/db/models/user.py`
-- Add: `profession`, `location`, `about`, `onboarding_chat_completed_at` columns
+### Personalize Step Layout
+- Top: Progress bar (0-100%)
+- Middle-left: Sync progress indicator (spinner/checkmark)
+- Middle-right: Chat messages area
+- Bottom: Input field + send button
 
-**Modify:** `backend/db/models/conversation.py`
-- Add: `conversation_type` column (default: "general")
+### Chat Questions
+1. "What should I call you?" -> `display_name`
+2. "What do you do for work?" -> `profession`
+3. "Where are you based?" -> `location`
+4. "Tell me about yourself - interests, goals, or how I can help?" -> `about`
 
----
+### Component Reuse
+- Toast: Use existing shadcn/ui toast component
+- Progress bar: Use existing shadcn/ui progress component
+- Chat bubbles: Create new component following existing card styling
 
-## Phase 2: Auto-Sync After OAuth
+## Technical Considerations
 
-### 2.1 Trigger Background Sync
-**Modify:** `backend/api/v1/integrations.py` - `google_oauth_callback()`
+### Backend
+- Scheduler integration: Access via `request.app.state.scheduler`
+- LLM extraction: Use existing OpenAI client for parsing responses
+- Task registration: Add `sync.all_users` to worker task registry
+- Conversation type: Add index for efficient filtering
 
-After creating data sources, add:
-```python
-# Access scheduler from app state
-scheduler = request.app.state.scheduler
-if scheduler:
-    for source in created_sources:
-        scheduler.defer(
-            "sync.google_full",
-            delay_seconds=0,
-            user_id=str(state_user_id),
-            source_id=str(source.id),
-        )
-```
+### Frontend
+- Polling: Use `setInterval` with cleanup on unmount
+- State management: React Query for API calls, local state for chat messages
+- Toast: Trigger via existing toast context/hook
 
-### 2.2 Add Sync Progress Endpoint
-**Modify:** `backend/api/v1/sync.py`
+### Database
+- Migration order: Run profile fields migration before chat API deployment
+- Nullable fields: All new profile fields should be nullable for existing users
 
-Add `GET /api/v1/sync/progress` endpoint:
-- Returns: `{ allComplete, sourcesPending, sourcesSyncing, sourcesCompleted, sourcesError }`
-- Used by frontend for polling
+## Success Metrics
 
----
+- Time from OAuth completion to first sync start: < 5 seconds
+- Onboarding chat completion rate: > 80% of users who reach personalization step
+- Average time to complete personalization chat: < 2 minutes
+- Data freshness: All active users synced within 24 hours
+- No increase in onboarding drop-off rate
 
-## Phase 3: 24-Hour Periodic Sync
+## Open Questions
 
-### 3.1 Add Sync All Users Task
-**Modify:** `backend/workers/tasks/sync.py`
-
-Register new task `sync.all_users`:
-- Query all users with stale data sources (last_sync > 24h or null)
-- Call `sync_worker.sync_user_sources()` for each
-- Handle errors gracefully (continue to next user)
-
-### 3.2 Schedule Daily Task
-**Modify:** `backend/main.py` - `lifespan()`
-
-Add after scheduler starts:
-```python
-scheduler.schedule_daily("sync.all_users", run_immediately=False)
-```
-
----
-
-## Phase 4: Onboarding Chat Backend
-
-### 4.1 Create Onboarding Chat Router
-**Create:** `backend/api/v1/onboarding_chat.py`
-
-Endpoints:
-- `GET /api/v1/onboarding/chat/start` - Start chat, return greeting + first question
-- `POST /api/v1/onboarding/chat` - Send message, extract data, return next question
-
-Questions (pre-written):
-1. "What should I call you?" → `display_name`
-2. "What do you do for work?" → `profession`
-3. "Where are you based?" → `location`
-4. "Tell me about yourself - interests, goals, or how I can help?" → `about`
-
-Response schema:
-```python
-OnboardingChatResponse(
-    message: str,
-    conversation_id: UUID,
-    is_complete: bool,
-    progress: int,  # 0-100
-    next_question_key: str | None
-)
-```
-
-### 4.2 Register Router
-**Modify:** `backend/api/router.py`
-
-Add:
-```python
-from backend.api.v1 import onboarding_chat
-api_router.include_router(
-    onboarding_chat.router,
-    prefix="/v1/onboarding/chat",
-    tags=["onboarding"]
-)
-```
-
----
-
-## Phase 5: Frontend - Sync Progress
-
-### 5.1 Add Types
-**Modify:** `frontend/src/types/index.ts`
-
-```typescript
-interface SyncProgressResponse {
-  allComplete: boolean;
-  sourcesPending: number;
-  sourcesSyncing: number;
-  sourcesCompleted: number;
-  sourcesError: number;
-}
-
-interface OnboardingChatResponse {
-  message: string;
-  conversationId: string;
-  isComplete: boolean;
-  progress: number;
-  nextQuestionKey: string | null;
-}
-```
-
-### 5.2 Add API Methods
-**Modify:** `frontend/src/lib/api.ts`
-
-```typescript
-syncApi.getProgress()
-onboardingApi.startChat()
-onboardingApi.sendChatMessage({ message, conversationId })
-```
-
-### 5.3 Create Sync Progress Hook
-**Create:** `frontend/src/hooks/use-sync-progress.ts`
-
-- Poll `/sync/progress` every 3 seconds
-- Stop polling when `allComplete === true`
-- Call `onComplete` callback when finished
-
----
-
-## Phase 6: Frontend - Onboarding Chat
-
-### 6.1 Create Onboarding Chat Hook
-**Create:** `frontend/src/hooks/use-onboarding-chat.ts`
-
-- Manage chat messages state
-- `startChat()` - fetch greeting
-- `sendMessage(text)` - send response, get next question
-- Track progress and completion
-
-### 6.2 Create Chat Component
-**Create:** `frontend/src/components/onboarding/OnboardingChat.tsx`
-
-- Progress bar at top
-- Message bubbles (user right, assistant left)
-- Input field with send button
-- Auto-scroll to latest message
-
-### 6.3 Create Sync Progress Component
-**Create:** `frontend/src/components/onboarding/SyncProgress.tsx`
-
-- Loading spinner while syncing
-- Checkmark when complete
-- Error indicator if any failed
-
----
-
-## Phase 7: Update Onboarding Page
-
-**Modify:** `frontend/src/pages/onboarding.tsx`
-
-### New Step Flow:
-1. **Welcome** → unchanged
-2. **Sources** → "Continue" now goes to step 3
-3. **Personalize** (NEW) → Chat + sync progress indicator
-4. **Complete** → unchanged
-
-### Personalize Step:
-```tsx
-{step === "personalize" && (
-  <div>
-    <h2>Let's Get to Know You</h2>
-    <SyncProgress onComplete={() => toast("Your data is ready!")} />
-    <OnboardingChat onComplete={() => {
-      completeOnboarding();
-      setStep("complete");
-    }} />
-  </div>
-)}
-```
-
-Update progress indicator to show 4 steps.
-
----
-
-## File Summary
-
-| File | Action |
-|------|--------|
-| `supabase/migrations/YYYYMMDD_onboarding_enhancements.sql` | Create |
-| `backend/db/models/user.py` | Modify |
-| `backend/db/models/conversation.py` | Modify |
-| `backend/api/v1/integrations.py` | Modify |
-| `backend/api/v1/sync.py` | Modify |
-| `backend/api/v1/onboarding_chat.py` | Create |
-| `backend/api/router.py` | Modify |
-| `backend/workers/tasks/sync.py` | Modify |
-| `backend/main.py` | Modify |
-| `frontend/src/types/index.ts` | Modify |
-| `frontend/src/lib/api.ts` | Modify |
-| `frontend/src/hooks/use-sync-progress.ts` | Create |
-| `frontend/src/hooks/use-onboarding-chat.ts` | Create |
-| `frontend/src/components/onboarding/OnboardingChat.tsx` | Create |
-| `frontend/src/components/onboarding/SyncProgress.tsx` | Create |
-| `frontend/src/pages/onboarding.tsx` | Modify |
-
----
-
-## Implementation Order
-
-1. Database migration + model updates
-2. Auto-sync trigger in OAuth callback
-3. Sync progress endpoint
-4. 24-hour periodic sync task
-5. Onboarding chat backend
-6. Frontend types + API client
-7. Frontend hooks
-8. Frontend components
-9. Update onboarding page
-10. End-to-end testing
+- Should the chat allow users to skip questions or are all required?
+- What happens if a user abandons onboarding mid-chat and returns later?
+- Should we show sync progress for individual sources or just aggregate?
+- What's the retry policy for failed 24-hour sync jobs?
