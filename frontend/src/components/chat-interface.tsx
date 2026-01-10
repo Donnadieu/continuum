@@ -39,10 +39,10 @@ export function ChatInterface({ onCitationClick }: ChatInterfaceProps) {
 
     try {
       const response = await chatMutation.mutateAsync({ message: userMessage });
-      setMessages(prev => [...prev, { 
-        role: "assistant", 
-        content: response.response,
-        citations: response.citations
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: response.message,
+        citations: response.evidence as unknown as FactWithSource[]
       }]);
     } catch (error) {
       setMessages(prev => [...prev, { 
