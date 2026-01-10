@@ -74,3 +74,14 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
+
+
+def async_session_maker() -> async_sessionmaker[AsyncSession]:
+    """Alias for get_session_factory() for backward compatibility.
+
+    Returns the session factory which can be used as a context manager:
+
+        async with async_session_maker() as session:
+            # use session
+    """
+    return get_session_factory()

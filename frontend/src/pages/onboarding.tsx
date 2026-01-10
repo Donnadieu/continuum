@@ -1,9 +1,9 @@
 /**
  * Onboarding page for first-time users.
- * Guides users through connecting their data sources.
+ * Guides users through connecting their data sources and personalization.
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Loader2, Check, LogOut } from "lucide-react";
@@ -19,8 +19,12 @@ import { GoogleSourceCard } from "@/components/onboarding/GoogleSourceCard";
 import { LinkedInSourceCard } from "@/components/onboarding/LinkedInSourceCard";
 import { ManualNotesCard } from "@/components/onboarding/ManualNotesCard";
 import { ProgressIndicator } from "@/components/onboarding/ProgressIndicator";
+import { OnboardingChat } from "@/components/onboarding/OnboardingChat";
+import { SyncProgressIndicator } from "@/components/onboarding/SyncProgressIndicator";
+import { useSyncProgress } from "@/hooks/use-sync-progress";
+import { useSyncCompleteToast } from "@/hooks/use-sync-complete-toast";
 
-type OnboardingStep = "welcome" | "sources" | "complete";
+type OnboardingStep = "welcome" | "sources" | "personalize" | "complete";
 
 export default function OnboardingPage() {
   const [, setLocation] = useLocation();
@@ -47,6 +51,20 @@ export default function OnboardingPage() {
     isAdding: isAddingNotes,
     error: notesError,
   } = useManualNotes();
+
+  // Sync progress hooks (only enabled during personalize step)
+  const { showSyncCompleteToast, showSyncErrorToast } = useSyncCompleteToast();
+  const {
+    isSyncing,
+    isComplete: isSyncComplete,
+    hasErrors: hasSyncErrors,
+    totalSources,
+    progress: syncProgress,
+  } = useSyncProgress({
+    enabled: step === "personalize",
+    onComplete: showSyncCompleteToast,
+    onError: showSyncErrorToast,
+  });
 
   // Check for OAuth callback parameters
   useEffect(() => {
@@ -78,17 +96,22 @@ export default function OnboardingPage() {
   const hasConnectedSource =
     connectedSources.length > 0 || integrations.length > 0;
 
-  // Handle completing onboarding
-  const handleComplete = () => {
+  // Handle moving from sources to personalize step
+  const handleContinueToPersonalize = () => {
     if (hasConnectedSource) {
-      completeOnboarding(undefined, {
-        onSuccess: () => {
-          setStep("complete");
-          setTimeout(() => setLocation("/"), 2000);
-        },
-      });
+      setStep("personalize");
     }
   };
+
+  // Handle completing onboarding chat
+  const handleChatComplete = useCallback(() => {
+    completeOnboarding(undefined, {
+      onSuccess: () => {
+        setStep("complete");
+        setTimeout(() => setLocation("/"), 2000);
+      },
+    });
+  }, [completeOnboarding, setLocation]);
 
   // Handle Google OAuth
   const handleGoogleConnect = () => {
@@ -155,8 +178,16 @@ export default function OnboardingPage() {
       <div className="relative z-10 w-full max-w-2xl">
         {/* Progress indicator */}
         <ProgressIndicator
-          steps={["Welcome", "Connect Sources", "Complete"]}
-          currentStep={step === "welcome" ? 0 : step === "sources" ? 1 : 2}
+          steps={["Welcome", "Connect Sources", "Personalize", "Complete"]}
+          currentStep={
+            step === "welcome"
+              ? 0
+              : step === "sources"
+                ? 1
+                : step === "personalize"
+                  ? 2
+                  : 3
+          }
         />
 
         {/* Welcome step */}
@@ -227,20 +258,10 @@ export default function OnboardingPage() {
               <Button
                 size="lg"
                 className="rounded-full px-8"
-                onClick={handleComplete}
-                disabled={!hasConnectedSource || isCompleting}
+                onClick={handleContinueToPersonalize}
+                disabled={!hasConnectedSource}
               >
-                {isCompleting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Completing...
-                  </>
-                ) : (
-                  <>
-                    Continue to Continuum
-                    <ArrowRight className="ml-2 w-4 h-4" />
-                  </>
-                )}
+                Continue <ArrowRight className="ml-2 w-4 h-4" />
               </Button>
             </div>
 
@@ -249,6 +270,49 @@ export default function OnboardingPage() {
                 Please connect at least one data source to continue.
               </p>
             )}
+          </div>
+        )}
+
+        {/* Personalize step */}
+        {step === "personalize" && (
+          <div className="space-y-4">
+            {/* Sync Progress Card */}
+            <div className="bg-card border border-border rounded-2xl p-6">
+              <h2 className="text-xl font-bold mb-4">Data Sync Status</h2>
+              <SyncProgressIndicator
+                isSyncing={isSyncing}
+                isComplete={isSyncComplete}
+                hasErrors={hasSyncErrors}
+                totalSources={totalSources}
+                sourcesCompleted={syncProgress?.sourcesCompleted ?? 0}
+                sourcesError={syncProgress?.sourcesError ?? 0}
+              />
+            </div>
+
+            {/* Onboarding Chat Card */}
+            <div className="bg-card border border-border rounded-2xl overflow-hidden h-[500px]">
+              <OnboardingChat onComplete={handleChatComplete} />
+            </div>
+
+            {/* Skip button */}
+            <div className="flex justify-end">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleChatComplete}
+                disabled={isCompleting}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                {isCompleting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Completing...
+                  </>
+                ) : (
+                  <>Skip for now</>
+                )}
+              </Button>
+            </div>
           </div>
         )}
 

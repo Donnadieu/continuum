@@ -104,3 +104,31 @@ class SyncStatusResponse(BaseModel):
     sources_synced: int = Field(..., description="Number of sources successfully synced")
     sources_pending: int = Field(..., description="Number of sources pending sync")
     sources_error: int = Field(..., description="Number of sources with sync errors")
+
+
+class SyncProgressResponse(BaseModel):
+    """Response containing sync progress for polling during onboarding.
+
+    This simplified response is optimized for UI polling to show sync progress.
+    """
+
+    allComplete: bool = Field(
+        ...,
+        description="True if all sources have completed syncing (or there are no sources)",
+    )
+    sourcesPending: int = Field(
+        default=0,
+        description="Number of sources with 'pending' status (not yet started)",
+    )
+    sourcesSyncing: int = Field(
+        default=0,
+        description="Number of sources currently syncing",
+    )
+    sourcesCompleted: int = Field(
+        default=0,
+        description="Number of sources that completed successfully",
+    )
+    sourcesError: int = Field(
+        default=0,
+        description="Number of sources with sync errors",
+    )

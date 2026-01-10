@@ -257,11 +257,17 @@ class TestIntegrationEndpoints:
                     mock_repo.create_data_source = AsyncMock(return_value=MagicMock())
                     MockRepo.return_value = mock_repo
 
-                    response = client.get(
-                        "/api/v1/integrations/google/callback",
-                        params={"code": "auth-code", "state": "state-token"},
-                        follow_redirects=False,
-                    )
+                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                        mock_sync.return_value = None  # async function
+
+                        response = client.get(
+                            "/api/v1/integrations/google/callback",
+                            params={"code": "auth-code", "state": "state-token"},
+                            follow_redirects=False,
+                        )
+
+                        # Verify background sync was triggered
+                        mock_sync.assert_called_once()
 
             assert response.status_code == 307  # Redirect
             assert response.headers["location"] == "http://app.com/success"
@@ -298,15 +304,64 @@ class TestIntegrationEndpoints:
                     mock_repo.update_credentials = AsyncMock()
                     MockRepo.return_value = mock_repo
 
-                    response = client.get(
-                        "/api/v1/integrations/google/callback",
-                        params={"code": "auth-code", "state": "state-token"},
-                        follow_redirects=False,
-                    )
+                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                        mock_sync.return_value = None
+
+                        response = client.get(
+                            "/api/v1/integrations/google/callback",
+                            params={"code": "auth-code", "state": "state-token"},
+                            follow_redirects=False,
+                        )
 
             assert response.status_code == 307
             # Verify update_credentials was called
             mock_repo.update_credentials.assert_called_once()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_google_oauth_callback_triggers_background_sync(self, client, mock_user):
+        """Test that OAuth callback triggers background sync with correct source types."""
+        mock_settings = MagicMock()
+
+        app.dependency_overrides[get_settings] = lambda: mock_settings
+        try:
+            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+                auth_service = MagicMock()
+                # Test with multiple services
+                auth_service.exchange_code.return_value = (
+                    {"user_id": str(mock_user.id), "services": ["gmail", "calendar", "contacts"]},
+                    MagicMock(),
+                )
+                auth_service.encrypt_credentials.return_value = b"encrypted"
+                auth_service.get_callback_redirect_url.return_value = "http://app.com/success"
+                mock_auth.return_value = auth_service
+
+                with patch("backend.db.repositories.DataSourceRepository") as MockRepo:
+                    mock_repo = MagicMock()
+                    mock_repo.get_by_type = AsyncMock(return_value=None)
+                    mock_repo.create_data_source = AsyncMock(return_value=MagicMock())
+                    MockRepo.return_value = mock_repo
+
+                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                        mock_sync.return_value = None
+
+                        response = client.get(
+                            "/api/v1/integrations/google/callback",
+                            params={"code": "auth-code", "state": "state-token"},
+                            follow_redirects=False,
+                        )
+
+                        # Verify background sync was called with correct source types
+                        mock_sync.assert_called_once()
+                        call_kwargs = mock_sync.call_args[1]
+                        assert call_kwargs["user_id"] == mock_user.id
+                        assert set(call_kwargs["source_types"]) == {
+                            "google_gmail",
+                            "google_calendar",
+                            "google_contacts",
+                        }
+
+            assert response.status_code == 307
         finally:
             app.dependency_overrides.clear()
 

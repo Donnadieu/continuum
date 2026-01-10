@@ -431,3 +431,270 @@ class TestSyncSchemas:
         data = status.model_dump()
         assert data["source_type"] == "google_calendar"
         assert data["sync_status"] == "completed"
+
+    def test_sync_progress_response_schema(self):
+        """Test SyncProgressResponse schema."""
+        from backend.api.v1.schemas.sync import SyncProgressResponse
+
+        # Test with all complete
+        progress = SyncProgressResponse(
+            allComplete=True,
+            sourcesPending=0,
+            sourcesSyncing=0,
+            sourcesCompleted=3,
+            sourcesError=0,
+        )
+
+        data = progress.model_dump()
+        assert data["allComplete"] is True
+        assert data["sourcesPending"] == 0
+        assert data["sourcesSyncing"] == 0
+        assert data["sourcesCompleted"] == 3
+        assert data["sourcesError"] == 0
+
+        # Test with in progress
+        progress2 = SyncProgressResponse(
+            allComplete=False,
+            sourcesPending=1,
+            sourcesSyncing=2,
+            sourcesCompleted=1,
+            sourcesError=0,
+        )
+
+        data2 = progress2.model_dump()
+        assert data2["allComplete"] is False
+        assert data2["sourcesPending"] == 1
+        assert data2["sourcesSyncing"] == 2
+
+
+class TestSyncProgressEndpoint:
+    """Tests for /api/v1/sync/progress endpoint."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return create_mock_user()
+
+    def test_get_sync_progress_all_complete(self, client, mock_user):
+        """Test progress endpoint when all sources are complete."""
+        completed_sources = [
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_gmail",
+                sync_status="completed",
+                last_sync_at=datetime.now(timezone.utc),
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_calendar",
+                sync_status="completed",
+                last_sync_at=datetime.now(timezone.utc),
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+        ]
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_all_for_user = AsyncMock(return_value=completed_sources)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.get(
+                    "/api/v1/sync/progress",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            assert data["allComplete"] is True
+            assert data["sourcesPending"] == 0
+            assert data["sourcesSyncing"] == 0
+            assert data["sourcesCompleted"] == 2
+            assert data["sourcesError"] == 0
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_sync_progress_in_progress(self, client, mock_user):
+        """Test progress endpoint when sync is in progress."""
+        mixed_sources = [
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_gmail",
+                sync_status="completed",
+                last_sync_at=datetime.now(timezone.utc),
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_calendar",
+                sync_status="syncing",
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_contacts",
+                sync_status="pending",
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+        ]
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_all_for_user = AsyncMock(return_value=mixed_sources)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.get(
+                    "/api/v1/sync/progress",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            assert data["allComplete"] is False
+            assert data["sourcesPending"] == 1
+            assert data["sourcesSyncing"] == 1
+            assert data["sourcesCompleted"] == 1
+            assert data["sourcesError"] == 0
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_sync_progress_with_errors(self, client, mock_user):
+        """Test progress endpoint when some sources have errors."""
+        sources_with_error = [
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_gmail",
+                sync_status="completed",
+                last_sync_at=datetime.now(timezone.utc),
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_calendar",
+                sync_status="error",
+                sync_error="API rate limit exceeded",
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+        ]
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_all_for_user = AsyncMock(return_value=sources_with_error)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.get(
+                    "/api/v1/sync/progress",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # allComplete is True because no pending/syncing sources remain
+            assert data["allComplete"] is True
+            assert data["sourcesPending"] == 0
+            assert data["sourcesSyncing"] == 0
+            assert data["sourcesCompleted"] == 1
+            assert data["sourcesError"] == 1
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_sync_progress_no_sources(self, client, mock_user):
+        """Test progress endpoint with no connected sources."""
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_all_for_user = AsyncMock(return_value=[])
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.get(
+                    "/api/v1/sync/progress",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # allComplete is True because no pending/syncing sources
+            assert data["allComplete"] is True
+            assert data["sourcesPending"] == 0
+            assert data["sourcesSyncing"] == 0
+            assert data["sourcesCompleted"] == 0
+            assert data["sourcesError"] == 0
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_sync_progress_unauthorized(self, client):
+        """Test progress endpoint without authentication."""
+        app.dependency_overrides[get_current_user] = create_auth_error
+        try:
+            response = client.get("/api/v1/sync/progress")
+            assert response.status_code == 401
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_sync_progress_logs_metrics(self, client, mock_user):
+        """Test that progress endpoint logs metrics."""
+        completed_sources = [
+            DataSource(
+                id=uuid4(),
+                user_id=mock_user.id,
+                source_type="google_gmail",
+                sync_status="completed",
+                last_sync_at=datetime.now(timezone.utc),
+                credentials_encrypted=b"encrypted",
+                created_at=datetime.now(timezone.utc),
+            ),
+        ]
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_all_for_user = AsyncMock(return_value=completed_sources)
+                mock_repo.return_value = mock_repo_instance
+
+                with patch("backend.api.v1.sync.logger") as mock_logger:
+                    response = client.get(
+                        "/api/v1/sync/progress",
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+                    assert response.status_code == 200
+
+                    # Verify logger was called with metrics
+                    mock_logger.info.assert_called_once()
+                    call_args = mock_logger.info.call_args
+                    assert "Sync progress retrieved" in call_args[0][0]
+                    assert call_args[1]["all_complete"] is True
+                    assert call_args[1]["completed"] == 1
+        finally:
+            app.dependency_overrides.clear()

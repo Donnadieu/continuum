@@ -121,6 +121,14 @@ export const onboardingApi = {
     apiRequest<import('@/types').OnboardingCompleteResponse>('/onboarding/completions', {
       method: 'POST',
     }),
+  // Onboarding chat endpoints
+  startChat: () =>
+    apiRequest<import('@/types').OnboardingChatStartResponse>('/onboarding/chat/start'),
+  sendChatMessage: (data: import('@/types').OnboardingChatRequest) =>
+    apiRequest<import('@/types').OnboardingChatResponse>('/onboarding/chat', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };
 
 // Integrations API
@@ -143,6 +151,12 @@ export const integrationsApi = {
       method: 'POST',
       body: JSON.stringify({ content }),
     }),
+};
+
+// Sync API
+export const syncApi = {
+  getProgress: () =>
+    apiRequest<import('@/types').SyncProgress>('/sync/progress'),
 };
 
 // Prompts API
@@ -191,5 +205,6 @@ export const api = {
   chat: chatApi,
   onboarding: onboardingApi,
   integrations: integrationsApi,
+  sync: syncApi,
   prompts: promptsApi,
 };

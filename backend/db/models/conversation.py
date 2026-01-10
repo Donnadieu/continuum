@@ -37,6 +37,13 @@ class Conversation(Base, UUIDMixin, TimestampMixin):
         nullable=True,
     )
 
+    # Conversation type for categorizing (e.g., 'general', 'onboarding')
+    conversation_type: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default="general",
+    )
+
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="conversations")
     messages: Mapped[List["Message"]] = relationship(

@@ -244,3 +244,49 @@ export interface ApplyAnswerResponse {
   message: string;
   prompt: Prompt;
 }
+
+// Sync progress types
+export interface SyncProgress {
+  allComplete: boolean;
+  sourcesPending: number;
+  sourcesSyncing: number;
+  sourcesCompleted: number;
+  sourcesError: number;
+}
+
+// Onboarding chat types
+export interface ExtractedProfileData {
+  displayName?: string | null;
+  profession?: string | null;
+  location?: string | null;
+  about?: string | null;
+}
+
+export interface OnboardingChatStartResponse {
+  message: string;
+  conversationId: string;
+  isComplete: boolean;
+  progress: number;
+  nextQuestionKey: string | null;
+}
+
+export interface OnboardingChatRequest {
+  message: string;
+  conversationId: string;
+}
+
+export interface OnboardingChatResponse {
+  message: string;
+  conversationId: string;
+  isComplete: boolean;
+  progress: number;
+  nextQuestionKey: string | null;
+  extractedData?: ExtractedProfileData | null;
+}
+
+export interface OnboardingChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}

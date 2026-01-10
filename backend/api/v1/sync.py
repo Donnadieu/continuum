@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.v1.schemas.sync import (
     SourceStatusResponse,
     SourceSyncResult,
+    SyncProgressResponse,
     SyncStatusResponse,
     SyncTriggerRequest,
     SyncTriggerResponse,
@@ -169,4 +170,72 @@ async def get_sync_status(
         sources_synced=synced_count,
         sources_pending=pending_count,
         sources_error=error_count,
+    )
+
+
+@router.get("/progress", response_model=SyncProgressResponse)
+@limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
+async def get_sync_progress(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> SyncProgressResponse:
+    """
+    Get sync progress for polling during onboarding.
+
+    This endpoint is optimized for UI polling to show sync progress
+    during onboarding. It returns a simplified response with counts
+    for each sync state and an overall completion flag.
+
+    Returns:
+        allComplete: True if all sources have completed (or there are no sources)
+        sourcesPending: Count of sources not yet started
+        sourcesSyncing: Count of sources currently syncing
+        sourcesCompleted: Count of sources completed successfully
+        sourcesError: Count of sources with errors
+    """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
+    # Query all data sources for the user
+    data_sources = await repo.get_all_for_user(current_user.id)
+
+    # Count sources by status
+    pending_count = 0
+    syncing_count = 0
+    completed_count = 0
+    error_count = 0
+
+    for source in data_sources:
+        if source.sync_status == "completed":
+            completed_count += 1
+        elif source.sync_status == "syncing":
+            syncing_count += 1
+        elif source.sync_status == "error":
+            error_count += 1
+        else:
+            # pending or any other status
+            pending_count += 1
+
+    # All complete if there are no pending/syncing sources
+    # (either no sources, or all are completed/error)
+    all_complete = (pending_count == 0 and syncing_count == 0)
+
+    logger.info(
+        "Sync progress retrieved",
+        user_id=str(current_user.id),
+        all_complete=all_complete,
+        pending=pending_count,
+        syncing=syncing_count,
+        completed=completed_count,
+        errors=error_count,
+    )
+
+    return SyncProgressResponse(
+        allComplete=all_complete,
+        sourcesPending=pending_count,
+        sourcesSyncing=syncing_count,
+        sourcesCompleted=completed_count,
+        sourcesError=error_count,
     )

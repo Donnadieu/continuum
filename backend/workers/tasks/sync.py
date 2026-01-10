@@ -4,16 +4,45 @@ Handles:
 - Background sync for Google data (Gmail, Calendar, Contacts)
 - Incremental sync updates
 - Sync status tracking
+- Periodic sync for all users
 """
 
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
 from uuid import UUID
 
 from backend.workers.base import task_registry
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class PeriodicSyncStats:
+    """Statistics from a periodic sync run."""
+
+    users_checked: int = 0
+    users_synced: int = 0
+    users_with_errors: int = 0
+    total_sources_synced: int = 0
+    total_sources_failed: int = 0
+    errors: List[str] = None
+
+    def __post_init__(self):
+        if self.errors is None:
+            self.errors = []
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "users_checked": self.users_checked,
+            "users_synced": self.users_synced,
+            "users_with_errors": self.users_with_errors,
+            "total_sources_synced": self.total_sources_synced,
+            "total_sources_failed": self.total_sources_failed,
+            "errors": self.errors,
+        }
 
 
 def register_sync_tasks() -> None:
@@ -183,5 +212,125 @@ def register_sync_tasks() -> None:
         # Placeholder for extraction pipeline
         logger.info(f"Processing extraction for {source_type}/{artifact_id}")
         return {"status": "pending", "artifact_id": artifact_id}
+
+    @task_registry.register("sync.all_users")
+    async def sync_all_users(stale_hours: int = 24) -> dict:
+        """Sync all users with stale data sources.
+
+        This task is designed to run periodically (e.g., every 24 hours) to
+        ensure all users' data is kept up-to-date. It queries for users with
+        stale sources (last_sync > stale_hours or null) and triggers sync
+        for each user's sources.
+
+        Errors for one user don't prevent syncing other users. All errors
+        are collected and logged at the end.
+
+        Args:
+            stale_hours: Consider sources stale if last_sync > this many hours.
+                        Default is 24 hours.
+
+        Returns:
+            Dictionary with sync statistics including:
+            - users_checked: Total users with data sources checked
+            - users_synced: Users that were synced successfully
+            - users_with_errors: Users that had at least one sync error
+            - total_sources_synced: Total sources synced across all users
+            - total_sources_failed: Total sources that failed to sync
+            - errors: List of error messages (truncated to 100)
+        """
+        from sqlalchemy import distinct, func, or_, select
+
+        from backend.core.enums import SyncStatus
+        from backend.db.models.data_source import DataSource
+        from backend.db.session import async_session_maker
+        from backend.services.sync import get_sync_worker
+
+        stats = PeriodicSyncStats()
+        stale_threshold = datetime.now(timezone.utc) - timedelta(hours=stale_hours)
+
+        logger.info(
+            f"Starting periodic sync for all users: stale_hours={stale_hours}, "
+            f"threshold={stale_threshold.isoformat()}"
+        )
+
+        async with async_session_maker() as session:
+            # Find distinct users with stale or never-synced sources
+            # A source is stale if:
+            # 1. last_sync_at is NULL (never synced)
+            # 2. last_sync_at is older than stale_threshold
+            # We exclude sources currently syncing to avoid conflicts
+            stale_users_query = (
+                select(distinct(DataSource.user_id))
+                .where(
+                    or_(
+                        DataSource.last_sync_at.is_(None),
+                        DataSource.last_sync_at < stale_threshold,
+                    )
+                )
+                .where(DataSource.sync_status != SyncStatus.SYNCING.value)
+            )
+
+            result = await session.execute(stale_users_query)
+            stale_user_ids = [row[0] for row in result.fetchall()]
+
+            stats.users_checked = len(stale_user_ids)
+            logger.info(f"Found {stats.users_checked} users with stale sources")
+
+            if not stale_user_ids:
+                logger.info("No users need syncing")
+                return stats.to_dict()
+
+            # Get the sync worker
+            sync_worker = get_sync_worker()
+
+            # Sync each user's sources
+            for user_id in stale_user_ids:
+                user_id_str = str(user_id)
+                user_had_error = False
+
+                try:
+                    logger.debug(f"Syncing user {user_id_str}")
+
+                    # Sync user's sources
+                    sync_results = await sync_worker.sync_user_sources(
+                        user_id=user_id,
+                        session=session,
+                    )
+
+                    # Count successful and failed sources
+                    for result in sync_results:
+                        if result.success:
+                            stats.total_sources_synced += 1
+                        else:
+                            stats.total_sources_failed += 1
+                            user_had_error = True
+                            if len(stats.errors) < 100:  # Limit error list size
+                                stats.errors.append(
+                                    f"User {user_id_str} - {result.source_type}: {result.error}"
+                                )
+
+                    if user_had_error:
+                        stats.users_with_errors += 1
+                    else:
+                        stats.users_synced += 1
+
+                except Exception as e:
+                    # Catch all errors for individual users to prevent affecting others
+                    stats.users_with_errors += 1
+                    error_msg = f"User {user_id_str}: {str(e)}"
+                    logger.error(f"Failed to sync user {user_id_str}: {e}")
+
+                    if len(stats.errors) < 100:
+                        stats.errors.append(error_msg)
+
+        # Log final statistics
+        logger.info(
+            f"Periodic sync completed: checked={stats.users_checked}, "
+            f"synced={stats.users_synced}, errors={stats.users_with_errors}, "
+            f"sources_synced={stats.total_sources_synced}, "
+            f"sources_failed={stats.total_sources_failed}"
+        )
+
+        return stats.to_dict()
 
     logger.debug("Sync tasks registered")

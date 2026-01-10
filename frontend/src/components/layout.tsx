@@ -63,10 +63,10 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
       <div className="p-4 border-t border-border/50 bg-secondary/10">
         <div className="flex items-center gap-3 mb-3 px-2">
           <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-xs font-bold text-primary border border-primary/20">
-            {user?.firstName?.[0] || user?.email?.[0] || "U"}
+            {user?.displayName?.[0] || user?.email?.[0] || "U"}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium truncate">{user?.firstName || "User"}</p>
+            <p className="text-sm font-medium truncate">{user?.displayName || "User"}</p>
             <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
           </div>
         </div>
