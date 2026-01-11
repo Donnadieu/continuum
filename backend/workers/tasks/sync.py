@@ -345,7 +345,22 @@ def register_sync_tasks() -> None:
 
         # Initialize services
         storage = get_storage_service()
-        memory_service = get_memory_service(storage=storage)
+
+        # Connect to Neo4j for graph indexing
+        graph = None
+        try:
+            from backend.graph.service import Neo4jService
+
+            graph = Neo4jService()
+            await graph.connect()
+            if not graph.is_connected:
+                logger.warning("Neo4j not available, extraction will skip graph indexing")
+                graph = None
+        except Exception as e:
+            logger.warning(f"Failed to connect to Neo4j: {e}")
+            graph = None
+
+        memory_service = get_memory_service(storage=storage, graph=graph)
 
         # Initialize extractors with MemoryService injection
         person_extractor = PersonExtractor(
@@ -399,6 +414,11 @@ def register_sync_tasks() -> None:
             result["status"] = "failed"
             result["errors"].append(str(e))
             logger.error(f"Extraction failed for {artifact_id}: {e}")
+
+        finally:
+            # Close Neo4j connection
+            if graph:
+                await graph.close()
 
         return result
 
