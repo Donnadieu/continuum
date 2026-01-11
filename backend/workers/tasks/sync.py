@@ -5,14 +5,16 @@ Handles:
 - Incremental sync updates
 - Sync status tracking
 - Periodic sync for all users
+- Extraction runner for post-sync entity extraction
 """
 
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
-from backend.workers.base import task_registry
+from backend.workers.base import BackgroundWorker, task_registry
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,96 @@ class PeriodicSyncStats:
             "total_sources_failed": self.total_sources_failed,
             "errors": self.errors,
         }
+
+
+async def run_extraction(
+    user_id: str,
+    raw_items: list[dict[str, Any]],
+    worker: BackgroundWorker | None = None,
+) -> int:
+    """Run extraction on raw items after sync.
+
+    Loads extractors from the registry configuration and queues
+    process_extraction tasks for each raw item. Continues processing
+    remaining items if any individual item fails.
+
+    Args:
+        user_id: User UUID as string
+        raw_items: List of raw item dicts from sync operations.
+            Each item should have at minimum:
+            - source_type: The data source type (e.g., 'google_gmail')
+            - id: Unique identifier for the item
+        worker: Optional BackgroundWorker instance. If not provided,
+            creates a temporary worker for immediate execution.
+
+    Returns:
+        Count of successfully queued extraction tasks.
+    """
+    from backend.config import get_extractors_for_source
+
+    if not raw_items:
+        logger.debug("No raw items to extract")
+        return 0
+
+    queued_count = 0
+
+    for item in raw_items:
+        source_type = item.get("source_type", "")
+        artifact_id = item.get("id", "")
+
+        if not source_type or not artifact_id:
+            logger.warning(
+                f"Skipping extraction for item with missing source_type or id: {item}"
+            )
+            continue
+
+        # Check if extractors are configured for this source type
+        extractors = get_extractors_for_source(source_type)
+        if not extractors:
+            logger.debug(f"No extractors configured for source_type: {source_type}")
+            continue
+
+        try:
+            if worker:
+                # Queue task via worker
+                await worker.submit(
+                    "sync.process_extraction",
+                    user_id=user_id,
+                    source_type=source_type,
+                    artifact_id=artifact_id,
+                    raw_data=item,
+                )
+                queued_count += 1
+                logger.debug(
+                    f"Queued extraction for {source_type}/{artifact_id} via worker"
+                )
+            else:
+                # Direct execution without worker (for testing/immediate processing)
+                handler = task_registry.get("sync.process_extraction")
+                if handler:
+                    await handler(
+                        user_id=user_id,
+                        source_type=source_type,
+                        artifact_id=artifact_id,
+                        raw_data=item,
+                    )
+                    queued_count += 1
+                    logger.debug(
+                        f"Executed extraction for {source_type}/{artifact_id} directly"
+                    )
+                else:
+                    logger.warning(
+                        "process_extraction task not registered, "
+                        f"skipping extraction for {artifact_id}"
+                    )
+        except Exception as e:
+            logger.warning(
+                f"Failed to queue extraction for {source_type}/{artifact_id}: {e}"
+            )
+            # Continue with other items
+
+    logger.info(f"Extraction completed: {queued_count} items queued for user {user_id}")
+    return queued_count
 
 
 def register_sync_tasks() -> None:
