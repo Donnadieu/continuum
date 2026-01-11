@@ -42,6 +42,8 @@ export {
 export { GoogleServicesModal } from "./GoogleServicesModal";
 export { LinkedInImportModal } from "./LinkedInImportModal";
 export { ManualNotesModal } from "./ManualNotesModal";
+export { DisconnectConfirmDialog } from "./DisconnectConfirmDialog";
+export type { DisconnectConfirmDialogProps } from "./DisconnectConfirmDialog";
 
 // Connected sources list
 export { ConnectedSourcesList } from "./ConnectedSourcesList";

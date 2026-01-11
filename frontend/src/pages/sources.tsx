@@ -4,7 +4,7 @@
 
 import { useState, useEffect } from "react";
 import { SidebarLayout } from "@/components/layout";
-import { useSources } from "@/hooks/use-continuum";
+import { useSources, useDisconnectSource } from "@/hooks/use-continuum";
 import { Database } from "lucide-react";
 import {
   SourceCard,
@@ -13,6 +13,7 @@ import {
   LinkedInImportModal,
   ManualNotesModal,
   ConnectedSourcesList,
+  DisconnectConfirmDialog,
 } from "@/components/sources";
 import {
   SOURCE_CATEGORIES,
@@ -75,6 +76,16 @@ export default function SourcesPage() {
   // State for Manual Notes modal
   const [manualNotesModalOpen, setManualNotesModalOpen] = useState(false);
 
+  // State for Disconnect confirmation dialog
+  const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(false);
+  const [sourceToDisconnect, setSourceToDisconnect] = useState<{
+    source: SourceConfig;
+    dataSource: DataSource;
+  } | null>(null);
+
+  // Disconnect mutation
+  const disconnectMutation = useDisconnectSource();
+
   // Handle OAuth callback URL parameters
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -127,9 +138,33 @@ export default function SourcesPage() {
     console.log("Connect clicked:", source.id);
   };
 
+  // Handle clicking disconnect - opens confirmation dialog
   const handleDisconnect = (source: SourceConfig, dataSource: DataSource) => {
-    // TODO: Implement disconnect confirmation and API call (US-014)
-    console.log("Disconnect clicked:", source.id, dataSource.id);
+    setSourceToDisconnect({ source, dataSource });
+    setDisconnectDialogOpen(true);
+  };
+
+  // Handle confirming disconnect - calls API
+  const handleConfirmDisconnect = () => {
+    if (!sourceToDisconnect) return;
+
+    disconnectMutation.mutate(sourceToDisconnect.dataSource.id, {
+      onSuccess: () => {
+        setDisconnectDialogOpen(false);
+        setSourceToDisconnect(null);
+        toast({
+          title: "Source disconnected",
+          description: `${sourceToDisconnect.source.name} has been disconnected successfully.`,
+        });
+      },
+      onError: (error) => {
+        toast({
+          title: "Failed to disconnect",
+          description: error instanceof Error ? error.message : "An error occurred while disconnecting.",
+          variant: "destructive",
+        });
+      },
+    });
   };
 
   // Handle LinkedIn import success
@@ -230,6 +265,18 @@ export default function SourcesPage() {
         open={manualNotesModalOpen}
         onOpenChange={setManualNotesModalOpen}
         onSuccess={handleManualNotesSuccess}
+      />
+
+      {/* Disconnect Confirmation Dialog */}
+      <DisconnectConfirmDialog
+        open={disconnectDialogOpen}
+        onOpenChange={(open) => {
+          setDisconnectDialogOpen(open);
+          if (!open) setSourceToDisconnect(null);
+        }}
+        sourceName={sourceToDisconnect?.source.name ?? ""}
+        onConfirm={handleConfirmDisconnect}
+        isDisconnecting={disconnectMutation.isPending}
       />
     </SidebarLayout>
   );

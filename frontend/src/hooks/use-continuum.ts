@@ -74,6 +74,18 @@ export function useSources() {
   });
 }
 
+export function useDisconnectSource() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (sourceId: string) => {
+      return api.integrations.disconnect(sourceId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["sources"] });
+    },
+  });
+}
+
 export function useIngestSource() {
   const queryClient = useQueryClient();
   return useMutation({

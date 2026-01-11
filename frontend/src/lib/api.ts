@@ -151,6 +151,10 @@ export const integrationsApi = {
       method: 'POST',
       body: JSON.stringify({ content }),
     }),
+  disconnect: (sourceId: string) =>
+    apiRequest<{ deleted_id: string }>(`/integrations/${sourceId}`, {
+      method: 'DELETE',
+    }),
 };
 
 // Sync API
