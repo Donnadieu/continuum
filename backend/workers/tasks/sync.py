@@ -14,6 +14,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from backend.config import get_extractors_for_source
+from backend.extractors.person import PersonExtractor
+from backend.extractors.relationship import RelationshipExtractor
+from backend.memory.service import get_memory_service
+from backend.storage.interface import get_storage_service
 from backend.workers.base import BackgroundWorker, task_registry
 
 logger = logging.getLogger(__name__)
@@ -69,8 +74,6 @@ async def run_extraction(
     Returns:
         Count of successfully queued extraction tasks.
     """
-    from backend.config import get_extractors_for_source
-
     if not raw_items:
         logger.debug("No raw items to extract")
         return 0
@@ -307,11 +310,6 @@ def register_sync_tasks() -> None:
         Returns:
             Extraction result with counts for persons and relationships extracted
         """
-        from backend.extractors.person import PersonExtractor
-        from backend.extractors.relationship import RelationshipExtractor
-        from backend.memory.service import get_memory_service
-        from backend.storage.interface import get_storage_service
-
         logger.info(f"Processing extraction for {source_type}/{artifact_id}")
 
         result: dict = {

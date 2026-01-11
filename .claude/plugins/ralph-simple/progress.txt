@@ -13,6 +13,7 @@ Started: Sun Jan 11 11:14:05 EST 2026
 - Backend extractors are in `backend/extractors/` with PersonExtractor, RelationshipExtractor, EventExtractor, FactExtractor
 - Pre-existing test failure: `test_delete_integration_not_implemented` expects 501 but gets 404 - ignore for now
 - Pre-existing mypy errors in `backend/config/settings.py` - these don't affect new code
+- When patching module-level imports in tests, patch where imports are **used** not where they're **defined** (e.g., `backend.workers.tasks.sync.PersonExtractor` not `backend.extractors.person.PersonExtractor`)
 ---
 
 ## 2026-01-11T16:16:06Z - US-001
@@ -265,4 +266,52 @@ Started: Sun Jan 11 11:14:05 EST 2026
   - Tests need to destructure tuple: `paths, raw_items = await service.sync_messages()`
   - Pre-existing mypy errors exist (260 errors) - these are not introduced by new code
   - Pre-existing test failure: test_delete_integration_not_implemented - ignore per codebase patterns
+---
+
+## 2026-01-11T19:10:18Z - US-001 (Code Review Fixes)
+- What was implemented: Moved `run_extraction` import from inside try/except block to module level
+- Files changed:
+  - Modified `backend/services/sync/__init__.py` - moved import to line 29 with other module imports
+- **Learnings for future iterations:**
+  - Import was previously inside `_sync_source` method, within a try/except block, which masked import errors as "extraction failures"
+  - Module-level imports ensure import errors are caught at startup time
+  - Pre-existing mypy errors (66 errors in 14 files) are not introduced by new code changes
+  - Sync worker tests are in `tests/test_services/test_sync_worker.py` (29 tests)
+  - Running tests with `uv run python -m pytest` since direct `pytest` command may fail
+---
+
+## 2026-01-11T19:11:40Z - US-002 (Code Review Fixes)
+- What was implemented: Added explicit UTF-8 encoding to open() call in extraction registry loader
+- Files changed:
+  - Modified `backend/config/__init__.py` - added `encoding="utf-8"` parameter to open() call on line 48
+- **Learnings for future iterations:**
+  - Only one open() call exists in backend codebase for YAML/text files (extraction_registry.yaml)
+  - Use `grep -r "open(" backend/` to find all open() calls in codebase
+  - Pre-existing mypy errors include missing stubs for yaml library - not related to new code
+  - Sync worker tests (29 total) in `tests/test_services/test_sync_worker.py` all pass
+---
+
+## 2026-01-11T19:13:34Z - US-003 (Code Review Fixes)
+- What was implemented: Added sync locking to prevent concurrent syncs on the same data source
+- Files changed:
+  - Modified `backend/services/sync/__init__.py` - added check at start of `_sync_source` method
+  - Modified `tests/test_services/test_sync_worker.py` - added `test_sync_source_already_syncing` test
+- **Learnings for future iterations:**
+  - SyncStatus enum values: PENDING, SYNCING, COMPLETED, ERROR (in `backend/core/enums.py`)
+  - When comparing enum values with database strings, use `.value` (e.g., `SyncStatus.SYNCING.value`)
+  - The sync check returns early before any database updates to avoid unnecessary work
+  - New test validates no database operations (execute/commit) are called when sync is skipped
+  - Sync worker tests now total 30 tests
+---
+
+## 2026-01-11T19:16:37Z - US-004 (Code Review Fixes)
+- What was implemented: Moved imports to module level in sync tasks for run_extraction and process_extraction
+- Files changed:
+  - Modified `backend/workers/tasks/sync.py` - moved imports to module level
+  - Modified `tests/test_services/test_extraction_flow.py` - updated patches to use correct module locations
+- **Learnings for future iterations:**
+  - Imports moved to module level: `get_extractors_for_source`, `PersonExtractor`, `RelationshipExtractor`, `get_memory_service`, `get_storage_service`
+  - When imports are at module level, tests must patch at the module where imports are **used** (e.g., `backend.workers.tasks.sync.PersonExtractor`), not where they're **defined** (e.g., `backend.extractors.person.PersonExtractor`)
+  - Same applies to re-exported imports: if `backend.services.sync` imports `run_extraction` from `backend.workers.tasks.sync`, then tests patching `run_extraction` in `_sync_source` must patch `backend.services.sync.run_extraction`
+  - 30 sync worker tests + 11 extraction flow tests all pass
 ---

@@ -1,76 +1,72 @@
 {
-  "project": "Continuum",
-  "branchName": "ralph/automatic-extraction-after-sync",
-  "description": "Connect sync pipeline to extraction pipeline so entities are automatically extracted after data sync",
+  "project": "Automatic Extraction After Sync - Code Review Fixes",
+  "branchName": "ralph/extraction-sync-fixes",
+  "description": "Fix issues identified in code review for automatic extraction after sync feature",
   "userStories": [
     {
       "id": "US-001",
-      "title": "Create extraction registry configuration",
-      "description": "As a developer, I need a configuration file that maps data source types to their extractors so I can easily add new sources without code changes",
+      "title": "Move run_extraction import to module level",
+      "description": "As a developer, I want imports at module level so that import errors are caught at startup rather than being misleadingly logged as extraction failures",
       "acceptanceCriteria": [
-        "Create backend/config/extraction_registry.yaml with YAML schema",
-        "Registry maps source types (google_gmail, google_calendar, google_contacts, linkedin_import, manual_notes) to extractor classes",
-        "Add registry loader function in backend/config/__init__.py",
-        "uv run pytest passes",
-        "uv run mypy backend passes"
+        "Import 'from backend.workers.tasks.sync import run_extraction' moved to top of backend/services/sync/__init__.py",
+        "Import is outside of any try/except block",
+        "Sync service still functions correctly after change",
+        "Typecheck passes"
       ],
       "priority": 1,
       "passes": true,
-      "notes": "Moved config.py to config/settings.py and re-exported for backward compatibility"
+      "notes": ""
     },
     {
       "id": "US-002",
-      "title": "Modify Gmail sync to return raw items",
-      "description": "As a developer, I need the Gmail sync function to return raw item data so extractors can process it",
+      "title": "Add UTF-8 encoding to file operations",
+      "description": "As a developer, I want explicit UTF-8 encoding on file operations so that the code works consistently across platforms",
       "acceptanceCriteria": [
-        "GmailSyncService.sync_messages() returns tuple of (stored_paths, raw_items)",
-        "raw_items is list of dicts with fields: id, snippet, subject, from, to, date, body, source_type, source_integration",
-        "Existing sync behavior unchanged",
-        "uv run pytest passes"
+        "open() call in backend/config/__init__.py:48 includes encoding='utf-8' parameter",
+        "Any other open() calls for YAML/text files also specify encoding",
+        "Typecheck passes"
       ],
       "priority": 2,
       "passes": true,
-      "notes": "Also updated sync_incremental() to return raw items"
+      "notes": ""
     },
     {
       "id": "US-003",
-      "title": "Modify Calendar sync to return raw items",
-      "description": "As a developer, I need the Calendar sync function to return raw item data so extractors can process it",
+      "title": "Add sync locking to prevent concurrent syncs",
+      "description": "As a user, I want the system to prevent concurrent syncs on the same data source so that sync cursor updates don't collide and create duplicate records",
       "acceptanceCriteria": [
-        "CalendarSyncService.sync_events() returns tuple of (stored_paths, raw_items)",
-        "raw_items is list of dicts with fields: id, summary, description, attendees, start, end, location, source_type, source_integration",
-        "Existing sync behavior unchanged",
-        "uv run pytest passes"
+        "Check sync_status before proceeding in _sync_source or sync entry point",
+        "If sync_status is SYNCING, log warning and return early with appropriate result",
+        "Return SyncResult with success=False and error message when sync is already in progress",
+        "Typecheck passes"
       ],
       "priority": 3,
-      "passes": false,
+      "passes": true,
       "notes": ""
     },
     {
       "id": "US-004",
-      "title": "Modify Contacts sync to return raw items",
-      "description": "As a developer, I need the Contacts sync function to return raw item data so extractors can process it",
+      "title": "Move imports to module level in sync tasks",
+      "description": "As a developer, I want imports at module level in sync tasks so that repeated lookups are avoided in hot paths",
       "acceptanceCriteria": [
-        "ContactsSyncService.sync_contacts() returns SyncResult with additional raw_items field",
-        "raw_items is list of dicts with fields: id, display_name, email_addresses, phone_numbers, organizations, source_type, source_integration",
-        "Existing sync behavior unchanged",
-        "uv run pytest passes"
+        "Imports inside run_extraction function moved to module level where possible",
+        "Imports inside process_extraction function moved to module level where possible",
+        "Functions still work correctly after refactor",
+        "Typecheck passes"
       ],
       "priority": 4,
-      "passes": false,
+      "passes": true,
       "notes": ""
     },
     {
       "id": "US-005",
-      "title": "Add extraction runner to SyncWorker",
-      "description": "As a developer, I need a method in the sync module to run extractors on raw items",
+      "title": "Add assertion for missing task registry handlers",
+      "description": "As a developer, I want the system to fail loudly in development when task handlers are missing so that misconfigurations are caught early",
       "acceptanceCriteria": [
-        "Add run_extraction() function to backend/workers/tasks/sync.py",
-        "Function loads extractors from registry config YAML",
-        "Function runs process_extraction task for each raw item",
-        "Function logs warnings on failure and continues with other items",
-        "Function returns count of successfully queued extractions",
-        "uv run pytest passes"
+        "When task_registry.get returns None, check environment",
+        "In development/test environment, raise an assertion error or warning",
+        "In production, log warning and continue (current behavior)",
+        "Typecheck passes"
       ],
       "priority": 5,
       "passes": false,
@@ -78,16 +74,14 @@
     },
     {
       "id": "US-006",
-      "title": "Trigger extraction after sync",
-      "description": "As a developer, I need sync tasks to trigger extraction after successfully syncing data",
+      "title": "Extract raw_item construction to helper functions",
+      "description": "As a developer, I want raw_item construction in a single helper function so that the code follows DRY principles",
       "acceptanceCriteria": [
-        "Update sync_gmail task to call run_extraction with raw_items after sync",
-        "Update sync_calendar task to call run_extraction with raw_items after sync",
-        "Update sync_contacts task to call run_extraction with raw_items after sync",
-        "Log extraction completion with item count",
-        "Sync completes immediately without waiting for extraction",
-        "Failed extraction does not affect sync status",
-        "uv run pytest passes"
+        "Helper function created for raw_item dictionary construction",
+        "gmail_sync.py uses helper for both incremental and full sync paths",
+        "calendar_sync.py uses same pattern",
+        "contacts_sync.py uses same pattern",
+        "Typecheck passes"
       ],
       "priority": 6,
       "passes": false,
@@ -95,16 +89,45 @@
     },
     {
       "id": "US-007",
-      "title": "Verify end-to-end extraction flow",
-      "description": "As a user, I want my synced data to be extractable so the chat can answer questions about my contacts",
+      "title": "Replace string-based exception detection with proper types",
+      "description": "As a developer, I want proper exception type checking so that error handling is more robust",
       "acceptanceCriteria": [
-        "Logs show 'Extraction completed' with item count after sync operations",
-        "process_extraction task receives raw_data and processes it",
-        "PersonRecords created in Storage for email senders/recipients",
-        "Manual sync trigger via API also runs extraction",
-        "uv run pytest passes"
+        "Replace 'notFound' in str(e) check in gmail_sync.py with proper exception type check",
+        "Replace '410' in str(e) check in calendar_sync.py with proper exception type check",
+        "Error handling still works correctly for these cases",
+        "Typecheck passes"
       ],
       "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add test for run_extraction with worker parameter",
+      "description": "As a developer, I want test coverage for async queue mode so that the worker path is verified",
+      "acceptanceCriteria": [
+        "New test added to test_extraction_flow.py for run_extraction with worker parameter",
+        "Test verifies worker queue receives extraction tasks",
+        "Test covers success and failure scenarios",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Add fixture to reset task_registry after tests",
+      "description": "As a developer, I want test isolation for task registry so that tests don't pollute global state",
+      "acceptanceCriteria": [
+        "pytest fixture created that saves and restores task_registry state",
+        "Tests using register_sync_tasks() use the fixture",
+        "Tests can run in any order without affecting each other",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 9,
       "passes": false,
       "notes": ""
     }

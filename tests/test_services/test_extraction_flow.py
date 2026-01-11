@@ -91,7 +91,7 @@ class TestRunExtraction:
         self, user_id, gmail_raw_items
     ):
         """Test that run_extraction queues tasks for sources with extractors configured."""
-        with patch("backend.config.get_extractors_for_source") as mock_get_extractors:
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
             with patch("backend.workers.base.task_registry.get") as mock_get_handler:
                 # Configure extractors for gmail
                 mock_get_extractors.return_value = [
@@ -126,7 +126,7 @@ class TestRunExtraction:
             },  # Valid
         ]
 
-        with patch("backend.config.get_extractors_for_source") as mock_get_extractors:
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
             with patch("backend.workers.base.task_registry.get") as mock_get_handler:
                 mock_get_extractors.return_value = ["PersonExtractor"]
                 mock_handler = AsyncMock(return_value={"status": "completed"})
@@ -146,7 +146,7 @@ class TestRunExtraction:
         self, user_id, gmail_raw_items
     ):
         """Test that sources without configured extractors are skipped."""
-        with patch("backend.config.get_extractors_for_source") as mock_get_extractors:
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
             # No extractors configured
             mock_get_extractors.return_value = []
 
@@ -173,7 +173,7 @@ class TestRunExtraction:
                 raise Exception("First item failed")
             return {"status": "completed"}
 
-        with patch("backend.config.get_extractors_for_source") as mock_get_extractors:
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
             with patch("backend.workers.base.task_registry.get") as mock_get_handler:
                 mock_get_extractors.return_value = ["PersonExtractor"]
                 mock_get_handler.return_value = failing_handler
@@ -202,7 +202,7 @@ class TestRunExtraction:
         """Test that 'Extraction completed' is logged with item count."""
         import logging
 
-        with patch("backend.config.get_extractors_for_source") as mock_get_extractors:
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
             with patch("backend.workers.base.task_registry.get") as mock_get_handler:
                 mock_get_extractors.return_value = ["PersonExtractor"]
                 mock_handler = AsyncMock(return_value={"status": "completed"})
@@ -250,10 +250,12 @@ class TestProcessExtraction:
         # Register tasks
         register_sync_tasks()
 
-        with patch("backend.extractors.person.PersonExtractor") as MockPersonExtractor:
-            with patch("backend.extractors.relationship.RelationshipExtractor") as MockRelExtractor:
-                with patch("backend.storage.interface.get_storage_service") as mock_storage:
-                    with patch("backend.memory.service.get_memory_service") as mock_memory:
+        # Note: Patch at module level where imports are used (backend.workers.tasks.sync)
+        # not where they're defined (backend.extractors.*)
+        with patch("backend.workers.tasks.sync.PersonExtractor") as MockPersonExtractor:
+            with patch("backend.workers.tasks.sync.RelationshipExtractor") as MockRelExtractor:
+                with patch("backend.workers.tasks.sync.get_storage_service") as mock_storage:
+                    with patch("backend.workers.tasks.sync.get_memory_service") as mock_memory:
                         # Setup mocks
                         mock_person_extractor = AsyncMock()
                         mock_person_extractor.extract_and_store = AsyncMock(
@@ -373,7 +375,9 @@ class TestSyncTriggersExtraction:
             worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
             with patch("backend.services.sync.sync_gmail") as mock_sync:
-                with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                # Note: Patch at module level where imports are used (backend.services.sync)
+                # not where they're defined (backend.workers.tasks.sync)
+                with patch("backend.services.sync.run_extraction") as mock_extract:
                     mock_sync.return_value = (2, "cursor", raw_items)
                     mock_extract.return_value = 2
 
@@ -420,7 +424,9 @@ class TestSyncTriggersExtraction:
             worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
             with patch("backend.services.sync.sync_gmail") as mock_sync:
-                with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                # Note: Patch at module level where imports are used (backend.services.sync)
+                # not where they're defined (backend.workers.tasks.sync)
+                with patch("backend.services.sync.run_extraction") as mock_extract:
                     mock_sync.return_value = (5, "cursor", [{"id": "1"}])
                     # Extraction fails
                     mock_extract.side_effect = Exception("Extraction failed")
