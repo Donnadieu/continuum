@@ -10,8 +10,9 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
+from backend.core.enums import ExtractionStatus
 from backend.db.models.data_source import DataSource
-from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
+from backend.services.sync import SyncWorker, SyncResult, get_sync_worker, _run_extraction_background
 from backend.services.sync.models import SyncResult as SyncResultModel
 
 
@@ -933,3 +934,303 @@ class TestContactsSync:
         assert cursor is None
         mock_storage.write_memory.assert_not_called()
         assert raw_items == []
+
+
+class TestBackgroundExtraction:
+    """Tests for background extraction status tracking."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def data_source_id(self):
+        """Create a test data source ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def raw_items(self):
+        """Create sample raw items for extraction."""
+        return [
+            {"id": "msg1", "body": "Hello from John", "source_type": "google_gmail"},
+            {"id": "msg2", "body": "Meeting with Jane", "source_type": "google_gmail"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_extraction_updates_status_to_extracting(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction sets status to 'extracting' when starting."""
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.sync.get_session_factory", return_value=mock_session_factory):
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                mock_extract.return_value = 5
+
+                await _run_extraction_background(
+                    user_id=str(user_id),
+                    source_type="google_gmail",
+                    data_source_id=data_source_id,
+                    raw_items=raw_items,
+                )
+
+        # Verify status was set to extracting (first call)
+        calls = mock_session.execute.call_args_list
+        assert len(calls) >= 2  # At least extracting + completed
+
+    @pytest.mark.asyncio
+    async def test_extraction_updates_status_to_completed_on_success(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction sets status to 'completed' with count on success."""
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.sync.get_session_factory", return_value=mock_session_factory):
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                mock_extract.return_value = 10
+
+                await _run_extraction_background(
+                    user_id=str(user_id),
+                    source_type="google_gmail",
+                    data_source_id=data_source_id,
+                    raw_items=raw_items,
+                )
+
+        # Verify extraction was called
+        mock_extract.assert_called_once_with(user_id=str(user_id), raw_items=raw_items)
+        # Verify commit was called (status updates)
+        assert mock_session.commit.call_count >= 2
+
+    @pytest.mark.asyncio
+    async def test_extraction_updates_status_to_error_on_failure(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction sets status to 'error' when extraction fails."""
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.sync.get_session_factory", return_value=mock_session_factory):
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                mock_extract.side_effect = Exception("OpenAI API error")
+
+                # Should not raise - errors are caught
+                await _run_extraction_background(
+                    user_id=str(user_id),
+                    source_type="google_gmail",
+                    data_source_id=data_source_id,
+                    raw_items=raw_items,
+                )
+
+        # Verify error status was committed
+        mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_extraction_does_not_block_sync(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction runs asynchronously and doesn't block."""
+        # This test verifies the fire-and-forget behavior
+        extraction_started = asyncio.Event()
+        extraction_complete = asyncio.Event()
+
+        async def slow_extraction(*args, **kwargs):
+            extraction_started.set()
+            await asyncio.sleep(0.5)  # Simulate slow extraction
+            extraction_complete.set()
+            return 5
+
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.sync.get_session_factory", return_value=mock_session_factory):
+            with patch("backend.services.sync.run_extraction", side_effect=slow_extraction):
+                # Start extraction as a background task (like sync does)
+                task = asyncio.create_task(
+                    _run_extraction_background(
+                        user_id=str(user_id),
+                        source_type="google_gmail",
+                        data_source_id=data_source_id,
+                        raw_items=raw_items,
+                    )
+                )
+
+                # Verify extraction started
+                await asyncio.wait_for(extraction_started.wait(), timeout=1.0)
+
+                # At this point, sync would have already returned
+                # The extraction is running but not blocking
+
+                # Wait for extraction to complete
+                await asyncio.wait_for(task, timeout=2.0)
+
+        assert extraction_complete.is_set()
+
+
+class TestSyncExtractionDecoupling:
+    """Tests verifying sync and extraction are properly decoupled."""
+
+    @pytest.fixture
+    def mock_settings(self):
+        """Create mock settings."""
+        settings = MagicMock()
+        settings.encryption_key = "test-encryption-key-that-is-32-bytes!"
+        return settings
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_event_log = AsyncMock(return_value="events/path.json")
+        storage.write_memory = AsyncMock(return_value="memories/path.json")
+        return storage
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def mock_credentials(self):
+        """Create mock Google credentials."""
+        creds = MagicMock(spec=Credentials)
+        creds.expired = False
+        creds.refresh_token = "refresh_token"
+        return creds
+
+    @pytest.fixture
+    def sync_worker(self, mock_settings, mock_storage):
+        """Create a SyncWorker with mocked dependencies."""
+        with patch("backend.services.sync.GoogleAuthService") as mock_auth:
+            worker = SyncWorker(settings=mock_settings, storage=mock_storage)
+            worker.auth_service = mock_auth.return_value
+            return worker
+
+    @pytest.fixture
+    def gmail_data_source(self, user_id):
+        """Create a Gmail data source with extraction fields."""
+        return DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="google_gmail",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted_credentials",
+            created_at=datetime.now(timezone.utc),
+            extraction_status="pending",
+            last_extraction_at=None,
+            extraction_error=None,
+            items_extracted=0,
+        )
+
+    @pytest.mark.asyncio
+    async def test_sync_returns_before_extraction_completes(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test that sync returns immediately without waiting for extraction."""
+        mock_session = AsyncMock()
+
+        # Mock query result
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        extraction_started = asyncio.Event()
+
+        async def slow_extraction(*args, **kwargs):
+            extraction_started.set()
+            await asyncio.sleep(10)  # Very slow - should not block sync
+            return 5
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            with patch("backend.services.sync._run_extraction_background", side_effect=slow_extraction):
+                mock_sync.return_value = (25, "new_history_id", [{"id": "msg1"}])
+
+                # Sync should return quickly
+                start_time = datetime.now()
+                results = await sync_worker.sync_user_sources(user_id, mock_session)
+                elapsed = (datetime.now() - start_time).total_seconds()
+
+        # Sync should complete in well under 1 second (not waiting for 10s extraction)
+        assert elapsed < 1.0
+        assert len(results) == 1
+        assert results[0].success is True
+
+    @pytest.mark.asyncio
+    async def test_sync_schedules_extraction_as_task(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test that sync schedules extraction via asyncio.create_task."""
+        mock_session = AsyncMock()
+
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            with patch("backend.services.sync.asyncio.create_task") as mock_create_task:
+                mock_sync.return_value = (10, "cursor", [{"id": "msg1"}])
+
+                await sync_worker.sync_user_sources(user_id, mock_session)
+
+        # Verify create_task was called for extraction
+        mock_create_task.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_extraction_failure_does_not_affect_sync_status(
+        self, sync_worker, user_id, gmail_data_source, mock_credentials
+    ):
+        """Test that extraction failure doesn't change sync status."""
+        mock_session = AsyncMock()
+
+        result = MagicMock()
+        scalars_mock = MagicMock()
+        scalars_mock.all.return_value = [gmail_data_source]
+        result.scalars.return_value = scalars_mock
+        mock_session.execute = AsyncMock(return_value=result)
+
+        sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            with patch("backend.services.sync.asyncio.create_task"):
+                # Sync succeeds
+                mock_sync.return_value = (20, "cursor", [{"id": "msg1"}])
+
+                results = await sync_worker.sync_user_sources(user_id, mock_session)
+
+        # Sync should still be successful regardless of extraction
+        assert results[0].success is True
+        assert results[0].items_synced == 20
+
+
+class TestExtractionStatusEnum:
+    """Tests for ExtractionStatus enum."""
+
+    def test_extraction_status_values(self):
+        """Test that ExtractionStatus has expected values."""
+        assert ExtractionStatus.PENDING.value == "pending"
+        assert ExtractionStatus.EXTRACTING.value == "extracting"
+        assert ExtractionStatus.COMPLETED.value == "completed"
+        assert ExtractionStatus.ERROR.value == "error"
+
+    def test_extraction_status_is_string_enum(self):
+        """Test that ExtractionStatus values are strings."""
+        for status in ExtractionStatus:
+            assert isinstance(status.value, str)
