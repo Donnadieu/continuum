@@ -187,14 +187,14 @@ export default function SourcesPage() {
 
   return (
     <SidebarLayout>
-      <div className="flex flex-col h-full max-w-5xl mx-auto w-full p-4 md:p-8 space-y-8 overflow-y-auto">
+      <div className="flex flex-col h-full max-w-5xl mx-auto w-full p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8 overflow-y-auto">
         {/* Hero Section */}
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Database className="w-6 h-6 text-primary" />
+          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+            <Database className="w-5 h-5 sm:w-6 sm:h-6 text-primary shrink-0" />
             Data Sources
           </h1>
-          <p className="text-muted-foreground mt-1">
+          <p className="text-sm sm:text-base text-muted-foreground mt-1">
             Connect your digital life to feed Continuum's memory. Available
             sources can be connected now; others are coming soon.
           </p>

@@ -1,0 +1,235 @@
+# Ralph Progress Log
+Started: Sun Jan 11 11:14:05 EST 2026
+
+## Codebase Patterns
+- Use `npm run check` for TypeScript validation (not `npm run typecheck`)
+- Frontend uses @tanstack/react-query for data fetching
+- Hooks for integrations live in `frontend/src/hooks/use-onboarding.ts`
+- Source types defined in `frontend/src/types/index.ts` include DataSource with `sourceType` field
+- Pre-existing typecheck errors exist in UI components due to missing radix-ui dependencies - these are not related to new code
+- Tailwind breakpoints: `sm` (640px), `md` (768px), `lg` (1024px) - use sm for 640px tablet breakpoint
+- Modals need `max-h-[90vh] overflow-y-auto` to scroll properly on small screens
+- For responsive text/icons: `text-sm sm:text-base`, `w-5 h-5 sm:w-6 sm:h-6`, `hidden sm:inline`
+---
+
+## 2026-01-11T16:16:06Z - US-001
+- What was implemented: Created central source configuration file with all data sources
+- Files changed:
+  - Created `frontend/src/config/sources.ts`
+- **Learnings for future iterations:**
+  - The config directory needed to be created (didn't exist before)
+  - 27 sources total defined: 5 available (Gmail, Calendar, Contacts, LinkedIn, Manual Notes), 22 coming soon
+  - Helper functions `getSourcesByCategory()`, `getSourceById()`, `getSourceByType()`, `getAvailableSources()`, `getComingSoonSources()` provided for flexibility
+  - Source types match backend DataSource.sourceType values (e.g., `google_gmail`, `linkedin_import`, `manual_notes`)
+---
+
+## 2026-01-11T16:20:38Z - US-002
+- What was implemented: Created SVG icon components for all data source providers
+- Files changed:
+  - Created `frontend/src/components/sources/SourceIcons.tsx`
+- **Learnings for future iterations:**
+  - Created `sources/` directory under `components/` for source-related components
+  - Icons use official brand colors (e.g., #0A66C2 for LinkedIn, #1DB954 for Spotify)
+  - All icons accept `className` prop for flexible sizing
+  - `SourceIconMap` provides mapping from provider name to icon component
+  - `getSourceIcon(provider)` helper function returns correct icon or fallback `GenericSourceIcon`
+  - Uses `cn()` utility from `@/lib/utils` for className merging (standard pattern in codebase)
+  - Instagram icon uses SVG gradient for multicolor effect
+  - ManualIcon uses lucide-react's FileText as base
+---
+
+## 2026-01-11T16:23:39Z - US-003
+- What was implemented: Created reusable SourceCard component with three visual states
+- Files changed:
+  - Created `frontend/src/components/sources/SourceCard.tsx`
+- **Learnings for future iterations:**
+  - SourceCard has three states: `available`, `connected`, `coming_soon`
+  - State is auto-derived from `source.available` and `connectedSource` presence, or can be overridden via `stateOverride` prop
+  - Uses `getSourceIcon(source.provider)` from SourceIcons.tsx to get the right icon
+  - Connected state shows SyncStatusBadge component that handles all sync statuses (completed, syncing, error, pending)
+  - Uses `formatDistanceToNow` from date-fns for "2 hours ago" style timestamps
+  - `onConnect` and `onDisconnect` callbacks allow parent to handle connection logic
+  - Dark mode support added via `dark:text-green-400` etc. for badge colors
+  - dev-browser skill has dependency issues (esbuild version conflict) - browser testing may need manual verification
+---
+
+## 2026-01-11T16:25:42Z - US-004
+- What was implemented: Created SourceCategorySection component for grouping sources by category
+- Files changed:
+  - Created `frontend/src/components/sources/SourceCategorySection.tsx`
+- **Learnings for future iterations:**
+  - Component takes `CategoryInfo` prop (title and description) from sources.ts config
+  - Responsive grid: 1 col mobile (default), 2 cols tablet (`md:grid-cols-2`), 3 cols desktop (`lg:grid-cols-3`)
+  - Uses `space-y-4` for consistent vertical spacing between header and grid
+  - Uses `gap-4` for consistent spacing between grid items
+  - Children are passed through for flexibility - parent page decides what cards to render
+  - Build passes successfully; pre-existing typecheck errors are unrelated to new code
+---
+
+## 2026-01-11T16:27:37Z - US-005
+- What was implemented: Created GoogleServicesModal component for selecting Google services before OAuth
+- Files changed:
+  - Created `frontend/src/components/sources/GoogleServicesModal.tsx`
+- **Learnings for future iterations:**
+  - Modal uses Dialog from shadcn/ui (standard pattern in this codebase)
+  - useGoogleOAuth hook from `use-onboarding.ts` takes services array: `["gmail", "calendar", "contacts"]`
+  - Already-connected services determined by matching `DataSource.sourceType` to service IDs
+  - Source types: `google_gmail`, `google_calendar`, `google_contacts` map to service IDs: `gmail`, `calendar`, `contacts`
+  - `preSelectedService` prop allows opening modal with a specific service pre-checked
+  - Checkbox component from shadcn/ui wraps radix-ui checkbox with proper styling
+  - Used `Loader2` from lucide-react with `animate-spin` class for loading spinner
+  - Loading state shows "Redirecting to Google..." text to give user context
+---
+
+## 2026-01-11T16:29:56Z - US-006
+- What was implemented: Created LinkedInImportModal component for pasting LinkedIn data exports
+- Files changed:
+  - Created `frontend/src/components/sources/LinkedInImportModal.tsx`
+- **Learnings for future iterations:**
+  - useLinkedInImport hook takes `{ content: string, importType?: string }` - importType defaults to "profile"
+  - Used Tabs component from shadcn/ui for Profile/Connections toggle (`@/components/ui/tabs`)
+  - `onSuccess` callback on modal allows parent to trigger toast notifications and refetch
+  - Modal resets state when closing by handling `onOpenChange` with custom logic
+  - Instructions sections use `rounded-lg border bg-muted/50 p-4` for visual grouping
+  - Textarea with `resize-none` class prevents user resizing for cleaner UI
+  - Error display uses `text-destructive` class for red error text styling
+---
+
+## 2026-01-11T16:31:30Z - US-007
+- What was implemented: Created ManualNotesModal component for adding personal notes
+- Files changed:
+  - Created `frontend/src/components/sources/ManualNotesModal.tsx`
+- **Learnings for future iterations:**
+  - useManualNotes hook from `use-onboarding.ts` takes just `content: string` (simpler than LinkedIn which takes an object)
+  - Pattern for modals: Dialog + DialogContent + DialogHeader + DialogDescription + DialogFooter
+  - Included helpful placeholder text with example to guide users on what to write
+  - Info box with bullet list of suggestions (personal background, preferences, goals, hobbies, relationships)
+  - Used FileText icon from lucide-react in title for visual consistency
+  - `onSuccess` callback pattern allows parent to show toast and refetch sources
+  - Build passes; verified with `npm run build` (Vite)
+---
+
+## 2026-01-11T16:33:09Z - US-008
+- What was implemented: Created barrel export file for all source components
+- Files changed:
+  - Created `frontend/src/components/sources/index.ts`
+- **Learnings for future iterations:**
+  - Barrel exports re-export components from a single index.ts file for cleaner imports
+  - Export types alongside components (e.g., `SourceCardProps`, `SourceCategorySectionProps`)
+  - Individual icon components exported along with `SourceIconMap` and `getSourceIcon()` helper
+  - All 6 component files are now importable via `@/components/sources`
+  - Build verification is sufficient when pre-existing typecheck errors exist in unrelated files
+---
+
+## 2026-01-11T16:35:13Z - US-009
+- What was implemented: Rewrote Data Sources page with category-organized layout
+- Files changed:
+  - Rewrote `frontend/src/pages/sources.tsx`
+- **Learnings for future iterations:**
+  - Page now imports components from `@/components/sources` barrel export
+  - Uses `getSourcesByCategory()` from config to get all sources organized by category
+  - `CATEGORY_ORDER` array defines the display order of sections
+  - `findConnectedSource()` helper matches config's `sourceType` to `DataSource.sourceType` from API
+  - Placeholder callbacks (`handleConnect`, `handleDisconnect`) added for later stories (US-010, US-011, US-012)
+  - Removed 253 lines of old code (simulate connect, old styling, inline icons)
+  - Added 83 lines of clean, component-based code
+  - Loading state shows "Loading sources..." while fetching from API
+  - Vite build works even when tsc shows pre-existing errors from missing radix-ui packages
+---
+
+## 2026-01-11T16:38:16Z - US-010
+- What was implemented: Wired up Google OAuth connection flow for Gmail, Calendar, and Contacts
+- Files changed:
+  - Modified `frontend/src/pages/sources.tsx`
+- **Learnings for future iterations:**
+  - Project uses `wouter` for routing, not `react-router-dom` - cannot use `useSearchParams` hook
+  - Use native `URLSearchParams(window.location.search)` to parse URL params
+  - Use `window.history.replaceState({}, "", window.location.pathname)` to clear URL params
+  - Google OAuth callback params: `oauth_success=true`, `oauth_error=true`, `error_message=...`
+  - `GOOGLE_SOURCE_IDS` array maps source config IDs to recognize Google sources
+  - `SOURCE_ID_TO_GOOGLE_SERVICE` maps: `gmail` → `"gmail"`, `google_calendar` → `"calendar"`, `google_contacts` → `"contacts"`
+  - GoogleServicesModal `preSelectedService` prop auto-selects the clicked service
+  - `useSources()` hook returns `refetch` function to refresh connected sources after OAuth
+  - `useToast()` from `@/hooks/use-toast` provides toast notifications
+  - dev-browser skill not available for browser verification - manual testing required
+---
+
+## 2026-01-11T16:40:05Z - US-011
+- What was implemented: Wired up LinkedIn import flow on Data Sources page
+- Files changed:
+  - Modified `frontend/src/pages/sources.tsx`
+- **Learnings for future iterations:**
+  - LinkedIn source has ID `"linkedin"` in sources config
+  - LinkedInImportModal already has `onSuccess` callback built in from US-006
+  - Pattern for wiring up modals: add state, add handler for button click, add success callback, add modal to JSX
+  - Success flow: modal closes → refetch sources → show toast → card updates to connected state automatically
+  - Simple if-check in `handleConnect` to detect source ID and open the right modal
+  - Modal components handle their own internal state (content, loading, errors) - parent just controls open/close and success
+---
+
+## 2026-01-11T16:41:51Z - US-012
+- What was implemented: Wired up Manual Notes flow on Data Sources page
+- Files changed:
+  - Modified `frontend/src/pages/sources.tsx`
+- **Learnings for future iterations:**
+  - Manual Notes source has ID `"manual_notes"` in sources config (note the underscore)
+  - Same pattern as LinkedIn: state + handler + success callback + modal in JSX
+  - ManualNotesModal uses `useManualNotes` hook internally, parent doesn't need to call it directly
+  - Toast message says "Notes added" with description "Your personal notes have been added successfully."
+  - All three available source types now fully wired: Google (OAuth), LinkedIn (import), Manual Notes (add)
+---
+
+## 2026-01-11T16:44:10Z - US-013
+- What was implemented: Created ConnectedSourcesList component displaying summary of connected sources
+- Files changed:
+  - Created `frontend/src/components/sources/ConnectedSourcesList.tsx`
+  - Modified `frontend/src/components/sources/index.ts` (added export)
+  - Modified `frontend/src/pages/sources.tsx` (added ConnectedSourcesList section)
+- **Learnings for future iterations:**
+  - Component shows: icon, name, connection date (formatted with date-fns `format`), last sync time (with `formatDistanceToNow`), sync status badge
+  - Disconnect button uses `md:opacity-0 md:group-hover:opacity-100` for hover-reveal on desktop, always visible on mobile
+  - Uses `getSourceByType()` to match DataSource.sourceType back to SourceConfig for display info
+  - Empty state uses `border-dashed` styling for visual distinction
+  - Badge with count shows number of connected sources in header
+  - `ConnectedSourceRow` is internal component that handles single row display
+  - SyncStatusBadge component duplicated from SourceCard (could be extracted to shared component in future)
+---
+
+## 2026-01-11T16:48:08Z - US-014
+- What was implemented: Full disconnect functionality with confirmation dialog
+- Files changed:
+  - Modified `frontend/src/lib/api.ts` (added `integrationsApi.disconnect()` method)
+  - Modified `frontend/src/hooks/use-continuum.ts` (added `useDisconnectSource` mutation hook)
+  - Created `frontend/src/components/sources/DisconnectConfirmDialog.tsx`
+  - Modified `frontend/src/components/sources/index.ts` (added export for DisconnectConfirmDialog)
+  - Modified `frontend/src/pages/sources.tsx` (wired up disconnect flow)
+- **Learnings for future iterations:**
+  - Backend endpoint `DELETE /integrations/{source_id}` exists but returns 501 Not Implemented
+  - Frontend is ready for when backend implements actual disconnection
+  - AlertDialog from shadcn/ui is used for confirmation dialogs (different from Dialog used for forms)
+  - Pattern: Store `sourceToDisconnect` state with both SourceConfig and DataSource for access during confirmation
+  - Mutation callbacks (onSuccess, onError) passed directly to `mutate()` for per-call handling
+  - Clear state when dialog closes: `if (!open) setSourceToDisconnect(null)`
+  - Used destructive button styling: `bg-destructive text-destructive-foreground hover:bg-destructive/90`
+---
+
+## 2026-01-11T16:51:30Z - US-015
+- What was implemented: Ensured responsive layout for mobile, tablet, and desktop
+- Files changed:
+  - Modified `frontend/src/components/sources/SourceCategorySection.tsx` (changed grid breakpoints)
+  - Modified `frontend/src/components/sources/GoogleServicesModal.tsx` (added max-height and overflow)
+  - Modified `frontend/src/components/sources/LinkedInImportModal.tsx` (added max-height and overflow)
+  - Modified `frontend/src/components/sources/ManualNotesModal.tsx` (added max-height and overflow)
+  - Modified `frontend/src/components/sources/ConnectedSourcesList.tsx` (mobile-friendly row adjustments)
+  - Modified `frontend/src/pages/sources.tsx` (responsive hero section and spacing)
+- **Learnings for future iterations:**
+  - Tailwind breakpoints: `sm` is 640px, `md` is 768px, `lg` is 1024px
+  - For 640px tablet breakpoint, use `sm:grid-cols-2` not `md:grid-cols-2`
+  - Modals need `max-h-[90vh] overflow-y-auto` to scroll on small screens
+  - DialogContent already has responsive behavior built-in: `sm:rounded-lg`, `flex-col-reverse sm:flex-row`
+  - ConnectedSourcesList uses `min-w-[320px]` to enforce horizontal scroll rather than breaking layout
+  - Mobile text can use `text-sm sm:text-base` for size progression
+  - Mobile icons can use `w-5 h-5 sm:w-6 sm:h-6` for responsive sizing with `shrink-0` to prevent squishing
+  - Hide text on mobile with `hidden sm:inline` (e.g., Disconnect button shows only icon on mobile)
+  - `flex-wrap` with `gap-x-2 gap-y-0.5` allows content to wrap nicely on mobile
+---

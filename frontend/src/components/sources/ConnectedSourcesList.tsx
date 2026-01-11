@@ -98,7 +98,7 @@ function ConnectedSourceRow({
   };
 
   return (
-    <div className="group flex items-center gap-4 p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors">
+    <div className="group flex items-center gap-3 sm:gap-4 p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors min-w-[320px]">
       {/* Icon */}
       <div className="w-9 h-9 rounded-lg bg-secondary flex items-center justify-center shrink-0">
         <Icon className="w-4 h-4" />
@@ -112,14 +112,14 @@ function ConnectedSourceRow({
           </span>
           <SyncStatusBadge status={dataSource.syncStatus} />
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-          <span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground mt-0.5">
+          <span className="whitespace-nowrap">
             Connected {format(new Date(dataSource.createdAt), "MMM d, yyyy")}
           </span>
           {dataSource.lastSyncAt && (
             <>
-              <span className="text-muted-foreground/50">•</span>
-              <span>
+              <span className="text-muted-foreground/50 hidden sm:inline">•</span>
+              <span className="whitespace-nowrap">
                 Last synced{" "}
                 {formatDistanceToNow(new Date(dataSource.lastSyncAt), {
                   addSuffix: true,
@@ -140,8 +140,8 @@ function ConnectedSourceRow({
         )}
         onClick={handleDisconnect}
       >
-        <Unplug className="w-4 h-4 mr-1" />
-        Disconnect
+        <Unplug className="w-4 h-4 sm:mr-1" />
+        <span className="hidden sm:inline">Disconnect</span>
       </Button>
     </div>
   );

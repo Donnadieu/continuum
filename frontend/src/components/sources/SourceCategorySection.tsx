@@ -35,7 +35,8 @@ export function SourceCategorySection({
       </div>
 
       {/* Responsive grid of children */}
-      <div className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+      {/* 1 col mobile (<640px), 2 cols tablet (640-1024px), 3 cols desktop (>1024px) */}
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
         {children}
       </div>
     </section>
