@@ -29,7 +29,7 @@ class Settings(BaseSettings):
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = Field(default=80, description="Server port (defaults to 80 for production)")
 
     # Supabase
     supabase_url: str = Field(default="", description="Supabase project URL")

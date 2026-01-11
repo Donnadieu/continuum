@@ -110,7 +110,7 @@ export function SourceCard({
   return (
     <Card
       className={cn(
-        "relative transition-all duration-200",
+        "relative transition-all duration-200 flex flex-col h-full",
         // Available state - interactive with hover
         state === "available" && [
           "cursor-pointer",
@@ -128,7 +128,7 @@ export function SourceCard({
       )}
       onClick={state === "available" ? handleClick : undefined}
     >
-      <CardHeader className="pb-3">
+      <CardHeader className="pb-3 flex-1">
         <div className="flex items-start justify-between gap-2">
           {/* Icon */}
           <div

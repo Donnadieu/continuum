@@ -156,9 +156,25 @@ def create_app() -> FastAPI:
         }
 
     # Serve static frontend files in production (must be last due to catch-all route)
-    static_dir = Path(__file__).parent.parent / "dist" / "public"
-    if static_dir.exists():
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+    # Check multiple possible locations for static files
+    possible_static_dirs = [
+        Path("/app/static"),  # Docker production path
+        Path(__file__).parent.parent / "static",  # Alternative production path
+        Path(__file__).parent.parent / "dist" / "public",  # Local dev path
+    ]
+
+    static_dir = None
+    for candidate in possible_static_dirs:
+        if candidate.exists() and (candidate / "index.html").exists():
+            static_dir = candidate
+            logger.info(f"Serving static files from: {static_dir}")
+            break
+
+    if static_dir:
+        # Mount assets directory for JS/CSS with caching
+        assets_dir = static_dir / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str):

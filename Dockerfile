@@ -86,12 +86,15 @@ RUN chown -R continuum:continuum /app
 # Switch to non-root user
 USER continuum
 
-# Expose port
-EXPOSE 8000
+# Expose port (80 for Autoscale deployments)
+EXPOSE 80
 
-# Health check
+# Set default port (can be overridden by PORT env var)
+ENV PORT=80
+
+# Health check - uses PORT env var
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:${PORT}/health || exit 1
 
-# Run application
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run application - shell form to allow PORT substitution
+CMD uvicorn backend.main:app --host 0.0.0.0 --port ${PORT}
