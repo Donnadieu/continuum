@@ -1,6 +1,6 @@
 """Gmail synchronization logic."""
 
-from typing import Optional, List
+from typing import Any, Optional, List
 from uuid import UUID, uuid4
 
 import structlog
@@ -18,7 +18,7 @@ async def sync_gmail(
     credentials: Credentials,
     storage: StorageService,
     cursor: Optional[str] = None,
-) -> tuple[int, Optional[str]]:
+) -> tuple[int, Optional[str], list[dict[str, Any]]]:
     """Sync Gmail messages.
 
     Args:
@@ -28,13 +28,15 @@ async def sync_gmail(
         cursor: Optional history ID for incremental sync.
 
     Returns:
-        Tuple of (items_synced, new_cursor).
+        Tuple of (items_synced, new_cursor, raw_items) where raw_items is
+        a list of dicts for extraction processing.
     """
     # Build Gmail service
     service = build("gmail", "v1", credentials=credentials)
 
     items_synced = 0
     new_cursor = cursor
+    raw_items: list[dict[str, Any]] = []
 
     # Get profile for historyId
     profile = service.users().getProfile(userId="me").execute()
@@ -86,6 +88,19 @@ async def sync_gmail(
                 )
                 items_synced += 1
 
+                # Build raw item for extraction
+                raw_items.append({
+                    "id": msg["id"],
+                    "snippet": msg.get("snippet", ""),
+                    "subject": headers.get("Subject"),
+                    "from": headers.get("From"),
+                    "to": headers.get("To"),
+                    "date": headers.get("Date"),
+                    "body": msg.get("snippet", ""),  # Use snippet for metadata sync
+                    "source_type": "google_gmail",
+                    "source_integration": "gmail",
+                })
+
         except Exception as e:
             if "notFound" in str(e) or "historyId" in str(e).lower():
                 # History expired, do full sync
@@ -131,5 +146,18 @@ async def sync_gmail(
             )
             items_synced += 1
 
+            # Build raw item for extraction
+            raw_items.append({
+                "id": msg["id"],
+                "snippet": msg.get("snippet", ""),
+                "subject": headers.get("Subject"),
+                "from": headers.get("From"),
+                "to": headers.get("To"),
+                "date": headers.get("Date"),
+                "body": msg.get("snippet", ""),  # Use snippet for metadata sync
+                "source_type": "google_gmail",
+                "source_integration": "gmail",
+            })
+
     new_cursor = current_history_id
-    return items_synced, new_cursor
+    return items_synced, new_cursor, raw_items

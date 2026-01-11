@@ -1,7 +1,7 @@
 """Google Calendar synchronization logic."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List
+from typing import Any, Optional, List
 from uuid import UUID, uuid4
 
 import structlog
@@ -19,7 +19,7 @@ async def sync_calendar(
     credentials: Credentials,
     storage: StorageService,
     cursor: Optional[str] = None,
-) -> tuple[int, Optional[str]]:
+) -> tuple[int, Optional[str], list[dict[str, Any]]]:
     """Sync Google Calendar events.
 
     Args:
@@ -29,12 +29,14 @@ async def sync_calendar(
         cursor: Optional sync token for incremental sync.
 
     Returns:
-        Tuple of (items_synced, new_cursor).
+        Tuple of (items_synced, new_cursor, raw_items) where raw_items is
+        a list of dicts for extraction processing.
     """
     service = build("calendar", "v3", credentials=credentials)
 
     items_synced = 0
     new_cursor = cursor
+    raw_items: list[dict[str, Any]] = []
 
     try:
         # List events, using sync token if available
@@ -93,6 +95,26 @@ async def sync_calendar(
             )
             items_synced += 1
 
+            # Build raw item for extraction
+            raw_items.append({
+                "id": event["id"],
+                "summary": event.get("summary"),
+                "description": event.get("description"),
+                "attendees": [
+                    {
+                        "email": a.get("email"),
+                        "displayName": a.get("displayName"),
+                        "responseStatus": a.get("responseStatus"),
+                    }
+                    for a in event.get("attendees", [])
+                ],
+                "start": start.get("dateTime") or start.get("date"),
+                "end": end.get("dateTime") or end.get("date"),
+                "location": event.get("location"),
+                "source_type": "google_calendar",
+                "source_integration": "calendar",
+            })
+
         new_cursor = events_result.get("nextSyncToken")
 
     except Exception as e:
@@ -101,4 +123,4 @@ async def sync_calendar(
             return await sync_calendar(user_id, credentials, storage, None)
         raise
 
-    return items_synced, new_cursor
+    return items_synced, new_cursor, raw_items

@@ -1,6 +1,6 @@
 """Google Contacts synchronization logic."""
 
-from typing import Optional, List
+from typing import Any, Optional, List
 from uuid import UUID, uuid4
 
 import structlog
@@ -18,7 +18,7 @@ async def sync_contacts(
     credentials: Credentials,
     storage: StorageService,
     cursor: Optional[str] = None,
-) -> tuple[int, Optional[str]]:
+) -> tuple[int, Optional[str], list[dict[str, Any]]]:
     """Sync Google Contacts.
 
     Args:
@@ -28,12 +28,14 @@ async def sync_contacts(
         cursor: Optional page token for pagination.
 
     Returns:
-        Tuple of (items_synced, new_cursor).
+        Tuple of (items_synced, new_cursor, raw_items) where raw_items is
+        a list of dicts for extraction processing.
     """
     service = build("people", "v1", credentials=credentials)
 
     items_synced = 0
     new_cursor = None
+    raw_items: list[dict[str, Any]] = []
 
     # Get connections (contacts)
     results = (
@@ -84,5 +86,16 @@ async def sync_contacts(
         )
         items_synced += 1
 
+        # Build raw item for extraction
+        raw_items.append({
+            "id": person["resourceName"],
+            "display_name": display_name,
+            "email_addresses": emails,
+            "phone_numbers": phones,
+            "organizations": [{"name": org, "title": title}] if org else [],
+            "source_type": "google_contacts",
+            "source_integration": "contacts",
+        })
+
     new_cursor = results.get("nextPageToken")
-    return items_synced, new_cursor
+    return items_synced, new_cursor, raw_items

@@ -109,9 +109,11 @@ class TestSyncWorker:
 
         # Mock Gmail sync
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (25, "new_history_id")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (25, "new_history_id", [{"id": "msg1"}])
+                mock_extract.return_value = 25
 
-            results = await sync_worker.sync_user_sources(user_id, mock_session)
+                results = await sync_worker.sync_user_sources(user_id, mock_session)
 
         assert len(results) == 1
         assert results[0].source_type == "google_gmail"
@@ -152,11 +154,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (10, "history_id")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (10, "history_id", [])
+                mock_extract.return_value = 0
 
-            results = await sync_worker.sync_user_sources(
-                user_id, mock_session, source_types=["google_gmail"]
-            )
+                results = await sync_worker.sync_user_sources(
+                    user_id, mock_session, source_types=["google_gmail"]
+                )
 
         assert len(results) == 1
         assert results[0].source_type == "google_gmail"
@@ -180,10 +184,12 @@ class TestSyncWorker:
 
         with patch("backend.services.sync.sync_gmail") as mock_gmail:
             with patch("backend.services.sync.sync_calendar") as mock_calendar:
-                mock_gmail.return_value = (20, "gmail_cursor")
-                mock_calendar.return_value = (15, "calendar_cursor")
+                with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                    mock_gmail.return_value = (20, "gmail_cursor", [])
+                    mock_calendar.return_value = (15, "calendar_cursor", [])
+                    mock_extract.return_value = 0
 
-                results = await sync_worker.sync_user_sources(user_id, mock_session)
+                    results = await sync_worker.sync_user_sources(user_id, mock_session)
 
         assert len(results) == 2
         gmail_result = next(r for r in results if r.source_type == "google_gmail")
@@ -211,10 +217,12 @@ class TestSyncWorker:
 
         with patch("backend.services.sync.sync_gmail") as mock_gmail:
             with patch("backend.services.sync.sync_calendar") as mock_calendar:
-                mock_gmail.side_effect = Exception("Gmail API error")
-                mock_calendar.return_value = (10, "calendar_cursor")
+                with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                    mock_gmail.side_effect = Exception("Gmail API error")
+                    mock_calendar.return_value = (10, "calendar_cursor", [])
+                    mock_extract.return_value = 0
 
-                results = await sync_worker.sync_user_sources(user_id, mock_session)
+                    results = await sync_worker.sync_user_sources(user_id, mock_session)
 
         assert len(results) == 2
 
@@ -236,11 +244,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (30, "new_cursor")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (30, "new_cursor", [])
+                mock_extract.return_value = 0
 
-            result = await sync_worker._sync_source(
-                user_id, gmail_data_source, mock_session
-            )
+                result = await sync_worker._sync_source(
+                    user_id, gmail_data_source, mock_session
+                )
 
         assert result.success is True
         assert result.source_type == "google_gmail"
@@ -256,11 +266,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_calendar") as mock_sync:
-            mock_sync.return_value = (12, "sync_token")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (12, "sync_token", [])
+                mock_extract.return_value = 0
 
-            result = await sync_worker._sync_source(
-                user_id, calendar_data_source, mock_session
-            )
+                result = await sync_worker._sync_source(
+                    user_id, calendar_data_source, mock_session
+                )
 
         assert result.success is True
         assert result.source_type == "google_calendar"
@@ -275,11 +287,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_contacts") as mock_sync:
-            mock_sync.return_value = (50, "page_token")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (50, "page_token", [])
+                mock_extract.return_value = 0
 
-            result = await sync_worker._sync_source(
-                user_id, contacts_data_source, mock_session
-            )
+                result = await sync_worker._sync_source(
+                    user_id, contacts_data_source, mock_session
+                )
 
         assert result.success is True
         assert result.source_type == "google_contacts"
@@ -337,11 +351,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = expired_creds
 
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (5, "cursor")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (5, "cursor", [])
+                mock_extract.return_value = 0
 
-            await sync_worker._sync_source(
-                user_id, gmail_data_source, mock_session
-            )
+                await sync_worker._sync_source(
+                    user_id, gmail_data_source, mock_session
+                )
 
         expired_creds.refresh.assert_called_once()
 
@@ -354,11 +370,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (10, "cursor")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (10, "cursor", [])
+                mock_extract.return_value = 0
 
-            await sync_worker._sync_source(
-                user_id, gmail_data_source, mock_session
-            )
+                await sync_worker._sync_source(
+                    user_id, gmail_data_source, mock_session
+                )
 
         # Verify status was updated to syncing, then to completed
         assert mock_session.execute.call_count >= 2
@@ -392,11 +410,13 @@ class TestSyncWorker:
         sync_worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
         with patch("backend.services.sync.sync_gmail") as mock_sync:
-            mock_sync.return_value = (20, "cursor")
+            with patch("backend.workers.tasks.sync.run_extraction") as mock_extract:
+                mock_sync.return_value = (20, "cursor", [])
+                mock_extract.return_value = 0
 
-            await sync_worker._sync_source(
-                user_id, gmail_data_source, mock_session
-            )
+                await sync_worker._sync_source(
+                    user_id, gmail_data_source, mock_session
+                )
 
         mock_storage.write_event_log.assert_called_once()
         call_kwargs = mock_storage.write_event_log.call_args[1]
@@ -560,13 +580,14 @@ class TestGmailSync:
                 },
             }
 
-            items, cursor = await sync_gmail(
+            items, cursor, raw_items = await sync_gmail(
                 user_id, mock_credentials, mock_storage, None
             )
 
         assert items == 2
         assert cursor == "12345"
         assert mock_storage.write_memory.call_count == 2
+        assert len(raw_items) == 2
 
     @pytest.mark.asyncio
     async def test_sync_gmail_incremental_sync(self, user_id, mock_storage, mock_credentials):
@@ -607,12 +628,13 @@ class TestGmailSync:
                 },
             }
 
-            items, cursor = await sync_gmail(
+            items, cursor, raw_items = await sync_gmail(
                 user_id, mock_credentials, mock_storage, "old_cursor"
             )
 
         assert items == 1
         assert cursor == "99999"
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_gmail_expired_history_fallback(
@@ -647,12 +669,13 @@ class TestGmailSync:
                 "payload": {"headers": []},
             }
 
-            items, cursor = await sync_gmail(
+            items, cursor, raw_items = await sync_gmail(
                 user_id, mock_credentials, mock_storage, "old_cursor"
             )
 
         assert items == 1
         assert cursor == "12345"
+        assert len(raw_items) == 1
 
 
 class TestCalendarSync:
@@ -698,13 +721,14 @@ class TestCalendarSync:
                 "nextSyncToken": "sync_token_123",
             }
 
-            items, cursor = await sync_calendar(
+            items, cursor, raw_items = await sync_calendar(
                 user_id, mock_credentials, mock_storage, None
             )
 
         assert items == 1
         assert cursor == "sync_token_123"
         mock_storage.write_memory.assert_called_once()
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_calendar_incremental_sync(
@@ -730,12 +754,13 @@ class TestCalendarSync:
                 "nextSyncToken": "new_sync_token",
             }
 
-            items, cursor = await sync_calendar(
+            items, cursor, raw_items = await sync_calendar(
                 user_id, mock_credentials, mock_storage, "old_sync_token"
             )
 
         assert items == 1
         assert cursor == "new_sync_token"
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_calendar_full_sync_required(
@@ -763,11 +788,13 @@ class TestCalendarSync:
 
             mock_service.events().list().execute = execute_side_effect
 
-            items, cursor = await sync_calendar(
+            items, cursor, raw_items = await sync_calendar(
                 user_id, mock_credentials, mock_storage, "expired_token"
             )
 
         assert cursor == "fresh_token"
+        # raw_items will be empty since no events were returned on full sync
+        assert isinstance(raw_items, list)
 
 
 class TestContactsSync:
@@ -820,12 +847,13 @@ class TestContactsSync:
                 ],
             }
 
-            items, cursor = await sync_contacts(
+            items, cursor, raw_items = await sync_contacts(
                 user_id, mock_credentials, mock_storage, None
             )
 
         assert items == 2
         assert mock_storage.write_memory.call_count == 2
+        assert len(raw_items) == 2
 
     @pytest.mark.asyncio
     async def test_sync_contacts_with_pagination(
@@ -849,12 +877,13 @@ class TestContactsSync:
                 "nextPageToken": "next_page",
             }
 
-            items, cursor = await sync_contacts(
+            items, cursor, raw_items = await sync_contacts(
                 user_id, mock_credentials, mock_storage, None
             )
 
         assert items == 1
         assert cursor == "next_page"
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_contacts_empty_result(
@@ -871,10 +900,11 @@ class TestContactsSync:
                 "connections": [],
             }
 
-            items, cursor = await sync_contacts(
+            items, cursor, raw_items = await sync_contacts(
                 user_id, mock_credentials, mock_storage, None
             )
 
         assert items == 0
         assert cursor is None
         mock_storage.write_memory.assert_not_called()
+        assert raw_items == []
