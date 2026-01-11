@@ -122,6 +122,64 @@ async def list_integrations(
     )
 
 
+class SyncAllResponse(BaseModel):
+    """Response for sync all operation."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    message: str
+    sources_queued: int = Field(serialization_alias="sourcesQueued")
+
+
+@router.post("/sync-all", response_model=SyncAllResponse)
+async def trigger_sync_all(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> SyncAllResponse:
+    """
+    Trigger a sync for all connected data sources.
+
+    This will fetch new data from all integrations since the last sync.
+    Useful for manual full refresh or initial data population.
+    """
+    from sqlalchemy import select, func
+    from backend.services.background_sync import is_sync_running_for_user
+
+    # Check if sync is already running
+    if is_sync_running_for_user(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A sync is already running for this user",
+        )
+
+    # Count user's data sources
+    count_query = select(func.count(DataSource.id)).where(
+        DataSource.user_id == current_user.id
+    )
+    result = await session.execute(count_query)
+    source_count = result.scalar() or 0
+
+    if source_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No data sources connected. Connect a data source first.",
+        )
+
+    # Trigger background sync for all sources
+    await trigger_background_sync(user_id=current_user.id)
+
+    logger.info(
+        "Sync all triggered via API",
+        user_id=str(current_user.id),
+        source_count=source_count,
+    )
+
+    return SyncAllResponse(
+        message="Sync started for all data sources",
+        sources_queued=source_count,
+    )
+
+
 @router.get("/google/auth-url", response_model=GoogleAuthUrlResponse)
 async def get_google_auth_url(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -357,19 +415,63 @@ async def add_manual_notes(
 async def trigger_sync(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncStatusResponse:
     """
     Trigger a sync for a specific data source.
 
     This will fetch new data from the integration since the last sync.
     """
-    # TODO: Implement sync trigger
+    from sqlalchemy import select
+    from backend.core.enums import SyncStatus
+    from backend.services.background_sync import is_sync_running_for_user
+
     # 1. Verify user owns this data source
+    query = select(DataSource).where(
+        DataSource.id == source_id,
+        DataSource.user_id == current_user.id,
+    )
+    result = await session.execute(query)
+    data_source = result.scalar_one_or_none()
+
+    if not data_source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Data source not found",
+        )
+
     # 2. Check if sync is already in progress
-    # 3. Trigger background sync job
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Sync not yet implemented",
+    if data_source.sync_status == SyncStatus.SYNCING.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Sync already in progress for this data source",
+        )
+
+    if is_sync_running_for_user(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A sync is already running for this user",
+        )
+
+    # 3. Trigger background sync job for this specific source type
+    await trigger_background_sync(
+        user_id=current_user.id,
+        source_types=[data_source.source_type],
+    )
+
+    logger.info(
+        "Sync triggered via API",
+        user_id=str(current_user.id),
+        source_id=str(source_id),
+        source_type=data_source.source_type,
+    )
+
+    return SyncStatusResponse(
+        id=data_source.id,
+        source_type=data_source.source_type,
+        last_sync_at=data_source.last_sync_at,
+        sync_status=SyncStatus.SYNCING.value,  # Will be syncing now
+        created_at=data_source.created_at,
     )
 
 
@@ -377,14 +479,32 @@ async def trigger_sync(
 async def get_sync_status(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncStatusResponse:
     """
     Get the sync status for a specific data source.
     """
-    # TODO: Implement status retrieval
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Status check not yet implemented",
+    from sqlalchemy import select
+
+    query = select(DataSource).where(
+        DataSource.id == source_id,
+        DataSource.user_id == current_user.id,
+    )
+    result = await session.execute(query)
+    data_source = result.scalar_one_or_none()
+
+    if not data_source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Data source not found",
+        )
+
+    return SyncStatusResponse(
+        id=data_source.id,
+        source_type=data_source.source_type,
+        last_sync_at=data_source.last_sync_at,
+        sync_status=data_source.sync_status,
+        created_at=data_source.created_at,
     )
 
 
