@@ -135,7 +135,7 @@ class CalendarSyncService:
         user_id: UUID,
         event: dict[str, Any],
         calendar_id: str,
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         """Store a calendar event as JSON and create EpisodeRecord.
 
         Args:
@@ -144,7 +144,11 @@ class CalendarSyncService:
             calendar_id: The calendar ID this event belongs to.
 
         Returns:
-            The storage path where the event was written.
+            Tuple of (storage_path, raw_item):
+                - storage_path: The storage path where the event was written.
+                - raw_item: Dict with extraction-ready fields (id, summary,
+                  description, attendees, start, end, location, source_type,
+                  source_integration).
         """
         event_id = event.get("id", "")
 
@@ -201,7 +205,27 @@ class CalendarSyncService:
             episode_id=episode.id,
         )
 
-        return path
+        # Build raw item for extraction processing
+        raw_item: dict[str, Any] = {
+            "id": event_id,
+            "summary": event.get("summary"),
+            "description": event.get("description"),
+            "attendees": [
+                {
+                    "email": a.get("email"),
+                    "displayName": a.get("displayName"),
+                    "responseStatus": a.get("responseStatus"),
+                }
+                for a in event.get("attendees", [])
+            ],
+            "start": event.get("start"),
+            "end": event.get("end"),
+            "location": event.get("location"),
+            "source_type": "google_calendar",
+            "source_integration": "calendar",
+        }
+
+        return path, raw_item
 
     def _parse_event_time(self, time_data: dict[str, Any] | None) -> datetime | None:
         """Parse Google Calendar event time to datetime.
@@ -263,7 +287,7 @@ class CalendarSyncService:
         time_min: datetime | None = None,
         time_max: datetime | None = None,
         max_results: int = 100,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         """Fetch and store calendar events from a specific calendar.
 
         Args:
@@ -275,10 +299,15 @@ class CalendarSyncService:
             max_results: Maximum number of events to fetch per request.
 
         Returns:
-            List of storage paths where events were written.
+            Tuple of (stored_paths, raw_items):
+                - stored_paths: List of storage paths where events were written.
+                - raw_items: List of raw item dicts for extraction processing,
+                  each containing id, summary, description, attendees, start,
+                  end, location, source_type, and source_integration.
         """
         service = self._build_calendar_service(credentials)
         stored_paths: list[str] = []
+        raw_items: list[dict[str, Any]] = []
 
         # Build request parameters
         request_params: dict[str, Any] = {
@@ -311,8 +340,10 @@ class CalendarSyncService:
             events = events_result.get("items", [])
 
             for event in events:
-                path = await self._store_event(user_id, event, calendar_id)
+                path, raw_item = await self._store_event(user_id, event, calendar_id)
                 stored_paths.append(path)
+                if raw_item:
+                    raw_items.append(raw_item)
                 total_events += 1
 
             page_token = events_result.get("nextPageToken")
@@ -326,7 +357,7 @@ class CalendarSyncService:
             events_synced=total_events,
         )
 
-        return stored_paths
+        return stored_paths, raw_items
 
     async def sync_all_calendars(
         self,
@@ -335,7 +366,7 @@ class CalendarSyncService:
         time_min: datetime | None = None,
         time_max: datetime | None = None,
         max_results_per_calendar: int = 100,
-    ) -> dict[str, list[str]]:
+    ) -> tuple[dict[str, list[str]], list[dict[str, Any]]]:
         """Sync events from all accessible calendars for a user.
 
         Args:
@@ -346,10 +377,13 @@ class CalendarSyncService:
             max_results_per_calendar: Maximum events to fetch per calendar.
 
         Returns:
-            Dictionary mapping calendar IDs to lists of stored paths.
+            Tuple of (results, raw_items):
+                - results: Dictionary mapping calendar IDs to lists of stored paths.
+                - raw_items: Combined list of all raw items from all calendars.
         """
         service = self._build_calendar_service(credentials)
         results: dict[str, list[str]] = {}
+        all_raw_items: list[dict[str, Any]] = []
 
         logger.info(
             "Starting full calendar sync",
@@ -376,7 +410,7 @@ class CalendarSyncService:
                 continue
 
             try:
-                paths = await self.sync_events(
+                paths, raw_items = await self.sync_events(
                     user_id=user_id,
                     credentials=credentials,
                     calendar_id=calendar_id,
@@ -385,6 +419,7 @@ class CalendarSyncService:
                     max_results=max_results_per_calendar,
                 )
                 results[calendar_id] = paths
+                all_raw_items.extend(raw_items)
             except Exception as e:
                 logger.error(
                     "Failed to sync calendar",
@@ -402,7 +437,7 @@ class CalendarSyncService:
             total_events=total_events,
         )
 
-        return results
+        return results, all_raw_items
 
 
 def get_calendar_sync_service(
