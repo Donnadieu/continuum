@@ -278,10 +278,13 @@ class TestContactsSyncService:
             user_id=str(test_user_id),
             google_resource_name='people/c123',
             display_name='Test Contact',
+            email_addresses=[{'value': 'test@example.com', 'type': 'work'}],
+            phone_numbers=[{'value': '+1-555-1234', 'type': 'mobile'}],
+            organizations=[{'name': 'Test Corp', 'title': 'Engineer'}],
         )
 
         # Call store
-        path = await service._store_contact(contact, test_user_id)
+        path, raw_item = await service._store_contact(contact, test_user_id)
 
         # Verify storage was called with correct arguments
         mock_storage_service.write_raw_data.assert_called_once()
@@ -292,6 +295,15 @@ class TestContactsSyncService:
 
         # Verify path format
         assert expected_path == path
+
+        # Verify raw_item structure
+        assert raw_item["id"] == "c123"
+        assert raw_item["display_name"] == "Test Contact"
+        assert raw_item["email_addresses"] == [{'value': 'test@example.com', 'type': 'work'}]
+        assert raw_item["phone_numbers"] == [{'value': '+1-555-1234', 'type': 'mobile'}]
+        assert raw_item["organizations"] == [{'name': 'Test Corp', 'title': 'Engineer'}]
+        assert raw_item["source_type"] == "google_contacts"
+        assert raw_item["source_integration"] == "contacts"
 
     @pytest.mark.asyncio
     async def test_sync_contacts_success(
@@ -327,6 +339,20 @@ class TestContactsSyncService:
         assert result.synced_contacts == 2
         assert result.failed_contacts == 0
         assert len(result.errors) == 0
+
+        # Verify raw_items
+        assert len(result.raw_items) == 2
+        # First contact (full data)
+        assert result.raw_items[0]["id"] == "c123456789"
+        assert result.raw_items[0]["display_name"] == "John Doe"
+        assert result.raw_items[0]["source_type"] == "google_contacts"
+        assert result.raw_items[0]["source_integration"] == "contacts"
+        assert len(result.raw_items[0]["email_addresses"]) == 2
+        assert len(result.raw_items[0]["phone_numbers"]) == 1
+        assert len(result.raw_items[0]["organizations"]) == 1
+        # Second contact (minimal data)
+        assert result.raw_items[1]["id"] == "c987654321"
+        assert result.raw_items[1]["display_name"] == "Jane Smith"
 
     @pytest.mark.asyncio
     async def test_sync_contacts_partial_failure(
@@ -373,6 +399,9 @@ class TestContactsSyncService:
         assert result.failed_contacts == 1
         assert len(result.errors) == 1
         assert 'Storage error' in result.errors[0]
+        # Only successful contact should have raw_items
+        assert len(result.raw_items) == 1
+        assert result.raw_items[0]["id"] == "c123456789"
 
     @pytest.mark.asyncio
     async def test_sync_contacts_api_failure(
@@ -450,6 +479,10 @@ class TestContactsSyncService:
         assert result.total_contacts == 2
         assert result.synced_contacts == 2
         assert call_count == 2  # Two API calls for two pages
+        # Verify raw_items collected across pages
+        assert len(result.raw_items) == 2
+        assert result.raw_items[0]["id"] == "c123456789"
+        assert result.raw_items[1]["id"] == "c987654321"
 
 
 class TestSyncResult:
@@ -463,20 +496,36 @@ class TestSyncResult:
         assert result.synced_contacts == 0
         assert result.failed_contacts == 0
         assert result.errors == []
+        assert result.raw_items == []
 
     def test_sync_result_with_values(self):
         """Test SyncResult with values."""
+        raw_items = [
+            {
+                "id": "c123",
+                "display_name": "Test User",
+                "email_addresses": [{"value": "test@example.com"}],
+                "phone_numbers": [],
+                "organizations": [],
+                "source_type": "google_contacts",
+                "source_integration": "contacts",
+            }
+        ]
         result = SyncResult(
             total_contacts=10,
             synced_contacts=8,
             failed_contacts=2,
-            errors=['Error 1', 'Error 2']
+            errors=['Error 1', 'Error 2'],
+            raw_items=raw_items
         )
 
         assert result.total_contacts == 10
         assert result.synced_contacts == 8
         assert result.failed_contacts == 2
         assert len(result.errors) == 2
+        assert len(result.raw_items) == 1
+        assert result.raw_items[0]["id"] == "c123"
+        assert result.raw_items[0]["source_type"] == "google_contacts"
 
 
 class TestFactoryFunction:
