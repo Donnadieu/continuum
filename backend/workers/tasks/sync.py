@@ -362,13 +362,15 @@ def register_sync_tasks() -> None:
 
         memory_service = get_memory_service(storage=storage, graph=graph)
 
-        # Initialize extractors with MemoryService injection
+        # Initialize extractors with MemoryService and graph injection
         person_extractor = PersonExtractor(
             storage=storage,
+            graph=graph,
             memory_service=memory_service,
         )
         relationship_extractor = RelationshipExtractor(
             storage=storage,
+            graph=graph,
             memory_service=memory_service,
         )
 
