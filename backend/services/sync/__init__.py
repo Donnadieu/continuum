@@ -30,6 +30,51 @@ from backend.workers.tasks.sync import run_extraction
 
 logger = structlog.get_logger()
 
+
+async def _run_extraction_background(
+    user_id: str,
+    source_type: str,
+    raw_items: List[dict],
+) -> None:
+    """Run extraction as a completely independent background task.
+
+    This function runs in the background without blocking sync operations.
+    Any errors are logged but do not affect the sync status.
+
+    Args:
+        user_id: The user's UUID as string.
+        source_type: The type of source that was synced.
+        raw_items: List of raw data items to extract entities from.
+    """
+    try:
+        logger.info(
+            "Starting background extraction",
+            user_id=user_id,
+            source_type=source_type,
+            items_count=len(raw_items),
+        )
+
+        extraction_count = await run_extraction(
+            user_id=user_id,
+            raw_items=raw_items,
+        )
+
+        logger.info(
+            "Background extraction completed",
+            user_id=user_id,
+            source_type=source_type,
+            extraction_count=extraction_count,
+        )
+    except Exception as e:
+        # Log error but don't propagate - this is fire-and-forget
+        logger.error(
+            "Background extraction failed",
+            user_id=user_id,
+            source_type=source_type,
+            error=str(e),
+            exc_info=True,
+        )
+
 # Source type to Google API service mapping
 SOURCE_API_MAP = {
     DataSourceType.GOOGLE_GMAIL: ("gmail", "v1"),
@@ -211,27 +256,23 @@ class SyncWorker:
                 },
             )
 
-            # Trigger extraction for raw items (non-blocking, failures don't affect sync)
+            # Schedule extraction as a truly separate background task (fire-and-forget)
+            # This does NOT block sync - extraction runs independently
             if raw_items:
-                try:
-                    extraction_count = await run_extraction(
+                asyncio.create_task(
+                    _run_extraction_background(
                         user_id=str(user_id),
+                        source_type=source_type,
                         raw_items=raw_items,
-                    )
-                    logger.info(
-                        "Extraction completed",
-                        user_id=str(user_id),
-                        source_type=source_type,
-                        extraction_count=extraction_count,
-                    )
-                except Exception as e:
-                    # Extraction failure does not affect sync status
-                    logger.warning(
-                        "Extraction failed but sync succeeded",
-                        user_id=str(user_id),
-                        source_type=source_type,
-                        error=str(e),
-                    )
+                    ),
+                    name=f"extraction-{user_id}-{source_type}",
+                )
+                logger.info(
+                    "Scheduled background extraction",
+                    user_id=str(user_id),
+                    source_type=source_type,
+                    items_count=len(raw_items),
+                )
 
             return SyncResult(
                 source_type=source_type,
