@@ -11,6 +11,7 @@ import {
   SourceCategorySection,
   GoogleServicesModal,
   LinkedInImportModal,
+  ManualNotesModal,
 } from "@/components/sources";
 import {
   SOURCE_CATEGORIES,
@@ -70,6 +71,9 @@ export default function SourcesPage() {
   // State for LinkedIn import modal
   const [linkedInModalOpen, setLinkedInModalOpen] = useState(false);
 
+  // State for Manual Notes modal
+  const [manualNotesModalOpen, setManualNotesModalOpen] = useState(false);
+
   // Handle OAuth callback URL parameters
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -113,7 +117,12 @@ export default function SourcesPage() {
       return;
     }
 
-    // TODO: Handle Manual Notes (US-012)
+    // Manual Notes opens the notes modal
+    if (source.id === "manual_notes") {
+      setManualNotesModalOpen(true);
+      return;
+    }
+
     console.log("Connect clicked:", source.id);
   };
 
@@ -128,6 +137,15 @@ export default function SourcesPage() {
     toast({
       title: "LinkedIn data imported",
       description: "Your LinkedIn profile has been imported successfully.",
+    });
+  };
+
+  // Handle Manual Notes success
+  const handleManualNotesSuccess = () => {
+    refetch();
+    toast({
+      title: "Notes added",
+      description: "Your personal notes have been added successfully.",
     });
   };
 
@@ -197,6 +215,13 @@ export default function SourcesPage() {
         open={linkedInModalOpen}
         onOpenChange={setLinkedInModalOpen}
         onSuccess={handleLinkedInSuccess}
+      />
+
+      {/* Manual Notes Modal */}
+      <ManualNotesModal
+        open={manualNotesModalOpen}
+        onOpenChange={setManualNotesModalOpen}
+        onSuccess={handleManualNotesSuccess}
       />
     </SidebarLayout>
   );
