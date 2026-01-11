@@ -10,6 +10,9 @@ Started: Sun Jan 11 11:14:05 EST 2026
 - Tailwind breakpoints: `sm` (640px), `md` (768px), `lg` (1024px) - use sm for 640px tablet breakpoint
 - Modals need `max-h-[90vh] overflow-y-auto` to scroll properly on small screens
 - For responsive text/icons: `text-sm sm:text-base`, `w-5 h-5 sm:w-6 sm:h-6`, `hidden sm:inline`
+- Backend extractors are in `backend/extractors/` with PersonExtractor, RelationshipExtractor, EventExtractor, FactExtractor
+- Pre-existing test failure: `test_delete_integration_not_implemented` expects 501 but gets 404 - ignore for now
+- Pre-existing mypy errors in `backend/config/settings.py` - these don't affect new code
 ---
 
 ## 2026-01-11T16:16:06Z - US-001
@@ -232,4 +235,34 @@ Started: Sun Jan 11 11:14:05 EST 2026
   - Mobile icons can use `w-5 h-5 sm:w-6 sm:h-6` for responsive sizing with `shrink-0` to prevent squishing
   - Hide text on mobile with `hidden sm:inline` (e.g., Disconnect button shows only icon on mobile)
   - `flex-wrap` with `gap-x-2 gap-y-0.5` allows content to wrap nicely on mobile
+---
+
+## 2026-01-11T18:11:14Z - US-001
+- What was implemented: Created extraction registry configuration for mapping source types to extractors
+- Files changed:
+  - Created `backend/config/extraction_registry.yaml`
+  - Created `backend/config/__init__.py` with registry loader functions
+  - Moved `backend/config.py` to `backend/config/settings.py`
+- **Learnings for future iterations:**
+  - When creating a `config/` directory, Python treats it as a module, so `config.py` must be moved inside as `settings.py`
+  - Re-export `Settings` and `get_settings` in `__init__.py` for backward compatibility
+  - Use `lru_cache` for caching YAML registry loading
+  - Extractors available: PersonExtractor, RelationshipExtractor, EventExtractor, FactExtractor
+  - Source types to map: google_gmail, google_calendar, google_contacts, linkedin_import, manual_notes
+  - Use `yaml.safe_load()` to parse YAML and explicitly type the result to satisfy mypy
+---
+
+## 2026-01-11T18:15:52Z - US-002
+- What was implemented: Modified GmailSyncService to return raw items for extraction processing
+- Files changed:
+  - Modified `backend/integrations/google/gmail.py` (sync_messages, _store_message, sync_incremental methods)
+  - Modified `tests/integrations/test_gmail.py` (updated tests to expect tuple return values)
+- **Learnings for future iterations:**
+  - GmailSyncService.sync_messages() now returns `tuple[list[str], list[dict[str, Any]]]` instead of `list[str]`
+  - GmailSyncService.sync_incremental() also returns the same tuple format
+  - raw_items contain: id, snippet, subject, from, to, date, body, source_type, source_integration
+  - source_type is "google_gmail" and source_integration is "gmail" for Gmail sync
+  - Tests need to destructure tuple: `paths, raw_items = await service.sync_messages()`
+  - Pre-existing mypy errors exist (260 errors) - these are not introduced by new code
+  - Pre-existing test failure: test_delete_integration_not_implemented - ignore per codebase patterns
 ---

@@ -94,6 +94,10 @@ class SyncResult(BaseModel):
     synced_contacts: int = Field(default=0, description="Contacts successfully stored")
     failed_contacts: int = Field(default=0, description="Contacts that failed to store")
     errors: List[str] = Field(default_factory=list, description="Error messages")
+    raw_items: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Raw contact items for extraction processing"
+    )
 
 
 class ContactsSyncService:
@@ -248,7 +252,7 @@ class ContactsSyncService:
         self,
         contact: ContactRecord,
         user_id: UUID,
-    ) -> str:
+    ) -> tuple[str, Dict[str, Any]]:
         """Store a contact as JSON in canonical storage.
 
         Args:
@@ -256,7 +260,11 @@ class ContactsSyncService:
             user_id: The user ID for storage path.
 
         Returns:
-            The storage path where the contact was written.
+            Tuple of (storage_path, raw_item):
+                - storage_path: The storage path where the contact was written.
+                - raw_item: Dict with extraction-ready fields (id, display_name,
+                  email_addresses, phone_numbers, organizations, source_type,
+                  source_integration).
         """
         # Extract contact ID from URN for filename
         contact_id = self._extract_contact_id(contact.google_resource_name)
@@ -280,7 +288,18 @@ class ContactsSyncService:
             display_name=contact.display_name,
         )
 
-        return path
+        # Build raw item for extraction processing
+        raw_item: Dict[str, Any] = {
+            "id": contact_id,
+            "display_name": contact.display_name,
+            "email_addresses": contact.email_addresses,
+            "phone_numbers": contact.phone_numbers,
+            "organizations": contact.organizations,
+            "source_type": "google_contacts",
+            "source_integration": "contacts",
+        }
+
+        return path, raw_item
 
     async def sync_contacts(
         self,
@@ -299,7 +318,7 @@ class ContactsSyncService:
             page_size: Number of contacts to fetch per page.
 
         Returns:
-            SyncResult with counts and any errors.
+            SyncResult with counts, errors, and raw_items for extraction.
         """
         result = SyncResult()
 
@@ -320,8 +339,9 @@ class ContactsSyncService:
                 try:
                     # Parse and store each contact
                     contact = self._parse_google_contact(google_contact, user_id)
-                    await self._store_contact(contact, user_id)
+                    _path, raw_item = await self._store_contact(contact, user_id)
                     result.synced_contacts += 1
+                    result.raw_items.append(raw_item)
                 except Exception as e:
                     result.failed_contacts += 1
                     resource_name = google_contact.get('resourceName', 'unknown')
@@ -360,7 +380,7 @@ class ContactsSyncService:
             page_size: Number of contacts to fetch per page.
 
         Returns:
-            SyncResult with aggregate counts and errors.
+            SyncResult with aggregate counts, errors, and raw_items for extraction.
         """
         result = SyncResult()
         next_page_token = None
@@ -386,8 +406,9 @@ class ContactsSyncService:
                 for google_contact in connections:
                     try:
                         contact = self._parse_google_contact(google_contact, user_id)
-                        await self._store_contact(contact, user_id)
+                        _path, raw_item = await self._store_contact(contact, user_id)
                         result.synced_contacts += 1
+                        result.raw_items.append(raw_item)
                     except Exception as e:
                         result.failed_contacts += 1
                         resource_name = google_contact.get('resourceName', 'unknown')

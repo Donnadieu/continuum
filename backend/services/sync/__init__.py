@@ -156,16 +156,17 @@ class SyncWorker:
                 credentials.refresh(Request())
 
             # Dispatch to appropriate sync method
+            raw_items: List[dict] = []
             if source_type == DataSourceType.GOOGLE_GMAIL.value:
-                items_synced, new_cursor = await sync_gmail(
+                items_synced, new_cursor, raw_items = await sync_gmail(
                     user_id, credentials, self.storage, data_source.sync_cursor
                 )
             elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
-                items_synced, new_cursor = await sync_calendar(
+                items_synced, new_cursor, raw_items = await sync_calendar(
                     user_id, credentials, self.storage, data_source.sync_cursor
                 )
             elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
-                items_synced, new_cursor = await sync_contacts(
+                items_synced, new_cursor, raw_items = await sync_contacts(
                     user_id, credentials, self.storage, data_source.sync_cursor
                 )
             else:
@@ -194,6 +195,30 @@ class SyncWorker:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 },
             )
+
+            # Trigger extraction for raw items (non-blocking, failures don't affect sync)
+            if raw_items:
+                try:
+                    from backend.workers.tasks.sync import run_extraction
+
+                    extraction_count = await run_extraction(
+                        user_id=str(user_id),
+                        raw_items=raw_items,
+                    )
+                    logger.info(
+                        "Extraction completed",
+                        user_id=str(user_id),
+                        source_type=source_type,
+                        extraction_count=extraction_count,
+                    )
+                except Exception as e:
+                    # Extraction failure does not affect sync status
+                    logger.warning(
+                        "Extraction failed but sync succeeded",
+                        user_id=str(user_id),
+                        source_type=source_type,
+                        error=str(e),
+                    )
 
             return SyncResult(
                 source_type=source_type,

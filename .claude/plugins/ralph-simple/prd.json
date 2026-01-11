@@ -1,266 +1,111 @@
 {
-  "project": "Data Sources Page Redesign",
-  "branchName": "ralph/data-sources-redesign",
-  "description": "Redesign the Data Sources page with category-organized sources, real OAuth flows, and Coming Soon badges",
+  "project": "Continuum",
+  "branchName": "ralph/automatic-extraction-after-sync",
+  "description": "Connect sync pipeline to extraction pipeline so entities are automatically extracted after data sync",
   "userStories": [
     {
       "id": "US-001",
-      "title": "Create source configuration data",
-      "description": "As a developer, I need a central configuration file defining all data sources so the UI can render them dynamically.",
+      "title": "Create extraction registry configuration",
+      "description": "As a developer, I need a configuration file that maps data source types to their extractors so I can easily add new sources without code changes",
       "acceptanceCriteria": [
-        "Create /frontend/src/config/sources.ts",
-        "Define SourceConfig interface with: id, name, description, category, provider, iconColor, available, sourceType",
-        "Define SourceCategory type: communication, productivity, social_professional, health_fitness, media, manual",
-        "Define SOURCE_CATEGORIES object with title and description for each category",
-        "Define SOURCES array with all 25+ sources (5 available, rest coming soon)",
-        "Export helper function getSourcesByCategory() that groups sources",
-        "Typecheck passes"
+        "Create backend/config/extraction_registry.yaml with YAML schema",
+        "Registry maps source types (google_gmail, google_calendar, google_contacts, linkedin_import, manual_notes) to extractor classes",
+        "Add registry loader function in backend/config/__init__.py",
+        "uv run pytest passes",
+        "uv run mypy backend passes"
       ],
       "priority": 1,
       "passes": true,
-      "notes": ""
+      "notes": "Moved config.py to config/settings.py and re-exported for backward compatibility"
     },
     {
       "id": "US-002",
-      "title": "Create provider icon components",
-      "description": "As a developer, I need SVG icon components for each data source provider so cards display recognizable branding.",
+      "title": "Modify Gmail sync to return raw items",
+      "description": "As a developer, I need the Gmail sync function to return raw item data so extractors can process it",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/SourceIcons.tsx",
-        "Add SVG icons for: Google, Microsoft, Slack, Discord, WhatsApp, Notion, Obsidian, Apple, Todoist, Asana, Dropbox, LinkedIn, GitHub, Twitter/X, Fitbit, Strava, Spotify, Goodreads",
-        "Each icon is a React component accepting className prop for sizing",
-        "Use official brand colors where appropriate",
-        "Fallback generic icon for sources without custom icon",
-        "Typecheck passes"
+        "GmailSyncService.sync_messages() returns tuple of (stored_paths, raw_items)",
+        "raw_items is list of dicts with fields: id, snippet, subject, from, to, date, body, source_type, source_integration",
+        "Existing sync behavior unchanged",
+        "uv run pytest passes"
       ],
       "priority": 2,
       "passes": true,
-      "notes": ""
+      "notes": "Also updated sync_incremental() to return raw items"
     },
     {
       "id": "US-003",
-      "title": "Create reusable SourceCard component",
-      "description": "As a user, I want to see data source cards that clearly show the source name, description, and connection status so I know what I can connect.",
+      "title": "Modify Calendar sync to return raw items",
+      "description": "As a developer, I need the Calendar sync function to return raw item data so extractors can process it",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/SourceCard.tsx",
-        "Card displays: icon, source name, description, provider badge",
-        "Three visual states: available (shows Connect button), connected (shows sync status + Disconnect), coming_soon (grayed out, disabled)",
-        "Connected state shows: green Connected badge, last sync time, sync status (syncing/completed/error)",
-        "Coming soon state: muted colors, Coming Soon badge, no click interaction",
-        "Card has hover state for available sources",
-        "Accepts onConnect and onDisconnect callback props",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
+        "CalendarSyncService.sync_events() returns tuple of (stored_paths, raw_items)",
+        "raw_items is list of dicts with fields: id, summary, description, attendees, start, end, location, source_type, source_integration",
+        "Existing sync behavior unchanged",
+        "uv run pytest passes"
       ],
       "priority": 3,
-      "passes": true,
+      "passes": false,
       "notes": ""
     },
     {
       "id": "US-004",
-      "title": "Create SourceCategorySection component",
-      "description": "As a user, I want data sources organized into clear categories so I can quickly find what I'm looking for.",
+      "title": "Modify Contacts sync to return raw items",
+      "description": "As a developer, I need the Contacts sync function to return raw item data so extractors can process it",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/SourceCategorySection.tsx",
-        "Displays category title and description",
-        "Contains a responsive grid of children (1 col mobile, 2 cols tablet, 3 cols desktop)",
-        "Consistent spacing between sections",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
+        "ContactsSyncService.sync_contacts() returns SyncResult with additional raw_items field",
+        "raw_items is list of dicts with fields: id, display_name, email_addresses, phone_numbers, organizations, source_type, source_integration",
+        "Existing sync behavior unchanged",
+        "uv run pytest passes"
       ],
       "priority": 4,
-      "passes": true,
+      "passes": false,
       "notes": ""
     },
     {
       "id": "US-005",
-      "title": "Create Google services selection modal",
-      "description": "As a user, I want to choose which Google services to connect (Gmail, Calendar, Contacts) before being redirected to Google OAuth so I have control over what data I share.",
+      "title": "Add extraction runner to SyncWorker",
+      "description": "As a developer, I need a method in the sync module to run extractors on raw items",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/GoogleServicesModal.tsx",
-        "Modal displays checkboxes for: Gmail, Calendar, Contacts",
-        "Each service shows name and brief description",
-        "Already-connected services appear checked and disabled",
-        "Connect with Google button triggers OAuth with selected services",
-        "Button disabled if no new services selected",
-        "Loading state shows Redirecting to Google... with spinner",
-        "Uses existing useGoogleOAuth hook from use-onboarding.ts",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
+        "Add run_extraction() function to backend/workers/tasks/sync.py",
+        "Function loads extractors from registry config YAML",
+        "Function runs process_extraction task for each raw item",
+        "Function logs warnings on failure and continues with other items",
+        "Function returns count of successfully queued extractions",
+        "uv run pytest passes"
       ],
       "priority": 5,
-      "passes": true,
+      "passes": false,
       "notes": ""
     },
     {
       "id": "US-006",
-      "title": "Create LinkedIn import modal",
-      "description": "As a user, I want to paste my LinkedIn data export so Continuum can learn about my professional background.",
+      "title": "Trigger extraction after sync",
+      "description": "As a developer, I need sync tasks to trigger extraction after successfully syncing data",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/LinkedInImportModal.tsx",
-        "Modal has tabs/toggle for import type: Profile or Connections",
-        "Instructions section explaining how to export data from LinkedIn",
-        "Textarea for pasting exported content",
-        "Import button with loading state",
-        "Success toast on completion",
-        "Error display if import fails",
-        "Uses existing useLinkedInImport hook",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
+        "Update sync_gmail task to call run_extraction with raw_items after sync",
+        "Update sync_calendar task to call run_extraction with raw_items after sync",
+        "Update sync_contacts task to call run_extraction with raw_items after sync",
+        "Log extraction completion with item count",
+        "Sync completes immediately without waiting for extraction",
+        "Failed extraction does not affect sync status",
+        "uv run pytest passes"
       ],
       "priority": 6,
-      "passes": true,
+      "passes": false,
       "notes": ""
     },
     {
       "id": "US-007",
-      "title": "Create Manual Notes modal",
-      "description": "As a user, I want to add personal notes and context manually so Continuum knows things that aren't in my connected services.",
+      "title": "Verify end-to-end extraction flow",
+      "description": "As a user, I want my synced data to be extractable so the chat can answer questions about my contacts",
       "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/ManualNotesModal.tsx",
-        "Textarea with placeholder suggesting what to include (background, preferences, etc.)",
-        "Add Notes button with loading state",
-        "Success toast on completion",
-        "Uses existing useManualNotes hook",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
+        "Logs show 'Extraction completed' with item count after sync operations",
+        "process_extraction task receives raw_data and processes it",
+        "PersonRecords created in Storage for email senders/recipients",
+        "Manual sync trigger via API also runs extraction",
+        "uv run pytest passes"
       ],
       "priority": 7,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-008",
-      "title": "Create barrel export for source components",
-      "description": "As a developer, I want a single import point for all source components.",
-      "acceptanceCriteria": [
-        "Create /frontend/src/components/sources/index.ts",
-        "Export all components: SourceCard, SourceCategorySection, SourceIcons, GoogleServicesModal, LinkedInImportModal, ManualNotesModal",
-        "Typecheck passes"
-      ],
-      "priority": 8,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-009",
-      "title": "Rewrite sources page with category sections",
-      "description": "As a user, I want to see all available and coming data sources organized by category on the Data Sources page.",
-      "acceptanceCriteria": [
-        "Rewrite /frontend/src/pages/sources.tsx",
-        "Hero section with title Data Sources and description",
-        "6 category sections rendered from config: Communication, Productivity, Social & Professional, Health & Fitness, Media, Manual Input",
-        "Each category contains SourceCard components for its sources",
-        "Available sources (Gmail, Calendar, Contacts, LinkedIn, Manual Notes) show Connect button",
-        "Coming soon sources show disabled state with Coming Soon badge",
-        "Remove old Simulate Connect code entirely",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 9,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-010",
-      "title": "Wire up Google OAuth connection flow",
-      "description": "As a user, I want to click Connect on Gmail/Calendar/Contacts and be taken through the real Google OAuth flow.",
-      "acceptanceCriteria": [
-        "Clicking Gmail, Calendar, or Contacts card opens GoogleServicesModal",
-        "Modal pre-selects the clicked service",
-        "Connect with Google redirects to Google OAuth",
-        "On return, URL params indicate success/failure",
-        "Success: refetch sources, show success toast, clear URL params",
-        "Failure: show error toast",
-        "Connected Google services update card state to connected",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 10,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-011",
-      "title": "Wire up LinkedIn import flow",
-      "description": "As a user, I want to click Connect on LinkedIn and paste my data export to import my professional profile.",
-      "acceptanceCriteria": [
-        "Clicking LinkedIn card opens LinkedInImportModal",
-        "Pasting content and clicking Import triggers useLinkedInImport mutation",
-        "On success: close modal, refetch sources, show success toast",
-        "LinkedIn card updates to connected state",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 11,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-012",
-      "title": "Wire up Manual Notes flow",
-      "description": "As a user, I want to click Add Source on Manual Notes and type personal context.",
-      "acceptanceCriteria": [
-        "Clicking Manual Notes card opens ManualNotesModal",
-        "Entering text and clicking Add triggers useManualNotes mutation",
-        "On success: close modal, refetch sources, show success toast",
-        "Manual Notes card updates to connected state",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 12,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-013",
-      "title": "Display connected sources summary list",
-      "description": "As a user, I want to see a summary list of all my connected sources at the bottom of the page so I can quickly review what's connected.",
-      "acceptanceCriteria": [
-        "Connected Sources section at bottom of page",
-        "Lists all connected sources with: icon, name, connection date, last sync time, sync status badge",
-        "Each row has Disconnect button (visible on hover or always visible on mobile)",
-        "Empty state message when no sources connected",
-        "Loading state while fetching sources",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 13,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-014",
-      "title": "Implement disconnect functionality",
-      "description": "As a user, I want to disconnect a data source so I can remove access if I no longer want Continuum to use that data.",
-      "acceptanceCriteria": [
-        "Disconnect button appears on connected source cards and in summary list",
-        "Clicking shows confirmation dialog: Disconnect [Source Name]? This will remove access to this data source.",
-        "Confirming calls disconnect API endpoint",
-        "On success: refetch sources, show success toast, card returns to available state",
-        "On error: show error toast",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 14,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-015",
-      "title": "Ensure responsive layout",
-      "description": "As a user, I want the Data Sources page to work well on mobile, tablet, and desktop.",
-      "acceptanceCriteria": [
-        "Mobile (< 640px): Single column grid, full-width cards",
-        "Tablet (640-1024px): 2 column grid",
-        "Desktop (> 1024px): 3 column grid",
-        "Category sections stack vertically on all sizes",
-        "Modals are responsive and usable on mobile",
-        "Connected sources list scrolls horizontally on small screens if needed",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill at multiple viewport sizes"
-      ],
-      "priority": 15,
-      "passes": true,
+      "passes": false,
       "notes": ""
     }
   ]

@@ -218,13 +218,24 @@ class TestSyncEvents:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            paths = await service.sync_events(
+            paths, raw_items = await service.sync_events(
                 user_id=user_id,
                 credentials=mock_credentials,
                 calendar_id="primary",
             )
 
         assert len(paths) == 1
+        assert len(raw_items) == 1
+
+        # Verify raw_items structure
+        raw_item = raw_items[0]
+        assert raw_item["id"] == "test_event_123"
+        assert raw_item["summary"] == "Team Meeting"
+        assert raw_item["description"] == "Weekly sync with the team"
+        assert raw_item["location"] == "Conference Room A"
+        assert raw_item["source_type"] == "google_calendar"
+        assert raw_item["source_integration"] == "calendar"
+        assert len(raw_item["attendees"]) == 2
 
         # Verify storage was called with correct arguments
         mock_storage_service.write_raw_data.assert_called_once()
@@ -281,13 +292,14 @@ class TestSyncEvents:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            paths = await service.sync_events(
+            paths, raw_items = await service.sync_events(
                 user_id=user_id,
                 credentials=mock_credentials,
                 calendar_id="primary",
             )
 
         assert len(paths) == 2
+        assert len(raw_items) == 2
 
         # Verify storage and memory service were called twice
         assert mock_storage_service.write_raw_data.call_count == 2
@@ -324,7 +336,7 @@ class TestSyncEvents:
         time_max = datetime(2024, 12, 31, tzinfo=timezone.utc)
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            await service.sync_events(
+            paths, raw_items = await service.sync_events(
                 user_id=user_id,
                 credentials=mock_credentials,
                 calendar_id="primary",
@@ -336,6 +348,10 @@ class TestSyncEvents:
         call_args = mock_events.list.call_args
         assert "timeMin" in call_args.kwargs
         assert "timeMax" in call_args.kwargs
+
+        # Verify returns
+        assert len(paths) == 1
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_events_empty_calendar(
@@ -364,13 +380,14 @@ class TestSyncEvents:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            paths = await service.sync_events(
+            paths, raw_items = await service.sync_events(
                 user_id=user_id,
                 credentials=mock_credentials,
                 calendar_id="primary",
             )
 
         assert len(paths) == 0
+        assert len(raw_items) == 0
 
 
 class TestSyncAllCalendars:
@@ -414,7 +431,7 @@ class TestSyncAllCalendars:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            results = await service.sync_all_calendars(
+            results, raw_items = await service.sync_all_calendars(
                 user_id=user_id,
                 credentials=mock_credentials,
             )
@@ -428,6 +445,9 @@ class TestSyncAllCalendars:
         # Each calendar should have 1 event stored
         for calendar_id, paths in results.items():
             assert len(paths) == 1
+
+        # Should have 3 raw items (one per calendar)
+        assert len(raw_items) == 3
 
     @pytest.mark.asyncio
     async def test_sync_all_calendars_handles_errors(
@@ -475,7 +495,7 @@ class TestSyncAllCalendars:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            results = await service.sync_all_calendars(
+            results, raw_items = await service.sync_all_calendars(
                 user_id=user_id,
                 credentials=mock_credentials,
             )
@@ -485,6 +505,9 @@ class TestSyncAllCalendars:
         assert results["primary"] == []  # Failed
         assert len(results["work@example.com"]) == 1
         assert len(results["holidays@group.calendar.google.com"]) == 1
+
+        # Only 2 raw items since first calendar failed
+        assert len(raw_items) == 2
 
     @pytest.mark.asyncio
     async def test_sync_all_calendars_skips_no_access(
@@ -528,7 +551,7 @@ class TestSyncAllCalendars:
         mock_service.events.return_value = mock_events
 
         with patch.object(service, "_build_calendar_service", return_value=mock_service):
-            results = await service.sync_all_calendars(
+            results, raw_items = await service.sync_all_calendars(
                 user_id=user_id,
                 credentials=mock_credentials,
             )
@@ -537,6 +560,9 @@ class TestSyncAllCalendars:
         assert len(results) == 1
         assert "primary" in results
         assert "shared" not in results
+
+        # No raw items since calendar was empty
+        assert len(raw_items) == 0
 
 
 class TestFactoryFunction:

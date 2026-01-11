@@ -103,7 +103,7 @@ class TestGmailSyncService:
         service._service.users().messages().get().execute.return_value = mock_message
 
         # Execute sync
-        paths = await service.sync_messages(max_results=10)
+        paths, raw_items = await service.sync_messages(max_results=10)
 
         # Verify storage was called
         assert len(paths) == 1
@@ -120,6 +120,15 @@ class TestGmailSyncService:
         assert evidence.source_type == "email"
         assert evidence.source_integration == "gmail"
         assert evidence.source_id == "msg123"
+
+        # Verify raw_items returned for extraction
+        assert len(raw_items) == 1
+        assert raw_items[0]["id"] == "msg123"
+        assert raw_items[0]["subject"] == "Test Subject"
+        assert raw_items[0]["from"] == "sender@example.com"
+        assert raw_items[0]["to"] == "recipient@example.com"
+        assert raw_items[0]["source_type"] == "google_gmail"
+        assert raw_items[0]["source_integration"] == "gmail"
 
     @pytest.mark.asyncio
     async def test_sync_messages_with_query(self, service):
@@ -152,10 +161,11 @@ class TestGmailSyncService:
     async def test_sync_messages_empty_list(self, service):
         """Test sync with no messages found."""
         service._service.users().messages().list().execute.return_value = {"messages": []}
-        
-        paths = await service.sync_messages()
-        
+
+        paths, raw_items = await service.sync_messages()
+
         assert paths == []
+        assert raw_items == []
 
     @pytest.mark.asyncio
     async def test_sync_messages_api_error(self, service):
@@ -197,8 +207,9 @@ class TestGmailSyncService:
         service._service.users().messages().get.side_effect = get_side_effect
 
         # Should not raise, should return partial results
-        paths = await service.sync_messages()
+        paths, raw_items = await service.sync_messages()
         assert len(paths) == 1
+        assert len(raw_items) == 1
 
     def test_extract_body_simple(self, service):
         """Test body extraction from simple message."""
@@ -325,9 +336,11 @@ class TestGmailSyncService:
         }
         service._service.users().messages().get().execute.return_value = mock_message
 
-        paths = await service.sync_incremental("12345")
+        paths, raw_items = await service.sync_incremental("12345")
 
         assert len(paths) == 1
+        assert len(raw_items) == 1
+        assert raw_items[0]["id"] == "newmsg"
         # sync_incremental calls _store_message which calls write_raw_data
         mock_storage.write_raw_data.assert_called_once()
 
@@ -337,10 +350,11 @@ class TestGmailSyncService:
         service._service.users().history().list().execute.return_value = {
             "history": []
         }
-        
-        paths = await service.sync_incremental("12345")
-        
+
+        paths, raw_items = await service.sync_incremental("12345")
+
         assert paths == []
+        assert raw_items == []
 
     @pytest.mark.asyncio
     async def test_sync_incremental_with_labels(self, service):
@@ -365,20 +379,21 @@ class TestGmailSyncService:
         mock_response = MagicMock()
         mock_response.status = 404
         error = HttpError(mock_response, b"History ID expired")
-        
+
         service._service.users().history().list().execute.side_effect = error
-        
+
         # Full sync should work
         mock_message = self._create_mock_message()
         service._service.users().messages().list().execute.return_value = {
             "messages": [{"id": "msg123"}]
         }
         service._service.users().messages().get().execute.return_value = mock_message
-        
-        paths = await service.sync_incremental("old_history_id")
-        
+
+        paths, raw_items = await service.sync_incremental("old_history_id")
+
         # Should have fallen back to full sync
         assert len(paths) == 1
+        assert len(raw_items) == 1
 
     @pytest.mark.asyncio
     async def test_sync_incremental_deduplicates_messages(self, service, mock_storage):
@@ -394,10 +409,11 @@ class TestGmailSyncService:
         }
         service._service.users().messages().get().execute.return_value = mock_message
 
-        paths = await service.sync_incremental("12345")
+        paths, raw_items = await service.sync_incremental("12345")
 
         # Should only store once (deduplication via set)
         assert len(paths) == 1
+        assert len(raw_items) == 1
         # sync_incremental calls _store_message which calls write_raw_data
         assert mock_storage.write_raw_data.call_count == 1
 

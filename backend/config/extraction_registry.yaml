@@ -1,0 +1,47 @@
+# Extraction Registry Configuration
+#
+# Maps data source types to their corresponding extractor classes.
+# This allows adding new data sources without modifying code.
+#
+# Structure:
+#   source_type: The type of data source (matches DataSource.source_type)
+#   extractors: List of extractor class names from backend.extractors module
+#
+# Available extractors:
+#   - PersonExtractor: Extracts Person entities from content
+#   - RelationshipExtractor: Extracts relationships between user and people
+#   - EventExtractor: Extracts Episode records from calendar/email data
+#   - FactExtractor: Extracts semantic knowledge facts from content
+
+# Google Gmail messages
+google_gmail:
+  extractors:
+    - PersonExtractor
+    - RelationshipExtractor
+    - FactExtractor
+
+# Google Calendar events
+google_calendar:
+  extractors:
+    - PersonExtractor
+    - RelationshipExtractor
+    - EventExtractor
+
+# Google Contacts
+google_contacts:
+  extractors:
+    - PersonExtractor
+    - RelationshipExtractor
+
+# LinkedIn profile/connections import
+linkedin_import:
+  extractors:
+    - PersonExtractor
+    - RelationshipExtractor
+
+# Manual notes added by user
+manual_notes:
+  extractors:
+    - PersonExtractor
+    - RelationshipExtractor
+    - FactExtractor
