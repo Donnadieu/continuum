@@ -315,6 +315,24 @@ class TestSyncWorker:
         assert "No credentials" in result.error
 
     @pytest.mark.asyncio
+    async def test_sync_source_already_syncing(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test that sync is skipped when already in progress."""
+        mock_session = AsyncMock()
+        gmail_data_source.sync_status = "syncing"
+
+        result = await sync_worker._sync_source(
+            user_id, gmail_data_source, mock_session
+        )
+
+        assert result.success is False
+        assert "Sync already in progress" in result.error
+        # Verify that no database updates were attempted
+        mock_session.execute.assert_not_called()
+        mock_session.commit.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_sync_source_unknown_type(
         self, sync_worker, user_id, mock_credentials
     ):

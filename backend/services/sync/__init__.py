@@ -128,6 +128,20 @@ class SyncWorker:
             SyncResult indicating success/failure and items synced.
         """
         source_type = data_source.source_type
+
+        # Check if sync is already in progress to prevent concurrent syncs
+        if data_source.sync_status == SyncStatus.SYNCING.value:
+            logger.warning(
+                "Sync already in progress, skipping",
+                user_id=str(user_id),
+                source_type=source_type,
+            )
+            return SyncResult(
+                source_type=source_type,
+                success=False,
+                error="Sync already in progress for this data source",
+            )
+
         logger.info(
             "Syncing source",
             user_id=str(user_id),
