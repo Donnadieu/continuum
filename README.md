@@ -22,9 +22,10 @@ Unlike generic AI assistants that start every conversation from zero, Continuum 
 | Component | Technology |
 |-----------|------------|
 | Backend | Python + FastAPI |
-| Database | Supabase (PostgreSQL + pgvector) |
+| Database | Supabase PostgreSQL (session data) |
+| Memory Storage | Supabase Storage (canonical JSON) |
+| Knowledge Graph | Neo4j (optional, semantic search) |
 | Auth | Supabase Auth |
-| Storage | Supabase Storage |
 | LLM | OpenAI GPT-4 + text-embedding-3-small |
 | Frontend | React + Vite |
 
@@ -129,6 +130,46 @@ continuum/
 
 ## Architecture
 
+### Data Architecture (Technical Spec v3)
+
+Continuum uses a hybrid architecture with clear separation of concerns:
+
+| Layer | Storage | Purpose |
+|-------|---------|---------|
+| Session Data | PostgreSQL | User accounts, OAuth tokens, chat history |
+| Memory Data | Supabase Storage | Canonical JSON records (persons, episodes, evidence) |
+| Search Index | Neo4j (optional) | Graph queries, semantic search, relationship traversal |
+
+#### Data Flow
+
+```
+External Data → Sync Pipeline → MemoryService
+                                     ↓
+                    ┌────────────────┴────────────────┐
+                    ↓                                 ↓
+             Supabase Storage              Neo4j (optional)
+             (Source of Truth)             (Search Index)
+                    ↓                                 ↓
+                    └────────────────┬────────────────┘
+                                     ↓
+                          RetrievalOrchestrator
+                                     ↓
+                        Evidence-Backed Response
+```
+
+### MemoryService
+
+The `MemoryService` is the primary interface for all memory operations:
+
+- **Person CRUD**: Create, read, update, list persons
+- **Episode Management**: Store events and interactions
+- **Relationship Tracking**: Model connections between people
+- **Evidence Storage**: Maintain provenance for all claims
+- **Semantic Search**: Vector similarity via Neo4j (optional)
+- **Index Rebuilding**: Reconstruct Neo4j from Storage
+
+See [`backend/memory/README.md`](backend/memory/README.md) for detailed documentation.
+
 ### AI Agents
 
 | Agent | Purpose |
@@ -139,20 +180,6 @@ continuum/
 | Narrative Agent | Generates summaries with citations |
 | Provenance Agent | Enforces evidence requirements |
 | Retrieval Orchestrator | Assembles evidence-backed responses |
-
-### Data Flow
-
-```
-User Query → Query Understanding → Structured + Vector Search
-                                          ↓
-                                 Evidence Assembly
-                                          ↓
-                                 Narrative Generation
-                                          ↓
-                                 Provenance Validation
-                                          ↓
-                             Evidence-Backed Response
-```
 
 ## Development
 
@@ -183,6 +210,10 @@ uv run mypy backend
 | `SUPABASE_ANON_KEY` | Supabase anonymous key |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 | `DATABASE_URL` | Direct PostgreSQL connection string |
+| `STORAGE_BUCKET` | Supabase Storage bucket for memories (default: `canonical`) |
+| `NEO4J_URI` | Neo4j connection URI (optional) |
+| `NEO4J_USER` | Neo4j username (optional) |
+| `NEO4J_PASSWORD` | Neo4j password (optional) |
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
 | `OPENAI_API_KEY` | OpenAI API key |
