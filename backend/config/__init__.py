@@ -45,7 +45,7 @@ def load_extraction_registry() -> dict[str, Any]:
             f"Extraction registry not found at {EXTRACTION_REGISTRY_PATH}"
         )
 
-    with open(EXTRACTION_REGISTRY_PATH) as f:
+    with open(EXTRACTION_REGISTRY_PATH, encoding="utf-8") as f:
         registry: dict[str, Any] = yaml.safe_load(f) or {}
 
     if not registry:
