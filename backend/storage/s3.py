@@ -203,3 +203,20 @@ class S3StorageService(StorageService[T]):
         # This is needed for the async generator type hint
         # but will never be reached due to the raise above
         yield ("", b"")  # type: ignore[misc]
+
+    async def delete_by_source(
+        self,
+        user_id: UUID,
+        source_type: str,
+    ) -> int:
+        """Delete all data associated with a specific source type.
+
+        Not implemented. See module docstring for migration instructions.
+
+        Raises:
+            NotImplementedError: This method is not yet implemented.
+        """
+        raise NotImplementedError(
+            "S3 storage is not yet implemented. "
+            "See backend/storage/s3.py for migration instructions."
+        )

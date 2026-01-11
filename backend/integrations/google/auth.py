@@ -237,6 +237,49 @@ class GoogleAuthService:
             scopes=creds_data.get("scopes", []),
         )
 
+    async def revoke_token(self, encrypted_credentials: bytes) -> bool:
+        """
+        Revoke Google OAuth tokens.
+
+        Args:
+            encrypted_credentials: Encrypted credentials bytes
+
+        Returns:
+            True if revocation succeeded, False otherwise
+        """
+        import httpx
+
+        try:
+            credentials = self.decrypt_credentials(encrypted_credentials)
+            token = credentials.token or credentials.refresh_token
+
+            if not token:
+                logger.warning("No token to revoke")
+                return False
+
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    "https://oauth2.googleapis.com/revoke",
+                    params={"token": token},
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+
+                if response.status_code == 200:
+                    logger.info("Successfully revoked Google OAuth token")
+                    return True
+                else:
+                    # Token may already be invalid/revoked, which is fine
+                    logger.warning(
+                        "Token revocation returned non-200",
+                        status_code=response.status_code,
+                        response=response.text,
+                    )
+                    return True  # Treat as success - token is no longer valid anyway
+
+        except Exception as e:
+            logger.error("Failed to revoke Google token", error=str(e))
+            return False
+
     def get_callback_redirect_url(
         self,
         success: bool,

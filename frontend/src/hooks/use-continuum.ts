@@ -77,8 +77,8 @@ export function useSources() {
 export function useDisconnectSource() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (sourceId: string) => {
-      return api.integrations.disconnect(sourceId);
+    mutationFn: async ({ sourceId, deleteData }: { sourceId: string; deleteData: boolean }) => {
+      return api.integrations.disconnect(sourceId, deleteData);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["sources"] });

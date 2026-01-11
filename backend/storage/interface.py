@@ -187,6 +187,36 @@ class StorageService(ABC, Generic[T]):
         """
         pass
 
+    @abstractmethod
+    async def delete_by_source(
+        self,
+        user_id: UUID,
+        source_type: str,
+    ) -> int:
+        """Delete all data associated with a specific source type.
+
+        Removes raw data and evidence records that came from this source.
+        Used when disconnecting a data source with data deletion enabled.
+
+        Source type to raw data type mapping:
+        - google_gmail -> email
+        - google_calendar -> calendar
+        - google_contacts -> contact
+        - linkedin_import -> linkedin
+        - manual_notes -> notes
+
+        Args:
+            user_id: The user's UUID.
+            source_type: The source type (e.g., "google_gmail").
+
+        Returns:
+            Number of records deleted.
+
+        Raises:
+            StorageError: If the delete operation fails.
+        """
+        pass
+
     def _build_memory_path(
         self,
         user_id: UUID,

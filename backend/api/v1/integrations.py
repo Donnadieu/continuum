@@ -388,23 +388,105 @@ async def get_sync_status(
     )
 
 
-@router.delete("/{source_id}", response_model=DeleteResponse)
+class DisconnectResponse(BaseModel):
+    """Response for disconnect operation."""
+
+    deleted_id: UUID
+    data_deleted: bool
+
+
+@router.delete("/{source_id}", response_model=DisconnectResponse)
 async def disconnect_integration(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> DeleteResponse:
+    settings: Annotated[Settings, Depends(get_settings)],
+    delete_data: bool = Query(
+        default=False,
+        description="Also delete all data imported from this source",
+    ),
+) -> DisconnectResponse:
     """
     Disconnect a data source.
 
-    This revokes tokens and optionally deletes ingested data.
+    This revokes tokens and deletes the data source record.
+    Optionally deletes all ingested data if delete_data=true.
     """
-    # TODO: Implement disconnection
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
     # 1. Verify user owns this data source
-    # 2. Revoke OAuth tokens
-    # 3. Delete data source record
-    # 4. Optionally: delete related artifacts, entities, etc.
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Disconnection not yet implemented",
+    data_source = await repo.get_by_id(source_id)
+    if not data_source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Data source not found",
+        )
+
+    if data_source.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to disconnect this data source",
+        )
+
+    # 2. Revoke OAuth tokens for Google sources
+    is_google_source = data_source.source_type.startswith("google_")
+    if is_google_source and data_source.credentials_encrypted:
+        try:
+            auth_service = get_google_auth_service(settings)
+            await auth_service.revoke_token(data_source.credentials_encrypted)
+        except Exception as e:
+            # Log but don't fail - we still want to delete the source
+            logger.warning(
+                "Failed to revoke OAuth token",
+                source_id=str(source_id),
+                error=str(e),
+            )
+
+    # 3. Delete related data if requested
+    data_deleted = False
+    if delete_data:
+        try:
+            from backend.storage.interface import get_storage_service
+
+            storage = get_storage_service()
+            # Delete all memories from this source type
+            # Storage path: users/{user_id}/memories/{type}/*.json
+            # We delete evidence records that came from this source
+            deleted_count = await storage.delete_by_source(
+                user_id=current_user.id,
+                source_type=data_source.source_type,
+            )
+            data_deleted = True
+            logger.info(
+                "Deleted data for disconnected source",
+                source_id=str(source_id),
+                source_type=data_source.source_type,
+                deleted_count=deleted_count,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to delete source data",
+                source_id=str(source_id),
+                error=str(e),
+            )
+            # Don't fail the disconnect, just note that data wasn't deleted
+            data_deleted = False
+
+    # 4. Delete data source record
+    await repo.delete(data_source)
+    await db.commit()
+
+    logger.info(
+        "Data source disconnected",
+        user_id=str(current_user.id),
+        source_id=str(source_id),
+        source_type=data_source.source_type,
+        data_deleted=data_deleted,
+    )
+
+    return DisconnectResponse(
+        deleted_id=source_id,
+        data_deleted=data_deleted,
     )

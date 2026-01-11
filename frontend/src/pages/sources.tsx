@@ -145,26 +145,31 @@ export default function SourcesPage() {
   };
 
   // Handle confirming disconnect - calls API
-  const handleConfirmDisconnect = () => {
+  const handleConfirmDisconnect = (deleteData: boolean) => {
     if (!sourceToDisconnect) return;
 
-    disconnectMutation.mutate(sourceToDisconnect.dataSource.id, {
-      onSuccess: () => {
-        setDisconnectDialogOpen(false);
-        setSourceToDisconnect(null);
-        toast({
-          title: "Source disconnected",
-          description: `${sourceToDisconnect.source.name} has been disconnected successfully.`,
-        });
-      },
-      onError: (error) => {
-        toast({
-          title: "Failed to disconnect",
-          description: error instanceof Error ? error.message : "An error occurred while disconnecting.",
-          variant: "destructive",
-        });
-      },
-    });
+    disconnectMutation.mutate(
+      { sourceId: sourceToDisconnect.dataSource.id, deleteData },
+      {
+        onSuccess: (result) => {
+          setDisconnectDialogOpen(false);
+          setSourceToDisconnect(null);
+          toast({
+            title: "Source disconnected",
+            description: result.data_deleted
+              ? `${sourceToDisconnect.source.name} has been disconnected and all related data has been deleted.`
+              : `${sourceToDisconnect.source.name} has been disconnected successfully.`,
+          });
+        },
+        onError: (error) => {
+          toast({
+            title: "Failed to disconnect",
+            description: error instanceof Error ? error.message : "An error occurred while disconnecting.",
+            variant: "destructive",
+          });
+        },
+      }
+    );
   };
 
   // Handle LinkedIn import success

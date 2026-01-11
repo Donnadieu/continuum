@@ -399,3 +399,82 @@ class SupabaseStorageService(StorageService[T]):
             pass
 
         return all_files
+
+    # Mapping from source_type to raw data type
+    SOURCE_TYPE_TO_RAW_TYPE = {
+        "google_gmail": "email",
+        "google_calendar": "calendar",
+        "google_contacts": "contact",
+        "linkedin_import": "linkedin",
+        "manual_notes": "notes",
+    }
+
+    async def delete_by_source(
+        self,
+        user_id: UUID,
+        source_type: str,
+    ) -> int:
+        """Delete all data associated with a specific source type.
+
+        Removes raw data and evidence records that came from this source.
+
+        Args:
+            user_id: The user's UUID.
+            source_type: The source type (e.g., "google_gmail").
+
+        Returns:
+            Number of records deleted.
+
+        Raises:
+            StorageError: If the delete operation fails.
+        """
+        deleted_count = 0
+
+        # Get the raw data type for this source
+        raw_data_type = self.SOURCE_TYPE_TO_RAW_TYPE.get(source_type)
+
+        if raw_data_type:
+            # Delete all raw data files for this source type
+            raw_prefix = f"users/{user_id}/raw/{raw_data_type}/"
+            try:
+                raw_files = await self._list_all_files_recursive(raw_prefix)
+                if raw_files:
+                    # Supabase remove accepts a list of paths
+                    self._get_storage().remove(raw_files)
+                    deleted_count += len(raw_files)
+            except Exception as e:
+                raise StorageError(
+                    message=f"Failed to delete raw data: {e}",
+                    operation="delete_by_source",
+                    path=raw_prefix,
+                ) from e
+
+        # Delete evidence records that reference this source
+        # Evidence is stored at users/{user_id}/memories/evidence/*.json
+        # We need to read each one and check if source_type matches
+        evidence_prefix = f"users/{user_id}/memories/evidence/"
+        try:
+            evidence_files = await self._list_all_files_recursive(evidence_prefix)
+            files_to_delete = []
+
+            for file_path in evidence_files:
+                try:
+                    content = self._get_storage().download(file_path)
+                    if content:
+                        data = json.loads(content.decode("utf-8"))
+                        # Check if this evidence is from the source we're deleting
+                        if data.get("source_type") == source_type:
+                            files_to_delete.append(file_path)
+                except Exception:
+                    # Skip files we can't read
+                    continue
+
+            if files_to_delete:
+                self._get_storage().remove(files_to_delete)
+                deleted_count += len(files_to_delete)
+
+        except Exception as e:
+            # Log but continue - raw data deletion is more important
+            pass
+
+        return deleted_count
