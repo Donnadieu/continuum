@@ -280,7 +280,7 @@ class PersonExtractor:
         # Extract relevant excerpt around the person mention
         excerpt = self._get_excerpt(
             content=self._extract_content(raw_data),
-            name=person_data.get("name", ""),
+            name=person_data.get("name") or "",
         )
 
         # Parse occurred_at from raw data
@@ -302,7 +302,7 @@ class PersonExtractor:
             extracted_text=excerpt,
             occurred_at=occurred_at,
             metadata={
-                "person_name": person_data.get("name"),
+                "person_name": person_data.get("name") or "Unknown",
                 "extraction_context": person_data.get("context"),
             },
         )
@@ -334,7 +334,7 @@ class PersonExtractor:
 
         person = PersonRecord.create(
             user_id=user_id,
-            canonical_name=person_data.get("name", "Unknown"),
+            canonical_name=person_data.get("name") or "Unknown",
             emails=emails,
             current_company=person_data.get("organization"),
             current_title=person_data.get("role"),
