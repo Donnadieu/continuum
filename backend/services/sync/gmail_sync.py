@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import structlog
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 from backend.services.sync.models import GmailMessage
 from backend.storage.interface import StorageService
@@ -101,8 +102,9 @@ async def sync_gmail(
                     "source_integration": "gmail",
                 })
 
-        except Exception as e:
-            if "notFound" in str(e) or "historyId" in str(e).lower():
+        except HttpError as e:
+            # 404 Not Found: historyId not found (expired or invalid)
+            if e.status_code == 404:
                 # History expired, do full sync
                 cursor = None
             else:

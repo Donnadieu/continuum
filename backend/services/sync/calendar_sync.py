@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import structlog
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 from backend.services.sync.models import CalendarEvent
 from backend.storage.interface import StorageService
@@ -117,9 +118,9 @@ async def sync_calendar(
 
         new_cursor = events_result.get("nextSyncToken")
 
-    except Exception as e:
-        if "410" in str(e) or "fullSyncRequired" in str(e).lower():
-            # Sync token invalid, need full sync
+    except HttpError as e:
+        # 410 Gone: syncToken is invalid or expired, need full sync
+        if e.status_code == 410:
             return await sync_calendar(user_id, credentials, storage, None)
         raise
 

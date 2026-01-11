@@ -7,6 +7,8 @@ from uuid import uuid4
 
 import pytest
 from google.oauth2.credentials import Credentials
+from googleapiclient.errors import HttpError
+from httplib2 import Response
 
 from backend.db.models.data_source import DataSource
 from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
@@ -670,10 +672,12 @@ class TestGmailSync:
                 "historyId": "12345",
             }
 
-            # History fails with notFound
-            mock_service.users().history().list().execute.side_effect = Exception(
-                "notFound: invalid historyId"
+            # History fails with 404 NotFound (historyId expired or invalid)
+            http_error = HttpError(
+                resp=Response({"status": 404}),
+                content=b'{"error": {"message": "notFound: invalid historyId"}}',
             )
+            mock_service.users().history().list().execute.side_effect = http_error
 
             # Full sync works
             mock_service.users().messages().list().execute.return_value = {
@@ -791,14 +795,17 @@ class TestCalendarSync:
             mock_service = MagicMock()
             mock_build.return_value = mock_service
 
-            # First call with token fails
+            # First call with token fails with 410 Gone (sync token expired)
             call_count = 0
 
             def execute_side_effect():
                 nonlocal call_count
                 call_count += 1
                 if call_count == 1:
-                    raise Exception("410 fullSyncRequired")
+                    raise HttpError(
+                        resp=Response({"status": 410}),
+                        content=b'{"error": {"message": "fullSyncRequired"}}',
+                    )
                 return {
                     "items": [],
                     "nextSyncToken": "fresh_token",
