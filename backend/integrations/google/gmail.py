@@ -75,7 +75,7 @@ class GmailSyncService:
         max_results: int = DEFAULT_BATCH_SIZE,
         query: str | None = None,
         label_ids: list[str] | None = None,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         """Fetch and store Gmail messages.
 
         Retrieves messages from Gmail API and stores each as a JSON file
@@ -87,7 +87,11 @@ class GmailSyncService:
             label_ids: Optional list of label IDs to filter by (e.g., ["INBOX"]).
 
         Returns:
-            List of storage paths where messages were written.
+            Tuple of (stored_paths, raw_items):
+                - stored_paths: List of storage paths where messages were written.
+                - raw_items: List of raw item dicts for extraction processing,
+                  each containing id, snippet, subject, from, to, date, body,
+                  source_type, and source_integration.
 
         Raises:
             GmailSyncError: If the sync operation fails.
@@ -115,11 +119,14 @@ class GmailSyncService:
 
             # Fetch and store each message
             stored_paths: list[str] = []
+            raw_items: list[dict[str, Any]] = []
             for msg_ref in messages:
                 message_id = msg_ref["id"]
                 try:
-                    path = await self._store_message(message_id)
+                    path, raw_item = await self._store_message(message_id)
                     stored_paths.append(path)
+                    if raw_item:
+                        raw_items.append(raw_item)
                 except Exception as e:
                     logger.warning(
                         "Failed to store message",
@@ -134,7 +141,7 @@ class GmailSyncService:
                 stored_count=len(stored_paths),
             )
 
-            return stored_paths
+            return stored_paths, raw_items
 
         except HttpError as e:
             raise GmailSyncError(
@@ -148,14 +155,17 @@ class GmailSyncService:
                 operation="sync_messages",
             ) from e
 
-    async def _store_message(self, message_id: str) -> str:
+    async def _store_message(self, message_id: str) -> tuple[str, dict[str, Any]]:
         """Fetch a single message, store it as JSON, and create EvidenceRecord.
 
         Args:
             message_id: The Gmail message ID.
 
         Returns:
-            The storage path where the message was written.
+            Tuple of (storage_path, raw_item):
+                - storage_path: The storage path where the message was written.
+                - raw_item: Dict with extraction-ready fields (id, snippet, subject,
+                  from, to, date, body, source_type, source_integration).
 
         Raises:
             GmailSyncError: If fetching or storing fails.
@@ -248,7 +258,20 @@ class GmailSyncService:
                 evidence_id=evidence.id,
             )
 
-            return path
+            # Build raw item for extraction processing
+            raw_item: dict[str, Any] = {
+                "id": message_id,
+                "snippet": message.get("snippet", ""),
+                "subject": headers.get("subject"),
+                "from": headers.get("from"),
+                "to": headers.get("to"),
+                "date": headers.get("date"),
+                "body": body_text,
+                "source_type": "google_gmail",
+                "source_integration": "gmail",
+            }
+
+            return path, raw_item
 
         except HttpError as e:
             raise GmailSyncError(
@@ -361,7 +384,7 @@ class GmailSyncService:
         self,
         start_history_id: str,
         label_ids: list[str] | None = None,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         """Sync new messages since the given history ID.
 
         Uses Gmail's history API to fetch only new messages added since
@@ -372,7 +395,9 @@ class GmailSyncService:
             label_ids: Optional list of label IDs to filter by.
 
         Returns:
-            List of storage paths where new messages were written.
+            Tuple of (stored_paths, raw_items):
+                - stored_paths: List of storage paths where new messages were written.
+                - raw_items: List of raw item dicts for extraction processing.
 
         Raises:
             GmailSyncError: If the sync operation fails.
@@ -407,10 +432,13 @@ class GmailSyncService:
 
             # Fetch and store each new message
             stored_paths: list[str] = []
+            raw_items: list[dict[str, Any]] = []
             for message_id in new_message_ids:
                 try:
-                    path = await self._store_message(message_id)
+                    path, raw_item = await self._store_message(message_id)
                     stored_paths.append(path)
+                    if raw_item:
+                        raw_items.append(raw_item)
                 except Exception as e:
                     logger.warning(
                         "Failed to store message in incremental sync",
@@ -426,7 +454,7 @@ class GmailSyncService:
                 stored_count=len(stored_paths),
             )
 
-            return stored_paths
+            return stored_paths, raw_items
 
         except HttpError as e:
             # History ID might be too old (expunged)
