@@ -38,6 +38,7 @@ async def trigger_background_sync(
         max_retries: Maximum number of retry attempts on failure.
         retry_delay_seconds: Delay between retry attempts.
     """
+    print(f"[SYNC] Triggering background sync for user {user_id}")
     logger.info(
         "Triggering background sync",
         user_id=str(user_id),
@@ -56,9 +57,19 @@ async def trigger_background_sync(
 
     _running_sync_tasks[user_id] = task
 
-    # Clean up task tracking when done
-    def cleanup_task(_: asyncio.Task) -> None:
+    # Clean up task tracking when done and log any errors
+    def cleanup_task(t: asyncio.Task) -> None:
         _running_sync_tasks.pop(user_id, None)
+        # Log any unhandled exceptions from the task
+        if t.done() and not t.cancelled():
+            exc = t.exception()
+            if exc:
+                logger.error(
+                    "Background sync task failed with unhandled exception",
+                    user_id=str(user_id),
+                    error=str(exc),
+                    exc_info=exc,
+                )
 
     task.add_done_callback(cleanup_task)
 
@@ -78,6 +89,10 @@ async def _run_sync_with_retries(
         max_retries: Maximum number of retry attempts.
         retry_delay_seconds: Delay between retry attempts.
     """
+    # Use print to ensure it shows in logs
+    print(f"[SYNC] Starting background sync for user {user_id}")
+    logger.info("Starting background sync task", user_id=str(user_id))
+
     sync_worker = get_sync_worker()
     session_factory = get_session_factory()
 
