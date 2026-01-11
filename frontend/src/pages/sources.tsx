@@ -10,6 +10,7 @@ import {
   SourceCard,
   SourceCategorySection,
   GoogleServicesModal,
+  LinkedInImportModal,
 } from "@/components/sources";
 import {
   SOURCE_CATEGORIES,
@@ -66,6 +67,9 @@ export default function SourcesPage() {
     string | undefined
   >(undefined);
 
+  // State for LinkedIn import modal
+  const [linkedInModalOpen, setLinkedInModalOpen] = useState(false);
+
   // Handle OAuth callback URL parameters
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -103,13 +107,28 @@ export default function SourcesPage() {
       return;
     }
 
-    // TODO: Handle other source types (US-011, US-012)
+    // LinkedIn opens the import modal
+    if (source.id === "linkedin") {
+      setLinkedInModalOpen(true);
+      return;
+    }
+
+    // TODO: Handle Manual Notes (US-012)
     console.log("Connect clicked:", source.id);
   };
 
   const handleDisconnect = (source: SourceConfig, dataSource: DataSource) => {
     // TODO: Implement disconnect confirmation and API call (US-014)
     console.log("Disconnect clicked:", source.id, dataSource.id);
+  };
+
+  // Handle LinkedIn import success
+  const handleLinkedInSuccess = () => {
+    refetch();
+    toast({
+      title: "LinkedIn data imported",
+      description: "Your LinkedIn profile has been imported successfully.",
+    });
   };
 
   return (
@@ -171,6 +190,13 @@ export default function SourcesPage() {
         onOpenChange={setGoogleModalOpen}
         preSelectedService={googlePreSelectedService}
         connectedSources={connectedSources}
+      />
+
+      {/* LinkedIn Import Modal */}
+      <LinkedInImportModal
+        open={linkedInModalOpen}
+        onOpenChange={setLinkedInModalOpen}
+        onSuccess={handleLinkedInSuccess}
       />
     </SidebarLayout>
   );
