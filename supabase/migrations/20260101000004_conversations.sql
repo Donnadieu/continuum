@@ -50,6 +50,7 @@ ALTER TABLE public.conversations ENABLE ROW LEVEL SECURITY;
 
 -- Policy: Users can only view and modify their own conversations
 -- The auth.uid() function returns the current user's ID from the JWT
+DROP POLICY IF EXISTS conversations_isolation ON public.conversations;
 CREATE POLICY conversations_isolation ON public.conversations
     FOR ALL
     USING (auth.uid() = user_id);
@@ -59,6 +60,7 @@ CREATE POLICY conversations_isolation ON public.conversations
 -- ============================================
 
 -- Automatically update updated_at timestamp on any modification
+DROP TRIGGER IF EXISTS update_conversations_updated_at ON public.conversations;
 CREATE TRIGGER update_conversations_updated_at
     BEFORE UPDATE ON public.conversations
     FOR EACH ROW

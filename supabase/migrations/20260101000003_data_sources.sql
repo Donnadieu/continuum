@@ -59,6 +59,7 @@ ALTER TABLE public.data_sources ENABLE ROW LEVEL SECURITY;
 
 -- Policy: Users can only view and modify their own data sources
 -- The auth.uid() function returns the current user's ID from the JWT
+DROP POLICY IF EXISTS data_sources_isolation ON public.data_sources;
 CREATE POLICY data_sources_isolation ON public.data_sources
     FOR ALL
     USING (auth.uid() = user_id);
@@ -68,6 +69,7 @@ CREATE POLICY data_sources_isolation ON public.data_sources
 -- ============================================
 
 -- Automatically update updated_at timestamp on any modification
+DROP TRIGGER IF EXISTS update_data_sources_updated_at ON public.data_sources;
 CREATE TRIGGER update_data_sources_updated_at
     BEFORE UPDATE ON public.data_sources
     FOR EACH ROW

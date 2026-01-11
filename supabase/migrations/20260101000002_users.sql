@@ -50,6 +50,7 @@ ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 
 -- Policy: Users can only view and modify their own row
 -- The auth.uid() function returns the current user's ID from the JWT
+DROP POLICY IF EXISTS users_isolation ON public.users;
 CREATE POLICY users_isolation ON public.users
     FOR ALL
     USING (auth.uid() = id);
@@ -59,6 +60,7 @@ CREATE POLICY users_isolation ON public.users
 -- ============================================
 
 -- Automatically update updated_at timestamp on any modification
+DROP TRIGGER IF EXISTS update_users_updated_at ON public.users;
 CREATE TRIGGER update_users_updated_at
     BEFORE UPDATE ON public.users
     FOR EACH ROW

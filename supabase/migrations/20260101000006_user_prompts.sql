@@ -80,6 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_user_prompts_show_after
 ALTER TABLE public.user_prompts ENABLE ROW LEVEL SECURITY;
 
 -- Policy: Users can only view and modify their own prompts
+DROP POLICY IF EXISTS user_prompts_isolation ON public.user_prompts;
 CREATE POLICY user_prompts_isolation ON public.user_prompts
     FOR ALL
     USING (auth.uid() = user_id);
@@ -89,6 +90,7 @@ CREATE POLICY user_prompts_isolation ON public.user_prompts
 -- ============================================
 
 -- Automatically update updated_at timestamp on any modification
+DROP TRIGGER IF EXISTS update_user_prompts_updated_at ON public.user_prompts;
 CREATE TRIGGER update_user_prompts_updated_at
     BEFORE UPDATE ON public.user_prompts
     FOR EACH ROW

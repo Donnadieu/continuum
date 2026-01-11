@@ -53,6 +53,7 @@ ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
 -- Policy: Users can only view and modify messages in their own conversations
 -- This requires a subquery to check the conversation's user_id
+DROP POLICY IF EXISTS messages_isolation ON public.messages;
 CREATE POLICY messages_isolation ON public.messages
     FOR ALL
     USING (
@@ -68,6 +69,7 @@ CREATE POLICY messages_isolation ON public.messages
 -- ============================================
 
 -- Automatically update updated_at timestamp on any modification
+DROP TRIGGER IF EXISTS update_messages_updated_at ON public.messages;
 CREATE TRIGGER update_messages_updated_at
     BEFORE UPDATE ON public.messages
     FOR EACH ROW
