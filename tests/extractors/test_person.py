@@ -307,13 +307,14 @@ class TestCreatePersonWithProvenance:
         )
 
         person = result["person"]
-        assert person["@type"] == "Person"
-        assert person["@id"].startswith("urn:continuum:person:")
-        assert person["user_id"] == user_id
-        assert person["name"] == "John Smith"
-        assert person["email"] == "john@example.com"
-        assert person["role"] == "Manager"
-        assert person["organization"] == "Acme"
+        # Person is now a Pydantic model (PersonRecord)
+        assert person.type_name == "PersonRecord"
+        assert person.id.startswith("urn:continuum:person:")
+        assert person.user_id == user_id
+        assert person.canonical_name == "John Smith"
+        assert "john@example.com" in person.emails
+        assert person.current_title == "Manager"
+        assert person.current_company == "Acme"
 
     @pytest.mark.asyncio
     async def test_evidence_record_structure(self, extractor, sample_email_raw_data):
@@ -486,11 +487,16 @@ class TestExtractAndStore:
             source_id="email123",
         )
 
-        # Verify graph indexing was called
-        mock_graph.index_record.assert_called_once()
-        call_kwargs = mock_graph.index_record.call_args[1]
-        assert call_kwargs["record_type"] == "Person"
-        assert call_kwargs["user_id"] == user_id
+        # Verify graph indexing was called (once for evidence, once for person)
+        assert mock_graph.index_record.call_count == 2
+        # Find the PersonRecord call
+        person_call = None
+        for call in mock_graph.index_record.call_args_list:
+            if call[1].get("record_type") == "PersonRecord":
+                person_call = call[1]
+                break
+        assert person_call is not None, "PersonRecord index_record call not found"
+        assert person_call["user_id"] == user_id
 
     @pytest.mark.asyncio
     async def test_extract_and_store_no_graph(
@@ -662,8 +668,9 @@ class TestDuplicatePersonHandling:
         assert len(results) == 2
 
         # Both should be named John Smith but with different organizations
-        names = [r["person"]["name"] for r in results]
-        orgs = [r["person"]["organization"] for r in results]
+        # Person is now a PersonRecord Pydantic model
+        names = [r["person"].canonical_name for r in results]
+        orgs = [r["person"].current_company for r in results]
         assert names.count("John Smith") == 2
         assert "Acme Corp" in orgs
         assert "XYZ Inc" in orgs

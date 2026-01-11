@@ -257,12 +257,24 @@ class TestRelationshipExtractorWithProvenance:
         return graph
 
     @pytest.fixture
-    def extractor(self, mock_llm, mock_storage, mock_graph):
+    def mock_memory_service(self):
+        """Create a mock MemoryService."""
+        service = MagicMock()
+        service.save_evidence = AsyncMock(return_value="evidence-id")
+        service.save_relationship = AsyncMock(return_value="relationship-id")
+        service.save_person = AsyncMock(return_value="person-id")
+        service.get_person = AsyncMock(return_value=None)
+        service.list_persons = AsyncMock(return_value=[])
+        return service
+
+    @pytest.fixture
+    def extractor(self, mock_llm, mock_storage, mock_graph, mock_memory_service):
         """Create a RelationshipExtractor with mocks."""
         return RelationshipExtractor(
             llm=mock_llm,
             storage=mock_storage,
             graph=mock_graph,
+            memory_service=mock_memory_service,
         )
 
     @pytest.fixture
@@ -272,7 +284,7 @@ class TestRelationshipExtractorWithProvenance:
 
     @pytest.mark.asyncio
     async def test_create_relationship_with_provenance(
-        self, extractor, mock_storage, test_user_id
+        self, extractor, mock_memory_service, test_user_id
     ):
         """Test creating relationship with evidence records."""
         relationship = {
@@ -286,7 +298,7 @@ class TestRelationshipExtractorWithProvenance:
             "confidence": 0.9,
         }
 
-        claim, evidence = await extractor._create_relationship_with_provenance(
+        rel_record, evidence = await extractor._create_relationship_with_provenance(
             user_id=test_user_id,
             relationship=relationship,
             source_type="email",
@@ -295,22 +307,23 @@ class TestRelationshipExtractorWithProvenance:
             extracted_text="John Smith mentioned in email",
         )
 
-        assert claim is not None
+        assert rel_record is not None
         assert evidence is not None
-        assert "relationship" in claim.claim_type
-        assert "John Smith" in claim.claim_text
+        # RelationshipRecord is returned, not ClaimRecord
+        assert rel_record.type_name == "RelationshipRecord"
         assert evidence.source_type == "email"
         assert evidence.source_integration == "gmail"
 
-        # Verify storage was called twice (evidence + claim)
-        assert mock_storage.write_memory.call_count == 2
+        # Verify MemoryService was called (evidence + relationship)
+        mock_memory_service.save_evidence.assert_called_once()
+        mock_memory_service.save_relationship.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_create_relationship_with_provenance_storage_error(
-        self, extractor, mock_storage, test_user_id
+        self, extractor, mock_memory_service, test_user_id
     ):
         """Test handling storage errors during provenance creation."""
-        mock_storage.write_memory.side_effect = Exception("Storage error")
+        mock_memory_service.save_evidence.side_effect = Exception("Storage error")
 
         relationship = {
             "person_name": "John Smith",
@@ -318,7 +331,7 @@ class TestRelationshipExtractorWithProvenance:
             "confidence": 0.8,
         }
 
-        claim, evidence = await extractor._create_relationship_with_provenance(
+        rel_record, evidence = await extractor._create_relationship_with_provenance(
             user_id=test_user_id,
             relationship=relationship,
             source_type="email",
@@ -327,7 +340,7 @@ class TestRelationshipExtractorWithProvenance:
             extracted_text="Some text",
         )
 
-        assert claim is None
+        assert rel_record is None
         assert evidence is None
 
 
@@ -651,12 +664,24 @@ class TestRelationshipExtractorProcessForUser:
         return graph
 
     @pytest.fixture
-    def extractor(self, mock_llm, mock_storage, mock_graph):
+    def mock_memory_service(self):
+        """Create a mock MemoryService."""
+        service = MagicMock()
+        service.save_evidence = AsyncMock(return_value="evidence-id")
+        service.save_relationship = AsyncMock(return_value="relationship-id")
+        service.save_person = AsyncMock(return_value="person-id")
+        service.get_person = AsyncMock(return_value=None)
+        service.list_persons = AsyncMock(return_value=[])
+        return service
+
+    @pytest.fixture
+    def extractor(self, mock_llm, mock_storage, mock_graph, mock_memory_service):
         """Create a RelationshipExtractor with mocks."""
         return RelationshipExtractor(
             llm=mock_llm,
             storage=mock_storage,
             graph=mock_graph,
+            memory_service=mock_memory_service,
         )
 
     @pytest.fixture
