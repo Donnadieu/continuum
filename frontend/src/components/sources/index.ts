@@ -42,3 +42,7 @@ export {
 export { GoogleServicesModal } from "./GoogleServicesModal";
 export { LinkedInImportModal } from "./LinkedInImportModal";
 export { ManualNotesModal } from "./ManualNotesModal";
+
+// Connected sources list
+export { ConnectedSourcesList } from "./ConnectedSourcesList";
+export type { ConnectedSourcesListProps } from "./ConnectedSourcesList";

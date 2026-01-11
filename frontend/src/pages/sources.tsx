@@ -12,6 +12,7 @@ import {
   GoogleServicesModal,
   LinkedInImportModal,
   ManualNotesModal,
+  ConnectedSourcesList,
 } from "@/components/sources";
 import {
   SOURCE_CATEGORIES,
@@ -200,6 +201,13 @@ export default function SourcesPage() {
               </SourceCategorySection>
             );
           })}
+
+        {/* Connected Sources Summary */}
+        <ConnectedSourcesList
+          connectedSources={connectedSources}
+          isLoading={isLoading}
+          onDisconnect={handleDisconnect}
+        />
       </div>
 
       {/* Google Services Modal */}
