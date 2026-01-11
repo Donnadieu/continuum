@@ -14,6 +14,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 from backend.config import Settings, get_settings
+from backend.integrations.google.raw_item import build_calendar_raw_item
 from backend.memory.schemas.base import SCHEMA_CONTEXT, create_urn
 from backend.memory.schemas.episode import (
     EpisodeRecord,
@@ -205,12 +206,12 @@ class CalendarSyncService:
             episode_id=episode.id,
         )
 
-        # Build raw item for extraction processing
-        raw_item: dict[str, Any] = {
-            "id": event_id,
-            "summary": event.get("summary"),
-            "description": event.get("description"),
-            "attendees": [
+        # Build raw item for extraction processing using helper
+        raw_item = build_calendar_raw_item(
+            event_id=event_id,
+            summary=event.get("summary"),
+            description=event.get("description"),
+            attendees=[
                 {
                     "email": a.get("email"),
                     "displayName": a.get("displayName"),
@@ -218,12 +219,10 @@ class CalendarSyncService:
                 }
                 for a in event.get("attendees", [])
             ],
-            "start": event.get("start"),
-            "end": event.get("end"),
-            "location": event.get("location"),
-            "source_type": "google_calendar",
-            "source_integration": "calendar",
-        }
+            start=event.get("start"),
+            end=event.get("end"),
+            location=event.get("location"),
+        )
 
         return path, raw_item
 

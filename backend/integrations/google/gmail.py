@@ -16,6 +16,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from backend.integrations.google.raw_item import build_email_raw_item
 from backend.memory.schemas.base import SCHEMA_CONTEXT, create_urn
 from backend.memory.schemas.evidence import EvidenceRecord
 from backend.memory.service import MemoryService, get_memory_service
@@ -258,18 +259,16 @@ class GmailSyncService:
                 evidence_id=evidence.id,
             )
 
-            # Build raw item for extraction processing
-            raw_item: dict[str, Any] = {
-                "id": message_id,
-                "snippet": message.get("snippet", ""),
-                "subject": headers.get("subject"),
-                "from": headers.get("from"),
-                "to": headers.get("to"),
-                "date": headers.get("date"),
-                "body": body_text,
-                "source_type": "google_gmail",
-                "source_integration": "gmail",
-            }
+            # Build raw item for extraction processing using helper
+            raw_item = build_email_raw_item(
+                message_id=message_id,
+                snippet=message.get("snippet", ""),
+                subject=headers.get("subject"),
+                from_address=headers.get("from"),
+                to_address=headers.get("to"),
+                date=headers.get("date"),
+                body=body_text,
+            )
 
             return path, raw_item
 

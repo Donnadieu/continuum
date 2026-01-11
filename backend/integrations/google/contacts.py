@@ -14,6 +14,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.integrations.google.raw_item import build_contact_raw_item
 from backend.memory.schemas.base import SCHEMA_CONTEXT, create_urn
 from backend.storage.interface import StorageService, get_storage_service
 
@@ -288,16 +289,14 @@ class ContactsSyncService:
             display_name=contact.display_name,
         )
 
-        # Build raw item for extraction processing
-        raw_item: Dict[str, Any] = {
-            "id": contact_id,
-            "display_name": contact.display_name,
-            "email_addresses": contact.email_addresses,
-            "phone_numbers": contact.phone_numbers,
-            "organizations": contact.organizations,
-            "source_type": "google_contacts",
-            "source_integration": "contacts",
-        }
+        # Build raw item for extraction processing using helper
+        raw_item = build_contact_raw_item(
+            contact_id=contact_id,
+            display_name=contact.display_name,
+            email_addresses=contact.email_addresses,
+            phone_numbers=contact.phone_numbers,
+            organizations=contact.organizations,
+        )
 
         return path, raw_item
 
