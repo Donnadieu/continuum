@@ -10,6 +10,7 @@ from uuid import UUID
 
 import structlog
 
+from backend.core.exceptions import OAuthReauthRequired
 from backend.db.session import get_session_factory
 from backend.services.sync import get_sync_worker
 
@@ -125,6 +126,17 @@ async def _run_sync_with_retries(
                 # If some sources failed but others succeeded, don't retry
                 # The individual source errors are already logged
                 return
+
+        except OAuthReauthRequired as e:
+            # OAuth errors are NOT retryable - user must re-authenticate
+            # Don't retry, just log and exit
+            logger.warning(
+                "Background sync stopped - OAuth re-authentication required",
+                user_id=str(user_id),
+                source_type=e.source_type,
+                reason=e.reason,
+            )
+            return  # Exit without retrying
 
         except Exception as e:
             last_error = e

@@ -10,7 +10,10 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
-from backend.core.enums import ExtractionStatus
+from google.auth.exceptions import RefreshError
+
+from backend.core.enums import ExtractionStatus, SyncStatus
+from backend.core.exceptions import OAuthReauthRequired
 from backend.db.models.data_source import DataSource
 from backend.services.sync import SyncWorker, SyncResult, get_sync_worker, _run_extraction_background
 from backend.services.sync.models import SyncResult as SyncResultModel
@@ -1234,3 +1237,216 @@ class TestExtractionStatusEnum:
         """Test that ExtractionStatus values are strings."""
         for status in ExtractionStatus:
             assert isinstance(status.value, str)
+
+
+class TestOAuthReauthHandling:
+    """Tests for OAuth 401 error handling and re-authentication flow."""
+
+    @pytest.fixture
+    def mock_settings(self):
+        """Create mock settings."""
+        settings = MagicMock()
+        settings.encryption_key = "test-encryption-key-that-is-32-bytes!"
+        return settings
+
+    @pytest.fixture
+    def mock_storage(self):
+        """Create mock storage service."""
+        storage = MagicMock()
+        storage.write_event_log = AsyncMock(return_value="events/path.json")
+        storage.write_memory = AsyncMock(return_value="memories/path.json")
+        return storage
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def sync_worker(self, mock_settings, mock_storage):
+        """Create a SyncWorker with mocked dependencies."""
+        with patch("backend.services.sync.GoogleAuthService") as mock_auth:
+            worker = SyncWorker(settings=mock_settings, storage=mock_storage)
+            worker.auth_service = mock_auth.return_value
+            return worker
+
+    @pytest.fixture
+    def gmail_data_source(self, user_id):
+        """Create a Gmail data source."""
+        return DataSource(
+            id=uuid4(),
+            user_id=user_id,
+            source_type="google_gmail",
+            sync_status="pending",
+            credentials_encrypted=b"encrypted_credentials",
+            created_at=datetime.now(timezone.utc),
+        )
+
+    @pytest.mark.asyncio
+    async def test_refresh_error_sets_needs_reauth_status(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test that RefreshError during token refresh sets sync_status to needs_reauth."""
+        mock_session = AsyncMock()
+
+        expired_creds = MagicMock(spec=Credentials)
+        expired_creds.expired = True
+        expired_creds.refresh_token = "refresh_token"
+        # Make refresh raise RefreshError
+        expired_creds.refresh.side_effect = RefreshError("Token revoked")
+        sync_worker.auth_service.decrypt_credentials.return_value = expired_creds
+
+        result = await sync_worker._sync_source(
+            user_id, gmail_data_source, mock_session
+        )
+
+        assert result.success is False
+        assert "Re-authentication required" in result.error
+        # Verify status was set to needs_reauth via database update
+        mock_session.execute.assert_called()
+        mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_google_api_401_sets_needs_reauth_status(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test that Google API 401 error sets sync_status to needs_reauth."""
+        mock_session = AsyncMock()
+
+        valid_creds = MagicMock(spec=Credentials)
+        valid_creds.expired = False
+        valid_creds.refresh_token = "refresh_token"
+        sync_worker.auth_service.decrypt_credentials.return_value = valid_creds
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            # Simulate 401 Unauthorized from Google API
+            mock_sync.side_effect = HttpError(
+                resp=Response({"status": 401}),
+                content=b'{"error": {"message": "Invalid Credentials"}}',
+            )
+
+            result = await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        assert result.success is False
+        assert "Re-authentication required" in result.error
+        mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_non_401_http_error_sets_error_status(
+        self, sync_worker, user_id, gmail_data_source
+    ):
+        """Test that non-401 HTTP errors set sync_status to error (not needs_reauth)."""
+        mock_session = AsyncMock()
+
+        valid_creds = MagicMock(spec=Credentials)
+        valid_creds.expired = False
+        valid_creds.refresh_token = "refresh_token"
+        sync_worker.auth_service.decrypt_credentials.return_value = valid_creds
+
+        with patch("backend.services.sync.sync_gmail") as mock_sync:
+            # Simulate 500 Internal Server Error from Google API
+            mock_sync.side_effect = HttpError(
+                resp=Response({"status": 500}),
+                content=b'{"error": {"message": "Internal Server Error"}}',
+            )
+
+            result = await sync_worker._sync_source(
+                user_id, gmail_data_source, mock_session
+            )
+
+        assert result.success is False
+        # Should NOT be "Re-authentication required" for 500 errors
+        assert "Re-authentication required" not in result.error
+        assert "Internal Server Error" in result.error or "HttpError" in result.error
+
+    def test_needs_reauth_status_exists(self):
+        """Test that NEEDS_REAUTH status exists in SyncStatus enum."""
+        assert SyncStatus.NEEDS_REAUTH.value == "needs_reauth"
+
+    def test_oauth_reauth_exception_attributes(self):
+        """Test OAuthReauthRequired exception has correct attributes."""
+        exc = OAuthReauthRequired(
+            source_type="google_gmail",
+            reason="Token revoked by user"
+        )
+        assert exc.source_type == "google_gmail"
+        assert exc.reason == "Token revoked by user"
+        assert "Re-authentication required" in str(exc)
+        assert "google_gmail" in str(exc)
+
+
+class TestBackgroundSyncNoRetryOnAuth:
+    """Tests for background sync not retrying on OAuth errors."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return uuid4()
+
+    @pytest.mark.asyncio
+    async def test_background_sync_does_not_retry_on_oauth_error(self, user_id):
+        """Test that background sync does not retry when OAuthReauthRequired is raised."""
+        from backend.services.background_sync import _run_sync_with_retries
+
+        mock_sync_worker = MagicMock()
+        mock_sync_worker.sync_user_sources = AsyncMock(
+            side_effect=OAuthReauthRequired(
+                source_type="google_gmail",
+                reason="Token revoked"
+            )
+        )
+
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.background_sync.get_sync_worker", return_value=mock_sync_worker):
+            with patch("backend.services.background_sync.get_session_factory", return_value=mock_session_factory):
+                # Should NOT retry - just exit
+                await _run_sync_with_retries(
+                    user_id=user_id,
+                    source_types=None,
+                    max_retries=3,
+                    retry_delay_seconds=0.01,  # Short delay for test
+                )
+
+        # Should only be called once - no retries
+        assert mock_sync_worker.sync_user_sources.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_background_sync_retries_on_other_errors(self, user_id):
+        """Test that background sync does retry on non-OAuth errors."""
+        from backend.services.background_sync import _run_sync_with_retries
+
+        call_count = 0
+
+        async def mock_sync(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count < 3:
+                raise Exception("Temporary network error")
+            # Success on third try
+            return [SyncResultModel(source_type="google_gmail", success=True, items_synced=10)]
+
+        mock_sync_worker = MagicMock()
+        mock_sync_worker.sync_user_sources = AsyncMock(side_effect=mock_sync)
+
+        mock_session = AsyncMock()
+        mock_session_factory = MagicMock()
+        mock_session_factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session_factory.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.services.background_sync.get_sync_worker", return_value=mock_sync_worker):
+            with patch("backend.services.background_sync.get_session_factory", return_value=mock_session_factory):
+                await _run_sync_with_retries(
+                    user_id=user_id,
+                    source_types=None,
+                    max_retries=3,
+                    retry_delay_seconds=0.01,
+                )
+
+        # Should have retried and succeeded on third try
+        assert call_count == 3

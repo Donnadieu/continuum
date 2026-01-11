@@ -23,10 +23,14 @@ async function getAuthToken(): Promise<string | null> {
 
 /**
  * Make an authenticated API request
+ *
+ * Handles 401 errors by attempting token refresh once, then logging out.
+ * The isRetry flag prevents infinite loops - we only retry ONCE.
  */
 async function apiRequest<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  isRetry: boolean = false
 ): Promise<T> {
   const token = await getAuthToken();
 
@@ -43,6 +47,25 @@ async function apiRequest<T>(
     ...options,
     headers,
   });
+
+  // Handle 401 - only attempt recovery ONCE (isRetry prevents infinite loop)
+  if (response.status === 401) {
+    if (!isRetry) {
+      // First 401 - try to refresh token
+      const { data, error } = await supabase.auth.refreshSession();
+
+      if (data?.session && !error) {
+        // Refresh succeeded - retry request ONE TIME (isRetry=true prevents further retries)
+        return apiRequest<T>(endpoint, options, true);
+      }
+    }
+
+    // Either refresh failed OR this is already a retry - GIVE UP, don't loop
+    localStorage.clear();
+    await supabase.auth.signOut();
+    window.location.href = '/';
+    throw new Error('Session expired');
+  }
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ detail: 'Unknown error' }));

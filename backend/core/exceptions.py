@@ -69,3 +69,20 @@ class SyncError(ContinuumError):
 
     def __init__(self, source: str, message: str = "Sync failed"):
         super().__init__(f"Sync error for {source}: {message}")
+
+
+class OAuthReauthRequired(ContinuumError):
+    """Raised when OAuth credentials are invalid and user needs to re-authenticate.
+
+    This is a non-retryable error - the user must go through the OAuth flow again.
+    Common causes:
+    - User revoked access to the app
+    - Refresh token expired (rare, usually 6 months)
+    - User deleted their Google account
+    - App credentials changed
+    """
+
+    def __init__(self, source_type: str, reason: str = "Token refresh failed"):
+        self.source_type = source_type
+        self.reason = reason
+        super().__init__(f"Re-authentication required for {source_type}: {reason}")

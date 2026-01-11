@@ -10,6 +10,7 @@ class SyncStatus(str, Enum):
     SYNCING = "syncing"
     COMPLETED = "completed"
     ERROR = "error"
+    NEEDS_REAUTH = "needs_reauth"  # OAuth token invalid, user must re-authenticate
 
 
 class ExtractionStatus(str, Enum):

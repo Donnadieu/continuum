@@ -11,12 +11,15 @@ from typing import List, Optional
 from uuid import UUID
 
 import structlog
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
+from googleapiclient.errors import HttpError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import Settings, get_settings
 from backend.core.enums import DataSourceType, ExtractionStatus, SyncStatus
+from backend.core.exceptions import OAuthReauthRequired
 from backend.db.models.data_source import DataSource
 from backend.db.session import get_session_factory
 from backend.integrations.google.auth import GoogleAuthService
@@ -260,24 +263,42 @@ class SyncWorker:
 
             # Refresh token if needed
             if credentials.expired and credentials.refresh_token:
-                credentials.refresh(Request())
+                try:
+                    credentials.refresh(Request())
+                except RefreshError as e:
+                    # Token refresh failed - user needs to re-authenticate
+                    raise OAuthReauthRequired(
+                        source_type=source_type,
+                        reason=f"Token refresh failed: {e}",
+                    ) from e
 
             # Dispatch to appropriate sync method
+            # Wrap in try/except to catch 401 errors from Google APIs
             raw_items: List[dict] = []
-            if source_type == DataSourceType.GOOGLE_GMAIL.value:
-                items_synced, new_cursor, raw_items = await sync_gmail(
-                    user_id, credentials, self.storage, data_source.sync_cursor
-                )
-            elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
-                items_synced, new_cursor, raw_items = await sync_calendar(
-                    user_id, credentials, self.storage, data_source.sync_cursor
-                )
-            elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
-                items_synced, new_cursor, raw_items = await sync_contacts(
-                    user_id, credentials, self.storage, data_source.sync_cursor
-                )
-            else:
-                raise ValueError(f"Unknown source type: {source_type}")
+            try:
+                if source_type == DataSourceType.GOOGLE_GMAIL.value:
+                    items_synced, new_cursor, raw_items = await sync_gmail(
+                        user_id, credentials, self.storage, data_source.sync_cursor
+                    )
+                elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
+                    items_synced, new_cursor, raw_items = await sync_calendar(
+                        user_id, credentials, self.storage, data_source.sync_cursor
+                    )
+                elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
+                    items_synced, new_cursor, raw_items = await sync_contacts(
+                        user_id, credentials, self.storage, data_source.sync_cursor
+                    )
+                else:
+                    raise ValueError(f"Unknown source type: {source_type}")
+            except HttpError as e:
+                # Check if it's a 401 Unauthorized error
+                if e.resp.status == 401:
+                    raise OAuthReauthRequired(
+                        source_type=source_type,
+                        reason=f"Google API returned 401: {e}",
+                    ) from e
+                # Re-raise other HTTP errors
+                raise
 
             # Update sync state on success
             await session.execute(
@@ -327,6 +348,32 @@ class SyncWorker:
                 success=True,
                 items_synced=items_synced,
                 new_cursor=new_cursor,
+            )
+
+        except OAuthReauthRequired as e:
+            # OAuth errors are not retryable - user must re-authenticate
+            logger.warning(
+                "OAuth re-authentication required",
+                user_id=str(user_id),
+                source_type=source_type,
+                reason=e.reason,
+            )
+
+            # Update sync state to needs_reauth (not error - this is expected)
+            await session.execute(
+                update(DataSource)
+                .where(DataSource.id == data_source.id)
+                .values(
+                    sync_status=SyncStatus.NEEDS_REAUTH.value,
+                    sync_error=e.reason[:1000],
+                )
+            )
+            await session.commit()
+
+            return SyncResult(
+                source_type=source_type,
+                success=False,
+                error=f"Re-authentication required: {e.reason}",
             )
 
         except Exception as e:
