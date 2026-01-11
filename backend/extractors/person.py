@@ -4,20 +4,25 @@ This module provides the PersonExtractor class which extracts Person entities
 from raw artifacts (emails, contacts, calendar events) using LLM analysis.
 Each extracted person is stored with full provenance tracking via Evidence
 and Claim records.
+
+Uses MemoryService as the primary interface for storing PersonRecords,
+which handles both Storage writes and Neo4j indexing automatically.
 """
 
 import json
 import logging
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 from uuid import UUID
 
 from backend.agents.llm_provider import LLMProvider, get_llm_provider
 from backend.graph.service import Neo4jService
-from backend.memory.schemas.base import create_urn
-from backend.memory.schemas.claim import ClaimRecord, EvidenceRefLink, VerificationStatus
+from backend.memory.schemas.base import EvidenceRefLink
+from backend.memory.schemas.claim import ClaimRecord
 from backend.memory.schemas.evidence import EvidenceRecord
+from backend.memory.schemas.person import PersonRecord
+from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -67,18 +72,20 @@ class PersonExtractor:
     This extractor processes raw JSON files (emails, contacts, calendar events)
     and uses an LLM to identify and extract information about people mentioned
     in those artifacts. Each extracted person is stored with:
-    - A Person entity record
+    - A PersonRecord via MemoryService (handles both Storage and Neo4j)
     - An Evidence record linking to the source artifact
     - A Claim record asserting the person's attributes
 
     This ensures full provenance tracking for all extracted entities.
+    Uses MemoryService as the primary interface for person operations.
     """
 
     def __init__(
         self,
-        llm: Optional[LLMProvider] = None,
-        storage: Optional[StorageService] = None,
-        graph: Optional[Neo4jService] = None,
+        llm: LLMProvider | None = None,
+        storage: StorageService | None = None,
+        graph: Neo4jService | None = None,
+        memory_service: MemoryService | None = None,
     ):
         """Initialize the PersonExtractor.
 
@@ -89,16 +96,29 @@ class PersonExtractor:
                 If not provided, uses the default configured service.
             graph: Neo4j service for indexing entities. Optional - if not
                 provided, graph indexing is skipped.
+            memory_service: MemoryService for unified person operations.
+                If not provided, creates one from storage and graph.
         """
         self.llm = llm or get_llm_provider()
         self.storage = storage or get_storage_service()
         self.graph = graph
+        self._memory_service = memory_service
+
+    @property
+    def memory_service(self) -> MemoryService:
+        """Get MemoryService, initializing if needed."""
+        if self._memory_service is None:
+            self._memory_service = get_memory_service(
+                storage=self.storage,
+                graph=self.graph,
+            )
+        return self._memory_service
 
     async def extract_from_raw(
         self,
         user_id: str,
-        raw_data: Dict[str, Any],
-    ) -> List[Dict[str, Any]]:
+        raw_data: dict[str, Any],
+    ) -> list[dict[str, Any]]:
         """Extract people from raw artifact JSON using LLM.
 
         Analyzes the provided raw data using an LLM to identify and extract
@@ -153,7 +173,7 @@ class PersonExtractor:
             logger.error(f"LLM extraction failed for user {user_id}: {e}")
             return []
 
-    def _extract_content(self, raw_data: Dict[str, Any]) -> str:
+    def _extract_content(self, raw_data: dict[str, Any]) -> str:
         """Extract text content from raw data structure.
 
         Handles various data formats by looking for common content fields.
@@ -200,7 +220,7 @@ class PersonExtractor:
 
         return "\n".join(parts)
 
-    def _parse_llm_response(self, response: str) -> List[Dict[str, Any]]:
+    def _parse_llm_response(self, response: str) -> list[dict[str, Any]]:
         """Parse JSON array from LLM response.
 
         Handles various response formats including markdown code blocks.
@@ -233,16 +253,16 @@ class PersonExtractor:
     async def _create_person_with_provenance(
         self,
         user_id: str,
-        person_data: Dict[str, Any],
-        raw_data: Dict[str, Any],
+        person_data: dict[str, Any],
+        raw_data: dict[str, Any],
         source_id: str,
-    ) -> Dict[str, Any]:
-        """Create Person entity with associated Evidence and Claim records.
+    ) -> dict[str, Any]:
+        """Create PersonRecord with associated Evidence and Claim records.
 
         Creates the full provenance chain for an extracted person:
         1. Evidence record linking to the source artifact
         2. Claim record asserting the person's attributes
-        3. Person entity record with all extracted information
+        3. PersonRecord with all extracted information
 
         Args:
             user_id: The user ID who owns this data.
@@ -306,24 +326,24 @@ class PersonExtractor:
             evidence=[evidence_ref],
         )
 
-        # 3. Create Person entity record (still a dict since no Person model exists)
-        person_id = create_urn("person", user_id)
-        person = {
-            "@context": "https://continuum.dev/schema/v1",
-            "@type": "Person",
-            "@id": person_id,
-            "user_id": user_id,
-            "name": person_data.get("name", "Unknown"),
-            "email": person_data.get("email"),
-            "role": person_data.get("role"),
-            "organization": person_data.get("organization"),
-            "context": person_data.get("context"),
-            "confidence": confidence,
-            "claims": [claim.id],
-            "created_at": now.isoformat() + "Z",
-            "updated_at": now.isoformat() + "Z",
-            "version": 1,
-        }
+        # 3. Create PersonRecord using Pydantic model
+        # Extract email as list if present
+        emails = []
+        if person_data.get("email"):
+            emails.append(person_data["email"])
+
+        person = PersonRecord.create(
+            user_id=user_id,
+            canonical_name=person_data.get("name", "Unknown"),
+            emails=emails,
+            current_company=person_data.get("organization"),
+            current_title=person_data.get("role"),
+            confidence=confidence,
+            source_type=source_type,
+        )
+
+        # Add evidence reference to person
+        person.add_evidence(evidence.id)
 
         return {
             "person": person,
@@ -375,7 +395,7 @@ class PersonExtractor:
             return content[: context_chars * 2] + "..."
         return content
 
-    def _build_claim_text(self, person_data: Dict[str, Any]) -> str:
+    def _build_claim_text(self, person_data: dict[str, Any]) -> str:
         """Build a natural language claim text from person data.
 
         Args:
@@ -403,7 +423,7 @@ class PersonExtractor:
         user_id: str,
         data_type: str = "email",
         limit: int = 100,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Batch process raw files for a user and extract people.
 
         Reads raw files from storage, extracts people from each,
@@ -417,8 +437,9 @@ class PersonExtractor:
         Returns:
             List of all created person records with their provenance chains.
         """
-        all_records: List[Dict[str, Any]] = []
-        user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
+        all_records: list[dict[str, Any]] = []
+        # Validate user_id early (used for storage operations)
+        _ = UUID(user_id) if isinstance(user_id, str) else user_id
 
         # Note: The storage interface doesn't have a list_raw_data method,
         # so this implementation assumes raw data IDs are provided or
@@ -456,17 +477,17 @@ class PersonExtractor:
     async def extract_and_store(
         self,
         user_id: str,
-        raw_data: Dict[str, Any],
+        raw_data: dict[str, Any],
         source_id: str,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Extract people from raw data and store with full provenance.
 
         This is the main entry point for extracting and persisting person
         entities. It:
         1. Extracts people using LLM
-        2. Creates provenance records (Evidence, Claim)
-        3. Writes records to storage
-        4. Indexes in Neo4j if available
+        2. Creates provenance records (Evidence, Claim, PersonRecord)
+        3. Writes records to Storage via MemoryService
+        4. Indexes in Neo4j automatically via MemoryService
 
         Args:
             user_id: The user ID who owns this data.
@@ -500,52 +521,29 @@ class PersonExtractor:
                 source_id=source_id,
             )
 
-            # Store records using write_memory for proper memory types
+            # Store records using MemoryService for unified person operations
             try:
-                # Write evidence record (Pydantic model)
-                evidence = records["evidence"]
-                await self.storage.write_memory(
-                    user_id=user_uuid,
-                    memory_type="evidence",
-                    memory_id=UUID(evidence.id.split(":")[-1]),
-                    data=evidence,
-                )
+                # Save evidence via MemoryService
+                evidence: EvidenceRecord = records["evidence"]
+                await self.memory_service.save_evidence(user_uuid, evidence)
+                logger.info(f"Saved evidence {evidence.id} to Storage")
 
-                # Write claim record (Pydantic model)
-                claim = records["claim"]
+                # Write claim record directly to storage (MemoryService doesn't handle claims)
+                claim: ClaimRecord = records["claim"]
                 await self.storage.write_memory(
                     user_id=user_uuid,
                     memory_type="claim",
                     memory_id=UUID(claim.id.split(":")[-1]),
                     data=claim,
                 )
+                logger.info(f"Saved claim {claim.id} to Storage")
 
-                # Write person entity (dict - no Pydantic model exists yet)
-                person = records["person"]
-                await self.storage.write_memory(
-                    user_id=user_uuid,
-                    memory_type="person",
-                    memory_id=UUID(person["@id"].split(":")[-1]),
-                    data=person,
-                )
-
-                # Index in Neo4j if available
-                if self.graph and self.graph.is_connected:
-                    await self.graph.index_record(
-                        record_id=person["@id"],
-                        record_type="Person",
-                        user_id=user_id,
-                        properties={
-                            "name": person.get("name"),
-                            "email": person.get("email"),
-                            "role": person.get("role"),
-                            "organization": person.get("organization"),
-                            "confidence": person.get("confidence"),
-                        },
-                    )
+                # Save person via MemoryService (handles both Storage and Neo4j)
+                person: PersonRecord = records["person"]
+                await self.memory_service.save_person(user_uuid, person)
+                logger.info(f"Saved PersonRecord {person.canonical_name} to Storage via MemoryService")
 
                 results.append(records)
-                logger.info(f"Stored person {person.get('name')} for user {user_id}")
 
             except Exception as e:
                 logger.error(f"Failed to store person records: {e}")

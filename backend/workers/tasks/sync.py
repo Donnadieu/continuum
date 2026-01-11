@@ -9,8 +9,7 @@ Handles:
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from backend.workers.base import task_registry
@@ -27,7 +26,7 @@ class PeriodicSyncStats:
     users_with_errors: int = 0
     total_sources_synced: int = 0
     total_sources_failed: int = 0
-    errors: List[str] = None
+    errors: list[str] = None
 
     def __post_init__(self):
         if self.errors is None:
@@ -198,20 +197,107 @@ def register_sync_tasks() -> None:
         user_id: str,
         source_type: str,
         artifact_id: str,
+        raw_data: dict | None = None,
     ) -> dict:
         """Process extraction for a raw artifact.
 
+        Runs person and relationship extraction on raw artifacts using
+        MemoryService for unified storage operations. MemoryService handles
+        both Storage writes and Neo4j indexing automatically.
+
         Args:
             user_id: User UUID
-            source_type: Type of source data
+            source_type: Type of source data (email, calendar, document, etc.)
             artifact_id: Artifact UUID
+            raw_data: Optional raw artifact data. If provided, extraction runs
+                on this data directly. If not provided, returns status pending.
 
         Returns:
-            Extraction result
+            Extraction result with counts for persons and relationships extracted
         """
-        # Placeholder for extraction pipeline
+        from backend.extractors.person import PersonExtractor
+        from backend.extractors.relationship import RelationshipExtractor
+        from backend.memory.service import get_memory_service
+        from backend.storage.interface import get_storage_service
+
         logger.info(f"Processing extraction for {source_type}/{artifact_id}")
-        return {"status": "pending", "artifact_id": artifact_id}
+
+        result: dict = {
+            "status": "completed",
+            "artifact_id": artifact_id,
+            "source_type": source_type,
+            "persons_extracted": 0,
+            "relationships_extracted": 0,
+            "errors": [],
+        }
+
+        # If no raw_data provided, return pending status
+        if not raw_data:
+            result["status"] = "pending"
+            logger.info(
+                f"No raw_data provided for extraction {artifact_id}, "
+                "extraction will be processed when data is available"
+            )
+            return result
+
+        # Initialize services
+        storage = get_storage_service()
+        memory_service = get_memory_service(storage=storage)
+
+        # Initialize extractors with MemoryService injection
+        person_extractor = PersonExtractor(
+            storage=storage,
+            memory_service=memory_service,
+        )
+        relationship_extractor = RelationshipExtractor(
+            storage=storage,
+            memory_service=memory_service,
+        )
+
+        try:
+            # Extract persons
+            person_results = await person_extractor.extract_and_store(
+                user_id=user_id,
+                raw_data=raw_data,
+                source_id=artifact_id,
+            )
+            result["persons_extracted"] = len(person_results)
+            logger.info(
+                f"Extracted {len(person_results)} PersonRecords from artifact "
+                f"{artifact_id} to Storage via MemoryService"
+            )
+
+            # Extract relationships from the same content
+            content = raw_data.get("body") or raw_data.get("content") or ""
+            if content:
+                rel_result = await relationship_extractor.process_for_user(
+                    user_id=user_id,
+                    content=content,
+                    source_type=source_type,
+                    source_integration=raw_data.get("source_integration", source_type),
+                    source_artifact_id=artifact_id,
+                )
+                result["relationships_extracted"] = rel_result.get("created_count", 0)
+                rel_errors = rel_result.get("errors", [])
+                if rel_errors:
+                    result["errors"].extend(rel_errors)
+                logger.info(
+                    f"Extracted {result['relationships_extracted']} RelationshipRecords "
+                    f"from artifact {artifact_id} to Storage via MemoryService"
+                )
+
+            logger.info(
+                f"Extraction complete for {source_type}/{artifact_id}: "
+                f"persons={result['persons_extracted']}, "
+                f"relationships={result['relationships_extracted']}"
+            )
+
+        except Exception as e:
+            result["status"] = "failed"
+            result["errors"].append(str(e))
+            logger.error(f"Extraction failed for {artifact_id}: {e}")
+
+        return result
 
     @task_registry.register("sync.all_users")
     async def sync_all_users(stale_hours: int = 24) -> dict:
@@ -238,7 +324,7 @@ def register_sync_tasks() -> None:
             - total_sources_failed: Total sources that failed to sync
             - errors: List of error messages (truncated to 100)
         """
-        from sqlalchemy import distinct, func, or_, select
+        from sqlalchemy import distinct, or_, select
 
         from backend.core.enums import SyncStatus
         from backend.db.models.data_source import DataSource
@@ -246,7 +332,7 @@ def register_sync_tasks() -> None:
         from backend.services.sync import get_sync_worker
 
         stats = PeriodicSyncStats()
-        stale_threshold = datetime.now(timezone.utc) - timedelta(hours=stale_hours)
+        stale_threshold = datetime.now(UTC) - timedelta(hours=stale_hours)
 
         logger.info(
             f"Starting periodic sync for all users: stale_hours={stale_hours}, "

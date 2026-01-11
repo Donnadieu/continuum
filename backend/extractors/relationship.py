@@ -1,14 +1,17 @@
 """Relationship extractor from raw artifacts.
 
 Extracts relationships between the user and people mentioned in artifacts,
-creating relationship claims with provenance tracking and graph edges.
+creating RelationshipRecords with provenance tracking and graph edges.
+
+Uses MemoryService as the primary interface for storing RelationshipRecords,
+which handles both Storage writes and Neo4j indexing automatically.
 """
 
 import json
 import logging
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 from uuid import UUID, uuid4
 
 from backend.agents.llm_provider import LLMProvider, get_llm_provider
@@ -19,6 +22,14 @@ from backend.memory.schemas import (
     EvidenceRefLink,
     create_urn,
 )
+from backend.memory.schemas.relationship import (
+    EmotionalValence,
+    RelationshipRecord,
+    RelationshipSubtype,
+    RelationshipType,
+    TrustLevel,
+)
+from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -61,18 +72,20 @@ Return only the JSON array, no other text.
 
 
 class RelationshipExtractor:
-    """Extract Relationship records from raw artifacts.
+    """Extract RelationshipRecords from raw artifacts.
 
     Uses LLM to analyze content and identify relationships between
-    the user and people mentioned in the content. Creates relationship
-    claims with proper provenance tracking and updates the knowledge graph.
+    the user and people mentioned in the content. Creates RelationshipRecords
+    with proper provenance tracking via MemoryService, which handles both
+    Storage writes and Neo4j indexing automatically.
     """
 
     def __init__(
         self,
-        llm: Optional[LLMProvider] = None,
-        storage: Optional[StorageService] = None,
-        graph: Optional[Neo4jService] = None,
+        llm: LLMProvider | None = None,
+        storage: StorageService | None = None,
+        graph: Neo4jService | None = None,
+        memory_service: MemoryService | None = None,
     ):
         """Initialize the RelationshipExtractor.
 
@@ -80,10 +93,13 @@ class RelationshipExtractor:
             llm: LLM provider for extraction. If None, uses default provider.
             storage: Storage service for reading/writing records.
             graph: Neo4j service for graph operations.
+            memory_service: MemoryService for unified relationship operations.
+                If not provided, creates one from storage and graph.
         """
         self._llm = llm
         self._storage = storage
         self._graph = graph
+        self._memory_service = memory_service
 
     @property
     def llm(self) -> LLMProvider:
@@ -100,9 +116,111 @@ class RelationshipExtractor:
         return self._storage
 
     @property
-    def graph(self) -> Optional[Neo4jService]:
+    def graph(self) -> Neo4jService | None:
         """Get Neo4j service (may be None if not configured)."""
         return self._graph
+
+    @property
+    def memory_service(self) -> MemoryService:
+        """Get MemoryService, initializing if needed."""
+        if self._memory_service is None:
+            self._memory_service = get_memory_service(
+                storage=self.storage,
+                graph=self._graph,
+            )
+        return self._memory_service
+
+    def _map_relationship_type(self, type_str: str) -> RelationshipType:
+        """Map LLM relationship type string to RelationshipType enum.
+
+        Args:
+            type_str: Relationship type string from LLM.
+
+        Returns:
+            Corresponding RelationshipType enum value.
+        """
+        type_mapping = {
+            "colleague": RelationshipType.COLLEAGUE,
+            "friend": RelationshipType.FRIEND,
+            "family": RelationshipType.FAMILY,
+            "manager": RelationshipType.PROFESSIONAL,
+            "report": RelationshipType.PROFESSIONAL,
+            "client": RelationshipType.PROFESSIONAL,
+            "vendor": RelationshipType.PROFESSIONAL,
+            "acquaintance": RelationshipType.ACQUAINTANCE,
+        }
+        return type_mapping.get(type_str.lower(), RelationshipType.OTHER)
+
+    def _map_relationship_subtype(self, subtype_str: str | None, type_str: str) -> RelationshipSubtype:
+        """Map LLM relationship subtype string to RelationshipSubtype enum.
+
+        Args:
+            subtype_str: Optional subtype string from LLM.
+            type_str: Relationship type string for context.
+
+        Returns:
+            Corresponding RelationshipSubtype enum value.
+        """
+        if not subtype_str:
+            return RelationshipSubtype.UNSPECIFIED
+
+        subtype_mapping = {
+            # Professional subtypes
+            "manager": RelationshipSubtype.MANAGER,
+            "direct_report": RelationshipSubtype.DIRECT_REPORT,
+            "report": RelationshipSubtype.DIRECT_REPORT,
+            "peer": RelationshipSubtype.PEER,
+            "mentor": RelationshipSubtype.MENTOR,
+            "mentee": RelationshipSubtype.MENTEE,
+            "client": RelationshipSubtype.CLIENT,
+            "vendor": RelationshipSubtype.VENDOR,
+            "collaborator": RelationshipSubtype.PEER,
+            # Family subtypes
+            "spouse": RelationshipSubtype.SPOUSE,
+            "parent": RelationshipSubtype.PARENT,
+            "child": RelationshipSubtype.CHILD,
+            "sibling": RelationshipSubtype.SIBLING,
+            # Friend subtypes
+            "close_friend": RelationshipSubtype.CLOSE_FRIEND,
+            "casual_friend": RelationshipSubtype.CASUAL_FRIEND,
+            "neighbor": RelationshipSubtype.NEIGHBOR,
+        }
+        return subtype_mapping.get(subtype_str.lower(), RelationshipSubtype.UNSPECIFIED)
+
+    def _map_trust_level(self, trust_str: str) -> TrustLevel:
+        """Map LLM trust level string to TrustLevel enum.
+
+        Args:
+            trust_str: Trust level string from LLM.
+
+        Returns:
+            Corresponding TrustLevel enum value.
+        """
+        trust_mapping = {
+            "high": TrustLevel.HIGH,
+            "medium": TrustLevel.MEDIUM,
+            "low": TrustLevel.LOW,
+            "unknown": TrustLevel.UNKNOWN,
+        }
+        return trust_mapping.get(trust_str.lower(), TrustLevel.UNKNOWN)
+
+    def _map_emotional_valence(self, valence_str: str) -> EmotionalValence:
+        """Map LLM emotional valence string to EmotionalValence enum.
+
+        Args:
+            valence_str: Emotional valence string from LLM.
+
+        Returns:
+            Corresponding EmotionalValence enum value.
+        """
+        valence_mapping = {
+            "positive": EmotionalValence.POSITIVE,
+            "negative": EmotionalValence.NEGATIVE,
+            "neutral": EmotionalValence.NEUTRAL,
+            "complicated": EmotionalValence.MIXED,
+            "mixed": EmotionalValence.MIXED,
+        }
+        return valence_mapping.get(valence_str.lower(), EmotionalValence.NEUTRAL)
 
     async def _ensure_graph_connected(self) -> bool:
         """Ensure graph service is connected.
@@ -127,9 +245,9 @@ class RelationshipExtractor:
     async def extract_from_raw(
         self,
         content: str,
-        known_people: List[Dict[str, Any]],
-        source_id: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        known_people: list[dict[str, Any]],
+        source_id: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Extract relationships from raw content using LLM.
 
         Args:
@@ -180,7 +298,7 @@ class RelationshipExtractor:
             logger.error(f"Failed to extract relationships: {e}")
             return []
 
-    def _parse_llm_response(self, response: str) -> List[Dict[str, Any]]:
+    def _parse_llm_response(self, response: str) -> list[dict[str, Any]]:
         """Parse LLM response to extract relationship JSON.
 
         Args:
@@ -224,8 +342,8 @@ class RelationshipExtractor:
         return []
 
     def _validate_relationships(
-        self, relationships: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+        self, relationships: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         """Validate and normalize relationship data.
 
         Args:
@@ -295,13 +413,19 @@ class RelationshipExtractor:
     async def _create_relationship_with_provenance(
         self,
         user_id: str,
-        relationship: Dict[str, Any],
+        relationship: dict[str, Any],
         source_type: str,
         source_integration: str,
         source_artifact_id: str,
         extracted_text: str,
-    ) -> tuple[Optional[ClaimRecord], Optional[EvidenceRecord]]:
-        """Create Relationship claim with Evidence record for provenance.
+        person_id: str | None = None,
+    ) -> tuple[RelationshipRecord | None, EvidenceRecord | None]:
+        """Create RelationshipRecord with Evidence record for provenance.
+
+        Creates the full provenance chain for an extracted relationship:
+        1. Evidence record linking to the source artifact
+        2. Claim record asserting the relationship
+        3. RelationshipRecord via MemoryService (handles Storage + Neo4j)
 
         Args:
             user_id: Owner user ID.
@@ -310,11 +434,14 @@ class RelationshipExtractor:
             source_integration: Integration name (gmail, etc.).
             source_artifact_id: ID of source artifact.
             extracted_text: Text excerpt supporting the relationship.
+            person_id: Optional URN of the person this relationship is with.
 
         Returns:
-            Tuple of (ClaimRecord, EvidenceRecord) or (None, None) on failure.
+            Tuple of (RelationshipRecord, EvidenceRecord) or (None, None) on failure.
         """
         try:
+            user_uuid = UUID(user_id)
+
             # Create evidence record first
             evidence = EvidenceRecord.create(
                 user_id=user_id,
@@ -330,13 +457,9 @@ class RelationshipExtractor:
                 },
             )
 
-            # Write evidence to storage
-            await self.storage.write_memory(
-                user_id=UUID(user_id),
-                memory_type="evidence",
-                memory_id=UUID(evidence.id.split(":")[-1]),
-                data=evidence,
-            )
+            # Save evidence via MemoryService
+            await self.memory_service.save_evidence(user_uuid, evidence)
+            logger.info(f"Saved evidence {evidence.id} to Storage")
 
             # Create claim record
             claim_text = (
@@ -361,20 +484,44 @@ class RelationshipExtractor:
                 evidence=[evidence_ref],
             )
 
-            # Write claim to storage
+            # Write claim to storage (MemoryService doesn't handle claims)
             await self.storage.write_memory(
-                user_id=UUID(user_id),
+                user_id=user_uuid,
                 memory_type="claim",
                 memory_id=UUID(claim.id.split(":")[-1]),
                 data=claim,
             )
+            logger.info(f"Saved claim {claim.id} to Storage")
 
-            logger.debug(
-                f"Created relationship claim for {relationship['person_name']} "
-                f"with confidence {relationship['confidence']}"
+            # Create RelationshipRecord using MemoryService
+            # Use person_id if provided, otherwise create a placeholder URN
+            target_person_id = person_id or create_urn("person", user_id)
+
+            rel_record = RelationshipRecord.create(
+                user_id=user_id,
+                person_id=target_person_id,
+                relationship_type=self._map_relationship_type(relationship["relationship_type"]),
+                relationship_subtype=self._map_relationship_subtype(
+                    relationship.get("relationship_subtype"),
+                    relationship["relationship_type"],
+                ),
+                trust_level=self._map_trust_level(relationship["trust_level"]),
+                emotional_valence=self._map_emotional_valence(relationship["emotional_valence"]),
+                how_met=relationship.get("how_met"),
+                confidence=relationship["confidence"],
             )
 
-            return claim, evidence
+            # Add evidence reference to relationship
+            rel_record.add_evidence(evidence.id)
+
+            # Save relationship via MemoryService (handles both Storage and Neo4j)
+            await self.memory_service.save_relationship(user_uuid, rel_record)
+            logger.info(
+                f"Saved RelationshipRecord for {relationship['person_name']} "
+                f"to Storage via MemoryService"
+            )
+
+            return rel_record, evidence
 
         except Exception as e:
             logger.error(f"Failed to create relationship with provenance: {e}")
@@ -384,7 +531,7 @@ class RelationshipExtractor:
         self,
         user_id: str,
         person_name: str,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Look up existing Person node in Neo4j by name.
 
         Args:
@@ -423,7 +570,7 @@ class RelationshipExtractor:
         user_id: str,
         user_entity_id: str,
         person_entity_id: str,
-        relationship: Dict[str, Any],
+        relationship: dict[str, Any],
     ) -> bool:
         """Create KNOWS edge between user and person in Neo4j.
 
@@ -469,7 +616,7 @@ class RelationshipExtractor:
     async def _get_known_people_from_graph(
         self,
         user_id: str,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Get all known people from user's knowledge graph.
 
         Args:
@@ -495,7 +642,7 @@ class RelationshipExtractor:
             logger.error(f"Failed to get known people: {e}")
             return []
 
-    async def _get_user_entity_id(self, user_id: str) -> Optional[str]:
+    async def _get_user_entity_id(self, user_id: str) -> str | None:
         """Get the user's Entity node ID (representing 'self').
 
         Args:
@@ -528,14 +675,14 @@ class RelationshipExtractor:
         content: str,
         source_type: str = "document",
         source_integration: str = "manual",
-        source_artifact_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        source_artifact_id: str | None = None,
+    ) -> dict[str, Any]:
         """Batch process content to extract relationships for a user.
 
         This is the main entry point for relationship extraction. It:
         1. Gets known people from the graph for context
         2. Extracts relationships using LLM
-        3. Creates claims and evidence for each relationship
+        3. Creates RelationshipRecords via MemoryService with provenance
         4. Creates KNOWS edges in Neo4j (only if Person node exists)
 
         Args:
@@ -548,7 +695,7 @@ class RelationshipExtractor:
         Returns:
             Dict with extraction results:
             - extracted_count: Number of relationships extracted
-            - created_count: Number of claims/evidence records created
+            - created_count: Number of RelationshipRecords created
             - graph_edges_count: Number of KNOWS edges created
             - relationships: List of extracted relationship data
             - errors: List of any errors encountered
@@ -591,40 +738,44 @@ class RelationshipExtractor:
 
         # Process each relationship
         for rel in relationships:
-            # Create claim and evidence records
-            claim, evidence = await self._create_relationship_with_provenance(
+            # Look up person node first to get their ID
+            person_node = await self._lookup_person_node(
+                user_id=user_id,
+                person_name=rel["person_name"],
+            )
+            person_id = person_node.get("id") if person_node else None
+
+            # Create RelationshipRecord with evidence records via MemoryService
+            rel_record, evidence = await self._create_relationship_with_provenance(
                 user_id=user_id,
                 relationship=rel,
                 source_type=source_type,
                 source_integration=source_integration,
                 source_artifact_id=source_artifact_id,
                 extracted_text=rel.get("context", ""),
+                person_id=person_id,
             )
 
-            if claim and evidence:
+            if rel_record and evidence:
                 result["created_count"] += 1
 
                 # Try to create graph edge if person exists
-                if user_entity_id:
-                    person_node = await self._lookup_person_node(
+                # (Note: MemoryService.save_relationship already creates relationships in Neo4j,
+                # but this creates the legacy KNOWS edge for backwards compatibility)
+                if user_entity_id and person_id:
+                    edge_created = await self._create_knows_edge(
                         user_id=user_id,
-                        person_name=rel["person_name"],
+                        user_entity_id=user_entity_id,
+                        person_entity_id=person_id,
+                        relationship=rel,
                     )
-
-                    if person_node and person_node.get("id"):
-                        edge_created = await self._create_knows_edge(
-                            user_id=user_id,
-                            user_entity_id=user_entity_id,
-                            person_entity_id=person_node["id"],
-                            relationship=rel,
-                        )
-                        if edge_created:
-                            result["graph_edges_count"] += 1
-                    else:
-                        logger.debug(
-                            f"Person node not found for {rel['person_name']}, "
-                            "skipping edge creation"
-                        )
+                    if edge_created:
+                        result["graph_edges_count"] += 1
+                elif not person_id:
+                    logger.debug(
+                        f"Person node not found for {rel['person_name']}, "
+                        "skipping KNOWS edge creation"
+                    )
             else:
                 result["errors"].append(
                     f"Failed to create records for {rel['person_name']}"
