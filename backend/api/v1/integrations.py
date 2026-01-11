@@ -135,6 +135,7 @@ class SyncAllResponse(BaseModel):
 async def trigger_sync_all(
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    force: bool = Query(default=False, description="Force sync even if one appears to be running"),
 ) -> SyncAllResponse:
     """
     Trigger a sync for all connected data sources.
@@ -143,14 +144,19 @@ async def trigger_sync_all(
     Useful for manual full refresh or initial data population.
     """
     from sqlalchemy import select, func
-    from backend.services.background_sync import is_sync_running_for_user
+    from backend.services.background_sync import is_sync_running_for_user, cancel_sync_for_user
 
     # Check if sync is already running
     if is_sync_running_for_user(current_user.id):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A sync is already running for this user",
-        )
+        if force:
+            # Cancel the stuck sync
+            await cancel_sync_for_user(current_user.id)
+            logger.info("Force-cancelled stuck sync", user_id=str(current_user.id))
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A sync is already running for this user. Add ?force=true to override.",
+            )
 
     # Count user's data sources
     count_query = select(func.count(DataSource.id)).where(
