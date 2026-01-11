@@ -7,8 +7,9 @@ AI-powered personal context platform - An AI that actually knows you.
 ### Backend (Python)
 
 - **Framework**: FastAPI with async/await
-- **Database**: Supabase PostgreSQL + pgvector
-- **ORM**: SQLAlchemy 2.0 (async)
+- **Database**: Supabase PostgreSQL (sessions, sync metadata) + Supabase Storage (canonical memory data)
+- **ORM**: SQLAlchemy 2.0 (async) for PostgreSQL tables
+- **Knowledge Graph**: Neo4j (optional, for semantic search and relationship queries)
 - **Auth**: Supabase JWT verification
 - **AI**: OpenAI embeddings and chat completions
 - **Testing**: pytest + pytest-asyncio
@@ -159,50 +160,59 @@ POST   /api/v1/prompts/{id}/dismiss         # Permanently dismiss prompt
 
 ### 1. Provenance-First Design
 
-Every fact must have evidence:
+Every fact must have evidence. Evidence records are stored as JSON in Supabase Storage:
 
 ```python
-class Evidence(Base):
-    fact_id: UUID          # What fact this proves
-    source_id: UUID        # Where it came from
-    excerpt: str           # Exact quote from source
-    confidence: float      # 0-1 confidence score
+# EvidenceRecord schema (backend/memory/schemas/evidence.py)
+class EvidenceRecord(CanonicalRecord):
+    source_type: str           # Type of source (email, calendar, etc.)
+    source_integration: str    # Integration that provided the data
+    source_id: str             # Original source identifier
+    extracted_text: str        # Exact quote from source
+    confidence: float          # 0-1 confidence score
+    occurred_at: datetime      # When the event occurred
 ```
 
 ### 2. RAG with Citations
 
-Responses cite source documents:
+Responses cite source documents using MemoryService for retrieval:
 
 ```python
-async def chat(message: str, user_id: UUID):
-    # Vector search for relevant facts
-    context = await search_embeddings(message, user_id)
+async def chat(message: str, user_id: UUID, memory_service: MemoryService):
+    # Vector search for relevant facts via Neo4j
+    embedding = await get_embedding(message)
+    context = await memory_service.semantic_search(user_id, embedding, limit=10)
     # Generate response with citations
     response = await llm.chat(system=PROVENANCE_PROMPT, context=context)
-    return ChatResponse(message=response, citations=context.sources)
+    return ChatResponse(message=response, citations=context)
 ```
 
-### 3. User Isolation (RLS)
+### 3. User Isolation
 
-All data scoped by user_id via Row Level Security:
+**PostgreSQL (RLS)**: Session tables scoped by user_id via Row Level Security:
 
 ```sql
 CREATE POLICY "Users can only see their own data"
-ON entities FOR ALL
+ON data_sources FOR ALL
 USING (user_id = auth.uid());
 ```
+
+**Storage**: Memory data isolated by user path: `users/{user_id}/memories/...`
 
 ### 4. Async Everything
 
 All I/O operations use async/await:
 
 ```python
-async def get_entities(user_id: UUID) -> list[Entity]:
+async def get_persons(user_id: UUID, memory_service: MemoryService) -> list[PersonRecord]:
+    # Storage operations are async
+    return await memory_service.list_persons(user_id)
+
+async def get_user(user_id: UUID) -> User:
+    # PostgreSQL operations use SQLAlchemy async
     async with get_session() as session:
-        result = await session.execute(
-            select(Entity).where(Entity.user_id == user_id)
-        )
-        return result.scalars().all()
+        result = await session.execute(select(User).where(User.id == user_id))
+        return result.scalar_one()
 ```
 
 ## Environment Variables
@@ -214,6 +224,9 @@ DATABASE_URL=postgresql+asyncpg://...
 SUPABASE_URL=https://xxx.supabase.co
 SUPABASE_SERVICE_KEY=...
 OPENAI_API_KEY=sk-...
+NEO4J_URI=bolt://localhost:7687      # Optional: for graph queries
+NEO4J_USER=neo4j                     # Optional: Neo4j auth
+NEO4J_PASSWORD=...                   # Optional: Neo4j auth
 ```
 
 ### Frontend (frontend/.env)
@@ -225,18 +238,57 @@ VITE_SUPABASE_ANON_KEY=...
 
 ## Database Models
 
-Core models in `backend/db/models/`:
+### PostgreSQL Tables (SQLAlchemy)
+
+Core models in `backend/db/models/` for session and sync metadata:
 
 - `User` - User accounts (synced with Supabase Auth)
-- `Entity` - People, places, projects, concepts
-- `Relationship` - Connections between entities
-- `Evidence` - Proof linking facts to sources
-- `DataSource` - Gmail, Calendar, Notes origins
-- `RawArtifact` - Original source documents
-- `Embedding` - Vector embeddings for search
-- `Conversation` - Chat history
+- `DataSource` - Gmail, Calendar, Notes origins with OAuth tokens and sync state
+- `Conversation` - Chat session metadata
+- `Message` - Chat message history with evidence/entity references
+- `UserPrompt` - Progressive capture prompts for knowledge gaps
+
+### Canonical Memory Records (Supabase Storage)
+
+Cognitive memory data stored as JSON files in `backend/memory/schemas/`:
+
+- `PersonRecord` - People extracted from user's data
+- `RelationshipRecord` - User's relationships with persons
+- `EpisodeRecord` - Events and interactions
+- `EvidenceRecord` - Source evidence with provenance tracking
+- `ClaimRecord` - Factual assertions with confidence scores
+
+Storage path pattern: `users/{user_id}/memories/{type}/{id}.json`
 
 ## Architecture Modules
+
+### MemoryService (`backend/memory/service.py`)
+
+Unified interface wrapping Storage + Neo4j operations:
+
+- **Primary Entry Point**: API endpoints and workers use MemoryService for all memory operations
+- **Storage as Source of Truth**: All data persisted to Supabase Storage JSON files
+- **Optional Neo4j Indexing**: Records indexed in Neo4j for graph queries and semantic search
+- **Graceful Degradation**: Returns empty results with warning when Neo4j unavailable
+
+Key methods:
+- `save_person()` / `get_person()` / `list_persons()` - Person CRUD
+- `save_episode()` / `get_episode()` / `list_episodes()` - Episode CRUD
+- `save_relationship()` / `get_relationships_for_person()` - Relationship management
+- `save_evidence()` / `get_evidence_for_artifact()` - Evidence tracking
+- `query_persons_by_name()` - Name-based search (Neo4j)
+- `semantic_search()` - Vector similarity search (Neo4j)
+- `rebuild_index()` - Rebuild Neo4j from Storage
+
+#### Data Flow: Storage to Neo4j
+
+```
+1. API/Worker receives data
+2. MemoryService.save_*() writes JSON to Storage (source of truth)
+3. MemoryService indexes record in Neo4j (if available)
+4. Queries read from Storage; searches use Neo4j
+5. rebuild_index() can reconstruct Neo4j from Storage at any time
+```
 
 ### Memory Schemas (`backend/memory/schemas/`)
 
