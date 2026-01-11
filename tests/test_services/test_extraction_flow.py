@@ -284,6 +284,183 @@ class TestRunExtraction:
                         )
 
 
+class TestRunExtractionWithWorker:
+    """Tests for run_extraction function with worker parameter (async queue mode)."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return str(uuid4())
+
+    @pytest.fixture
+    def gmail_raw_items(self):
+        """Create sample Gmail raw items."""
+        return [
+            {
+                "id": "msg1",
+                "source_type": "google_gmail",
+                "source_integration": "gmail",
+                "subject": "Meeting Tomorrow",
+                "from": "john@example.com",
+                "to": "user@example.com",
+                "body": "Hi, let's meet tomorrow at 10am.",
+                "date": "2024-01-15T09:00:00Z",
+            },
+            {
+                "id": "msg2",
+                "source_type": "google_gmail",
+                "source_integration": "gmail",
+                "subject": "Project Update",
+                "from": "jane@acme.com",
+                "to": "user@example.com",
+                "body": "Here's the project update for Q4.",
+                "date": "2024-01-15T10:00:00Z",
+            },
+        ]
+
+    @pytest.fixture
+    def mock_worker(self):
+        """Create a mock BackgroundWorker."""
+        worker = AsyncMock()
+        worker.submit = AsyncMock(return_value="task-id-123")
+        return worker
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_with_worker_submits_tasks(
+        self, user_id, gmail_raw_items, mock_worker
+    ):
+        """Test that run_extraction submits tasks to worker queue."""
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            # Configure extractors for gmail
+            mock_get_extractors.return_value = [
+                "backend.extractors.person.PersonExtractor",
+                "backend.extractors.relationship.RelationshipExtractor",
+            ]
+
+            count = await run_extraction(
+                user_id=user_id,
+                raw_items=gmail_raw_items,
+                worker=mock_worker,
+            )
+
+        # Should have queued 2 items via worker.submit()
+        assert count == 2
+        assert mock_worker.submit.call_count == 2
+
+        # Verify each call had correct parameters
+        calls = mock_worker.submit.call_args_list
+        for i, call in enumerate(calls):
+            # Check task name
+            assert call[0][0] == "sync.process_extraction"
+            # Check keyword arguments
+            assert call[1]["user_id"] == user_id
+            assert call[1]["source_type"] == "google_gmail"
+            assert call[1]["artifact_id"] == gmail_raw_items[i]["id"]
+            assert call[1]["raw_data"] == gmail_raw_items[i]
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_with_worker_logs_queued_via_worker(
+        self, user_id, gmail_raw_items, mock_worker, caplog
+    ):
+        """Test that 'via worker' is logged when using worker mode."""
+        import logging
+
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            mock_get_extractors.return_value = ["PersonExtractor"]
+
+            with caplog.at_level(logging.DEBUG):
+                await run_extraction(
+                    user_id=user_id,
+                    raw_items=gmail_raw_items,
+                    worker=mock_worker,
+                )
+
+        # Check that 'via worker' was logged
+        assert any("via worker" in record.message for record in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_with_worker_continues_on_submit_failure(
+        self, user_id, gmail_raw_items, mock_worker
+    ):
+        """Test that extraction continues even if one submit fails."""
+        submit_count = 0
+
+        async def failing_submit(*args, **kwargs):
+            nonlocal submit_count
+            submit_count += 1
+            if submit_count == 1:
+                raise Exception("First submit failed")
+            return "task-id"
+
+        mock_worker.submit = failing_submit
+
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            mock_get_extractors.return_value = ["PersonExtractor"]
+
+            count = await run_extraction(
+                user_id=user_id,
+                raw_items=gmail_raw_items,
+                worker=mock_worker,
+            )
+
+        # First item failed, but second should have succeeded
+        assert count == 1
+        assert submit_count == 2  # Both items were attempted
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_with_worker_skips_unconfigured_sources(
+        self, user_id, mock_worker
+    ):
+        """Test that sources without configured extractors are skipped in worker mode."""
+        raw_items = [
+            {"id": "msg1", "source_type": "unknown_source"},
+        ]
+
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            # No extractors configured for unknown_source
+            mock_get_extractors.return_value = []
+
+            count = await run_extraction(
+                user_id=user_id,
+                raw_items=raw_items,
+                worker=mock_worker,
+            )
+
+        # No items should be queued
+        assert count == 0
+        mock_worker.submit.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_with_worker_handles_mixed_sources(
+        self, user_id, mock_worker
+    ):
+        """Test handling mix of configured and unconfigured sources in worker mode."""
+        raw_items = [
+            {"id": "msg1", "source_type": "google_gmail"},
+            {"id": "event1", "source_type": "google_calendar"},
+            {"id": "item1", "source_type": "unknown_source"},
+        ]
+
+        def mock_get_extractors(source_type):
+            if source_type in ("google_gmail", "google_calendar"):
+                return ["PersonExtractor"]
+            return []
+
+        with patch(
+            "backend.workers.tasks.sync.get_extractors_for_source",
+            side_effect=mock_get_extractors
+        ):
+            count = await run_extraction(
+                user_id=user_id,
+                raw_items=raw_items,
+                worker=mock_worker,
+            )
+
+        # Only gmail and calendar items should be queued
+        assert count == 2
+        assert mock_worker.submit.call_count == 2
+
+
 class TestProcessExtraction:
     """Tests for process_extraction task handler."""
 
