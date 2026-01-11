@@ -11,7 +11,7 @@ from typing import Annotated, Optional, List
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
@@ -22,14 +22,13 @@ router = APIRouter()
 
 class FactResponse(BaseModel):
     """Response model for a fact."""
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     content: str
     category: Optional[str] = None
     confidence: float
     createdAt: str
-
-    class Config:
-        from_attributes = True
 
 
 @router.get("", response_model=List[FactResponse])

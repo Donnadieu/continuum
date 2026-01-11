@@ -484,11 +484,10 @@ class MemoryCoordinator:
         try:
             path = self.storage._build_memory_path(user_id, memory_type, memory_id)
             # Read as generic BaseModel and convert to dict
-            from pydantic import BaseModel
+            from pydantic import BaseModel, ConfigDict
 
             class GenericModel(BaseModel):
-                class Config:
-                    extra = "allow"
+                model_config = ConfigDict(extra="allow")
 
             result = await self.storage.read_memory(
                 user_id, memory_type, memory_id, GenericModel

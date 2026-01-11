@@ -67,7 +67,10 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
     # Drop all tables first, then create fresh - ensures clean slate
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        # Use CASCADE to handle foreign key dependencies
+        from sqlalchemy import text
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
         await conn.run_sync(Base.metadata.create_all)
 
     # Create session factory
