@@ -125,10 +125,23 @@ async def run_extraction(
                         f"Executed extraction for {source_type}/{artifact_id} directly"
                     )
                 else:
+                    # In development/test environments, fail loudly for misconfiguration
+                    from backend.config import get_settings
+                    settings = get_settings()
+                    if not settings.is_production:
+                        raise AssertionError(
+                            f"Task handler 'sync.process_extraction' not registered. "
+                            f"Ensure register_sync_tasks() is called before running extraction. "
+                            f"Skipping extraction for artifact {artifact_id}"
+                        )
+                    # In production, log warning and continue
                     logger.warning(
                         "process_extraction task not registered, "
                         f"skipping extraction for {artifact_id}"
                     )
+        except AssertionError:
+            # Re-raise assertion errors (for dev/test environment checks)
+            raise
         except Exception as e:
             logger.warning(
                 f"Failed to queue extraction for {source_type}/{artifact_id}: {e}"

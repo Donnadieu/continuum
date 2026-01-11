@@ -219,6 +219,70 @@ class TestRunExtraction:
         assert any("Extraction completed" in record.message for record in caplog.records)
         assert any("2 items" in record.message for record in caplog.records)
 
+    @pytest.mark.asyncio
+    async def test_run_extraction_raises_in_dev_when_handler_not_registered(
+        self, user_id, gmail_raw_items
+    ):
+        """Test that AssertionError is raised in dev/test when handler is not registered."""
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            with patch("backend.workers.base.task_registry.get") as mock_get_handler:
+                # Configure extractors but handler is not registered (returns None)
+                mock_get_extractors.return_value = ["PersonExtractor"]
+                mock_get_handler.return_value = None
+
+                # Mock settings to return development environment (default)
+                mock_settings = MagicMock()
+                mock_settings.is_production = False
+
+                # Patch where get_settings is imported from (backend.config)
+                with patch("backend.config.get_settings", return_value=mock_settings):
+                    with pytest.raises(AssertionError) as exc_info:
+                        await run_extraction(
+                            user_id=user_id,
+                            raw_items=gmail_raw_items,
+                            worker=None,
+                        )
+
+                    # Verify the error message is helpful
+                    assert "sync.process_extraction" in str(exc_info.value)
+                    assert "register_sync_tasks()" in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_logs_warning_in_production_when_handler_not_registered(
+        self, user_id, gmail_raw_items, caplog
+    ):
+        """Test that only warning is logged in production when handler is not registered."""
+        import logging
+
+        with patch("backend.workers.tasks.sync.get_extractors_for_source") as mock_get_extractors:
+            with patch("backend.workers.base.task_registry.get") as mock_get_handler:
+                # Configure extractors but handler is not registered (returns None)
+                mock_get_extractors.return_value = ["PersonExtractor"]
+                mock_get_handler.return_value = None
+
+                # Mock settings to return production environment
+                mock_settings = MagicMock()
+                mock_settings.is_production = True
+
+                # Patch where get_settings is imported from (backend.config)
+                with patch("backend.config.get_settings", return_value=mock_settings):
+                    with caplog.at_level(logging.WARNING):
+                        # Should NOT raise, just log warning
+                        count = await run_extraction(
+                            user_id=user_id,
+                            raw_items=gmail_raw_items,
+                            worker=None,
+                        )
+
+                        # No items should be processed since handler is missing
+                        assert count == 0
+
+                        # Check that warning was logged
+                        assert any(
+                            "process_extraction task not registered" in record.message
+                            for record in caplog.records
+                        )
+
 
 class TestProcessExtraction:
     """Tests for process_extraction task handler."""
