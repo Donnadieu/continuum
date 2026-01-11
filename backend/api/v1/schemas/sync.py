@@ -91,6 +91,23 @@ class SourceStatusResponse(BaseModel):
         default=None,
         description="Error message from last sync attempt",
     )
+    # Extraction status (separate from sync)
+    extraction_status: str = Field(
+        default="pending",
+        description="Current extraction status: pending, extracting, completed, error",
+    )
+    last_extraction_at: Optional[datetime] = Field(
+        default=None,
+        description="When extraction was last completed",
+    )
+    extraction_error: Optional[str] = Field(
+        default=None,
+        description="Error message from last extraction attempt",
+    )
+    items_extracted: int = Field(
+        default=0,
+        description="Number of entities extracted in last run",
+    )
 
 
 class SyncStatusResponse(BaseModel):

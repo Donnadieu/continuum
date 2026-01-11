@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import Settings, get_settings
-from backend.core.enums import DataSourceType, SyncStatus
+from backend.core.enums import DataSourceType, ExtractionStatus, SyncStatus
 from backend.db.models.data_source import DataSource
 from backend.db.session import get_session_factory
 from backend.integrations.google.auth import GoogleAuthService
@@ -34,19 +34,36 @@ logger = structlog.get_logger()
 async def _run_extraction_background(
     user_id: str,
     source_type: str,
+    data_source_id: UUID,
     raw_items: List[dict],
 ) -> None:
     """Run extraction as a completely independent background task.
 
     This function runs in the background without blocking sync operations.
+    It updates extraction_status in the database to track progress.
     Any errors are logged but do not affect the sync status.
 
     Args:
         user_id: The user's UUID as string.
         source_type: The type of source that was synced.
+        data_source_id: The data source UUID for status tracking.
         raw_items: List of raw data items to extract entities from.
     """
+    session_factory = get_session_factory()
+
     try:
+        # Update status to extracting
+        async with session_factory() as session:
+            await session.execute(
+                update(DataSource)
+                .where(DataSource.id == data_source_id)
+                .values(
+                    extraction_status=ExtractionStatus.EXTRACTING.value,
+                    extraction_error=None,
+                )
+            )
+            await session.commit()
+
         logger.info(
             "Starting background extraction",
             user_id=user_id,
@@ -59,6 +76,20 @@ async def _run_extraction_background(
             raw_items=raw_items,
         )
 
+        # Update status to completed with count
+        async with session_factory() as session:
+            await session.execute(
+                update(DataSource)
+                .where(DataSource.id == data_source_id)
+                .values(
+                    extraction_status=ExtractionStatus.COMPLETED.value,
+                    last_extraction_at=datetime.now(timezone.utc),
+                    items_extracted=extraction_count,
+                    extraction_error=None,
+                )
+            )
+            await session.commit()
+
         logger.info(
             "Background extraction completed",
             user_id=user_id,
@@ -66,12 +97,28 @@ async def _run_extraction_background(
             extraction_count=extraction_count,
         )
     except Exception as e:
+        # Update status to error
+        error_msg = str(e)[:1000]  # Truncate long errors
+        try:
+            async with session_factory() as session:
+                await session.execute(
+                    update(DataSource)
+                    .where(DataSource.id == data_source_id)
+                    .values(
+                        extraction_status=ExtractionStatus.ERROR.value,
+                        extraction_error=error_msg,
+                    )
+                )
+                await session.commit()
+        except Exception as db_err:
+            logger.error("Failed to update extraction error status", error=str(db_err))
+
         # Log error but don't propagate - this is fire-and-forget
         logger.error(
             "Background extraction failed",
             user_id=user_id,
             source_type=source_type,
-            error=str(e),
+            error=error_msg,
             exc_info=True,
         )
 
@@ -263,6 +310,7 @@ class SyncWorker:
                     _run_extraction_background(
                         user_id=str(user_id),
                         source_type=source_type,
+                        data_source_id=data_source.id,
                         raw_items=raw_items,
                     ),
                     name=f"extraction-{user_id}-{source_type}",

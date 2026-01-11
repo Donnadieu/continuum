@@ -12,6 +12,15 @@ class SyncStatus(str, Enum):
     ERROR = "error"
 
 
+class ExtractionStatus(str, Enum):
+    """Status of entity extraction from synced data."""
+
+    PENDING = "pending"      # Not yet extracted
+    EXTRACTING = "extracting"  # Extraction in progress
+    COMPLETED = "completed"  # Extraction finished successfully
+    ERROR = "error"          # Extraction failed
+
+
 class DataSourceType(str, Enum):
     """Type of data source integration."""
 

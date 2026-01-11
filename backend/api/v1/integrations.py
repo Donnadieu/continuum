@@ -38,6 +38,11 @@ class DataSourceResponse(BaseModel):
     last_sync_at: Optional[datetime] = Field(default=None, serialization_alias="lastSyncAt")
     sync_status: str = Field(serialization_alias="syncStatus")
     created_at: datetime = Field(serialization_alias="createdAt")
+    # Extraction status fields
+    extraction_status: str = Field(default="pending", serialization_alias="extractionStatus")
+    last_extraction_at: Optional[datetime] = Field(default=None, serialization_alias="lastExtractionAt")
+    extraction_error: Optional[str] = Field(default=None, serialization_alias="extractionError")
+    items_extracted: int = Field(default=0, serialization_alias="itemsExtracted")
 
 
 class GoogleAuthUrlResponse(BaseModel):
@@ -51,11 +56,19 @@ class GoogleAuthUrlResponse(BaseModel):
 class SyncStatusResponse(BaseModel):
     """Sync status response."""
 
-    source_id: UUID
-    status: str  # pending, syncing, completed, error
-    last_sync_at: Optional[str] = None
-    artifacts_count: int = 0
-    error_message: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: UUID
+    source_type: str = Field(serialization_alias="sourceType")
+    last_sync_at: Optional[datetime] = Field(default=None, serialization_alias="lastSyncAt")
+    sync_status: str = Field(serialization_alias="syncStatus")
+    sync_error: Optional[str] = Field(default=None, serialization_alias="syncError")
+    created_at: datetime = Field(serialization_alias="createdAt")
+    # Extraction status fields
+    extraction_status: str = Field(default="pending", serialization_alias="extractionStatus")
+    last_extraction_at: Optional[datetime] = Field(default=None, serialization_alias="lastExtractionAt")
+    extraction_error: Optional[str] = Field(default=None, serialization_alias="extractionError")
+    items_extracted: int = Field(default=0, serialization_alias="itemsExtracted")
 
 
 class ManualSourceRequest(BaseModel):
@@ -106,6 +119,10 @@ async def list_integrations(
             last_sync_at=source.last_sync_at,
             sync_status=source.sync_status,
             created_at=source.created_at,
+            extraction_status=source.extraction_status,
+            last_extraction_at=source.last_extraction_at,
+            extraction_error=source.extraction_error,
+            items_extracted=source.items_extracted,
         )
         for source in sources
     ]
@@ -477,7 +494,12 @@ async def trigger_sync(
         source_type=data_source.source_type,
         last_sync_at=data_source.last_sync_at,
         sync_status=SyncStatus.SYNCING.value,  # Will be syncing now
+        sync_error=None,
         created_at=data_source.created_at,
+        extraction_status=data_source.extraction_status,
+        last_extraction_at=data_source.last_extraction_at,
+        extraction_error=data_source.extraction_error,
+        items_extracted=data_source.items_extracted,
     )
 
 
@@ -510,7 +532,12 @@ async def get_sync_status(
         source_type=data_source.source_type,
         last_sync_at=data_source.last_sync_at,
         sync_status=data_source.sync_status,
+        sync_error=data_source.sync_error,
         created_at=data_source.created_at,
+        extraction_status=data_source.extraction_status,
+        last_extraction_at=data_source.last_extraction_at,
+        extraction_error=data_source.extraction_error,
+        items_extracted=data_source.items_extracted,
     )
 
 

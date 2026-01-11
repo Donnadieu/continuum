@@ -4,11 +4,11 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, LargeBinary, DateTime, UniqueConstraint
+from sqlalchemy import ForeignKey, Integer, String, LargeBinary, DateTime, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.core.enums import SyncStatus
+from backend.core.enums import ExtractionStatus, SyncStatus
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
@@ -59,6 +59,24 @@ class DataSource(Base, UUIDMixin, TimestampMixin):
     sync_error: Mapped[Optional[str]] = mapped_column(
         String(1000),
         nullable=True,
+    )
+
+    # Extraction state (separate from sync)
+    extraction_status: Mapped[str] = mapped_column(
+        String(20),
+        default=ExtractionStatus.PENDING.value,
+    )  # 'pending', 'extracting', 'completed', 'error'
+    last_extraction_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    extraction_error: Mapped[Optional[str]] = mapped_column(
+        String(1000),
+        nullable=True,
+    )
+    items_extracted: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
     )
 
     # Relationships
