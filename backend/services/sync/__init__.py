@@ -26,6 +26,7 @@ from .models import SyncResult
 from .gmail_sync import sync_gmail
 from .calendar_sync import sync_calendar
 from .contacts_sync import sync_contacts
+from backend.workers.tasks.sync import run_extraction
 
 logger = structlog.get_logger()
 
@@ -199,8 +200,6 @@ class SyncWorker:
             # Trigger extraction for raw items (non-blocking, failures don't affect sync)
             if raw_items:
                 try:
-                    from backend.workers.tasks.sync import run_extraction
-
                     extraction_count = await run_extraction(
                         user_id=str(user_id),
                         raw_items=raw_items,
