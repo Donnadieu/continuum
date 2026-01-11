@@ -2,12 +2,14 @@
  * Data Sources page - displays all available and coming-soon data sources organized by category.
  */
 
+import { useState, useEffect } from "react";
 import { SidebarLayout } from "@/components/layout";
 import { useSources } from "@/hooks/use-continuum";
 import { Database } from "lucide-react";
 import {
   SourceCard,
   SourceCategorySection,
+  GoogleServicesModal,
 } from "@/components/sources";
 import {
   SOURCE_CATEGORIES,
@@ -16,6 +18,7 @@ import {
   type SourceConfig,
 } from "@/config/sources";
 import type { DataSource } from "@/types";
+import { useToast } from "@/hooks/use-toast";
 
 /**
  * Order of category sections to display.
@@ -42,18 +45,70 @@ function findConnectedSource(
   );
 }
 
-export default function SourcesPage() {
-  const { data: connectedSources, isLoading } = useSources();
-  const sourcesByCategory = getSourcesByCategory();
+/** Google source IDs for OAuth flow */
+const GOOGLE_SOURCE_IDS = ["gmail", "google_calendar", "google_contacts"];
 
-  // Placeholder callbacks - will be wired up in later stories (US-010, US-011, US-012)
+/** Map source IDs to Google service IDs */
+const SOURCE_ID_TO_GOOGLE_SERVICE: Record<string, string> = {
+  gmail: "gmail",
+  google_calendar: "calendar",
+  google_contacts: "contacts",
+};
+
+export default function SourcesPage() {
+  const { data: connectedSources, isLoading, refetch } = useSources();
+  const sourcesByCategory = getSourcesByCategory();
+  const { toast } = useToast();
+
+  // State for Google Services modal
+  const [googleModalOpen, setGoogleModalOpen] = useState(false);
+  const [googlePreSelectedService, setGooglePreSelectedService] = useState<
+    string | undefined
+  >(undefined);
+
+  // Handle OAuth callback URL parameters
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const oauthSuccess = searchParams.get("oauth_success");
+    const oauthError = searchParams.get("oauth_error");
+    const errorMessage = searchParams.get("error_message");
+
+    if (oauthSuccess === "true") {
+      // Refetch sources to get the newly connected source
+      refetch();
+      toast({
+        title: "Google account connected",
+        description: "Your Google services have been connected successfully.",
+      });
+      // Clear URL params by replacing history state
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (oauthError === "true") {
+      toast({
+        title: "Connection failed",
+        description: errorMessage || "Failed to connect Google account. Please try again.",
+        variant: "destructive",
+      });
+      // Clear URL params by replacing history state
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [refetch, toast]);
+
+  // Handle connect click based on source type
   const handleConnect = (source: SourceConfig) => {
-    // TODO: Open appropriate modal based on source type
+    // Google sources open the Google Services modal
+    if (GOOGLE_SOURCE_IDS.includes(source.id)) {
+      const googleServiceId = SOURCE_ID_TO_GOOGLE_SERVICE[source.id];
+      setGooglePreSelectedService(googleServiceId);
+      setGoogleModalOpen(true);
+      return;
+    }
+
+    // TODO: Handle other source types (US-011, US-012)
     console.log("Connect clicked:", source.id);
   };
 
   const handleDisconnect = (source: SourceConfig, dataSource: DataSource) => {
-    // TODO: Implement disconnect confirmation and API call
+    // TODO: Implement disconnect confirmation and API call (US-014)
     console.log("Disconnect clicked:", source.id, dataSource.id);
   };
 
@@ -109,6 +164,14 @@ export default function SourcesPage() {
             );
           })}
       </div>
+
+      {/* Google Services Modal */}
+      <GoogleServicesModal
+        open={googleModalOpen}
+        onOpenChange={setGoogleModalOpen}
+        preSelectedService={googlePreSelectedService}
+        connectedSources={connectedSources}
+      />
     </SidebarLayout>
   );
 }
