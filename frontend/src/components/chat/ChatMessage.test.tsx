@@ -95,9 +95,9 @@ describe("ChatMessage", () => {
         />
       );
 
-      // Should have citation buttons
-      expect(screen.getByRole("button", { name: "1" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "2" })).toBeInTheDocument();
+      // Should have citation buttons with aria-labels
+      expect(screen.getByRole("button", { name: /View evidence 1 from note/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /View evidence 2 from email/i })).toBeInTheDocument();
     });
 
     it("should call onEvidenceClick when citation is clicked", () => {
@@ -113,7 +113,7 @@ describe("ChatMessage", () => {
         />
       );
 
-      fireEvent.click(screen.getByRole("button", { name: "1" }));
+      fireEvent.click(screen.getByRole("button", { name: /View evidence 1 from note/i }));
 
       expect(onEvidenceClick).toHaveBeenCalledWith(mockEvidence[0]);
     });
@@ -173,7 +173,7 @@ describe("ChatMessage", () => {
       );
 
       // [1] should be a clickable button (valid index)
-      expect(screen.getByRole("button", { name: "1" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /View evidence 1 from note/i })).toBeInTheDocument();
 
       // [5] should be a disabled span (out of bounds - only 2 evidence items)
       const invalidCitation = screen.getByText("5");

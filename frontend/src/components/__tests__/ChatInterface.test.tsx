@@ -167,8 +167,8 @@ describe("ChatInterface", () => {
     it("should clear input after sending message", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Response message",
-        citations: [],
+        message: "Response message",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -187,8 +187,8 @@ describe("ChatInterface", () => {
     it("should send message on Enter (without Shift)", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Response",
-        citations: [],
+        message: "Response",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -250,8 +250,8 @@ describe("ChatInterface", () => {
     it("should add user message to chat when sent", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "AI response",
-        citations: [],
+        message: "AI response",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -270,8 +270,8 @@ describe("ChatInterface", () => {
     it("should add assistant response to chat", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "This is the AI response",
-        citations: [],
+        message: "This is the AI response",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -309,8 +309,8 @@ describe("ChatInterface", () => {
     it("should render citation buttons for [n] patterns in response", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "This is a fact [1] and another fact [2].",
-        citations: mockCitations,
+        message: "This is a fact [1] and another fact [2].",
+        evidence: mockCitations,
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -324,10 +324,10 @@ describe("ChatInterface", () => {
       await waitFor(() => {
         // Find citation buttons by their aria-label
         expect(
-          screen.getByRole("button", { name: /view citation 1/i })
+          screen.getByRole("button", { name: /view citation 1 from note/i })
         ).toBeInTheDocument();
         expect(
-          screen.getByRole("button", { name: /view citation 2/i })
+          screen.getByRole("button", { name: /view citation 2 from email/i })
         ).toBeInTheDocument();
       });
     });
@@ -335,8 +335,8 @@ describe("ChatInterface", () => {
     it("should call onCitationClick when inline citation is clicked", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "This is a fact [1].",
-        citations: mockCitations,
+        message: "This is a fact [1].",
+        evidence: mockCitations,
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -349,12 +349,12 @@ describe("ChatInterface", () => {
 
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: /view citation 1/i })
+          screen.getByRole("button", { name: /view citation 1 from note/i })
         ).toBeInTheDocument();
       });
 
       const citationButton = screen.getByRole("button", {
-        name: /view citation 1/i,
+        name: /view citation 1 from note/i,
       });
       await user.click(citationButton);
 
@@ -364,8 +364,8 @@ describe("ChatInterface", () => {
     it("should render citation footer with source type buttons", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Message with evidence",
-        citations: mockCitations,
+        message: "Message with evidence",
+        evidence: mockCitations,
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -386,8 +386,8 @@ describe("ChatInterface", () => {
     it("should call onCitationClick when footer citation button is clicked", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Message with evidence",
-        citations: mockCitations,
+        message: "Message with evidence",
+        evidence: mockCitations,
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -414,8 +414,8 @@ describe("ChatInterface", () => {
     it("should render plain text when no citations provided", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "This has [1] but no citations array",
-        citations: [],
+        message: "This has [1] but no citations array",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -505,8 +505,8 @@ describe("ChatInterface", () => {
   describe("form submission", () => {
     it("should send message on form submit", async () => {
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Response",
-        citations: [],
+        message: "Response",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
@@ -531,8 +531,8 @@ describe("ChatInterface", () => {
     it("should scroll to bottom when new messages are added", async () => {
       const user = userEvent.setup();
       mockMutateAsync.mockResolvedValueOnce({
-        response: "Response",
-        citations: [],
+        message: "Response",
+        evidence: [],
       });
 
       render(<ChatInterface onCitationClick={onCitationClick} />, {
