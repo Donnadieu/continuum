@@ -16,6 +16,7 @@ from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.main import app
 from backend.middleware.rate_limit import limiter
+from backend.workers.base import task_registry
 
 
 # Test database URL - use port 5433 for Docker test container
@@ -148,3 +149,27 @@ def client() -> TestClient:
 def test_user_id() -> str:
     """Generate a test user ID."""
     return str(uuid4())
+
+
+@pytest.fixture
+def reset_task_registry():
+    """Save and restore task_registry state to prevent test pollution.
+
+    Tests that call register_sync_tasks() modify the global task_registry.
+    This fixture ensures each test starts with the same registry state
+    and cleans up after, allowing tests to run in any order without
+    affecting each other.
+
+    Usage:
+        def test_something(reset_task_registry):
+            from backend.workers.tasks.sync import register_sync_tasks
+            register_sync_tasks()
+            # ... test code ...
+    """
+    # Save current handlers state
+    original_handlers = task_registry._handlers.copy()
+
+    yield task_registry
+
+    # Restore original state after test
+    task_registry._handlers = original_handlers

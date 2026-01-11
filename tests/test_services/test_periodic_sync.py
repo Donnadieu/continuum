@@ -77,7 +77,7 @@ class TestSyncAllUsersTask:
         return [uuid4() for _ in range(3)]
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_no_stale_users(self):
+    async def test_sync_all_users_no_stale_users(self, reset_task_registry):
         """Test sync_all_users when no users need syncing."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -104,7 +104,7 @@ class TestSyncAllUsersTask:
         assert result["users_with_errors"] == 0
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_with_stale_users(self, user_ids):
+    async def test_sync_all_users_with_stale_users(self, user_ids, reset_task_registry):
         """Test sync_all_users with users that need syncing."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -144,7 +144,7 @@ class TestSyncAllUsersTask:
         assert mock_sync_worker.sync_user_sources.call_count == 3
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_with_partial_failures(self, user_ids):
+    async def test_sync_all_users_with_partial_failures(self, user_ids, reset_task_registry):
         """Test sync_all_users handles partial source failures."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -196,7 +196,9 @@ class TestSyncAllUsersTask:
         assert "google_calendar" in result["errors"][0]
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_continues_on_user_exception(self, user_ids):
+    async def test_sync_all_users_continues_on_user_exception(
+        self, user_ids, reset_task_registry
+    ):
         """Test that an exception for one user doesn't stop other users."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -242,7 +244,7 @@ class TestSyncAllUsersTask:
         assert "Database connection lost" in result["errors"][0]
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_error_truncation(self):
+    async def test_sync_all_users_error_truncation(self, reset_task_registry):
         """Test that error list is truncated to 100 entries."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -280,7 +282,7 @@ class TestSyncAllUsersTask:
         assert len(result["errors"]) == 100
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_custom_stale_hours(self):
+    async def test_sync_all_users_custom_stale_hours(self, reset_task_registry):
         """Test sync_all_users with custom stale_hours parameter."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -307,7 +309,7 @@ class TestSyncAllUsersTask:
         mock_session.execute.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_sync_all_users_logs_statistics(self, user_ids):
+    async def test_sync_all_users_logs_statistics(self, user_ids, reset_task_registry):
         """Test that sync_all_users logs statistics."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry
@@ -353,7 +355,7 @@ class TestSyncAllUsersTask:
 class TestSyncAllUsersIntegration:
     """Integration tests for sync.all_users with scheduler."""
 
-    def test_task_is_registered(self):
+    def test_task_is_registered(self, reset_task_registry):
         """Test that sync.all_users task is properly registered."""
         from backend.workers.tasks.sync import register_sync_tasks
         from backend.workers.base import task_registry

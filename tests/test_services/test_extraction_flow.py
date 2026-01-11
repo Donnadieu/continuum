@@ -484,7 +484,9 @@ class TestProcessExtraction:
         }
 
     @pytest.mark.asyncio
-    async def test_process_extraction_with_raw_data(self, user_id, email_raw_data):
+    async def test_process_extraction_with_raw_data(
+        self, user_id, email_raw_data, reset_task_registry
+    ):
         """Test that process_extraction processes raw_data and extracts entities."""
         from backend.workers.tasks.sync import register_sync_tasks
 
@@ -539,7 +541,9 @@ class TestProcessExtraction:
         mock_person_extractor.extract_and_store.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_process_extraction_without_raw_data_returns_pending(self, user_id):
+    async def test_process_extraction_without_raw_data_returns_pending(
+        self, user_id, reset_task_registry
+    ):
         """Test that missing raw_data returns pending status."""
         from backend.workers.tasks.sync import register_sync_tasks
 
