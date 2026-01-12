@@ -144,7 +144,7 @@ class PersonExtractor:
         # Extract content from various possible fields
         content = self._extract_content(raw_data)
         if not content:
-            logger.warning(f"No content found in raw_data for user {user_id}")
+            logger.debug(f"No content found in raw_data for user {user_id}")
             return []
 
         # Determine source type
