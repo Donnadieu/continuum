@@ -144,7 +144,10 @@ class PersonExtractor:
         # Extract content from various possible fields
         content = self._extract_content(raw_data)
         if not content:
-            logger.debug(f"No content found in raw_data for user {user_id}")
+            logger.debug(
+                f"No content found in raw_data for user {user_id}, "
+                f"keys={list(raw_data.keys())}"
+            )
             return []
 
         # Determine source type
@@ -195,27 +198,27 @@ class PersonExtractor:
         parts = []
 
         # Email-specific fields
-        if "subject" in raw_data:
+        if raw_data.get("subject"):
             parts.append(f"Subject: {raw_data['subject']}")
-        if "from" in raw_data:
+        if raw_data.get("from"):
             parts.append(f"From: {raw_data['from']}")
-        if "to" in raw_data:
+        if raw_data.get("to"):
             parts.append(f"To: {raw_data['to']}")
 
         # Calendar-specific fields
-        if "title" in raw_data:
+        if raw_data.get("title"):
             parts.append(f"Title: {raw_data['title']}")
-        if "attendees" in raw_data:
+        if raw_data.get("attendees"):
             attendees = raw_data["attendees"]
-            if isinstance(attendees, list):
+            if isinstance(attendees, list) and attendees:
                 parts.append(f"Attendees: {', '.join(str(a) for a in attendees)}")
 
         # Contact-specific fields
-        if "name" in raw_data:
+        if raw_data.get("name"):
             parts.append(f"Name: {raw_data['name']}")
-        if "email" in raw_data:
+        if raw_data.get("email"):
             parts.append(f"Email: {raw_data['email']}")
-        if "organization" in raw_data:
+        if raw_data.get("organization"):
             parts.append(f"Organization: {raw_data['organization']}")
 
         return "\n".join(parts)

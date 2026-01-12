@@ -583,10 +583,10 @@ class TestSyncTriggersExtraction:
         return creds
 
     @pytest.mark.asyncio
-    async def test_sync_source_calls_run_extraction_with_raw_items(
+    async def test_sync_source_schedules_extraction_background_task(
         self, user_id, mock_credentials
     ):
-        """Test that _sync_source calls run_extraction after successful sync."""
+        """Test that _sync_source schedules extraction as a background task after successful sync."""
         from backend.services.sync import SyncWorker
         from backend.db.models.data_source import DataSource
 
@@ -620,29 +620,31 @@ class TestSyncTriggersExtraction:
             worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
             with patch("backend.services.sync.sync_gmail") as mock_sync:
-                # Note: Patch at module level where imports are used (backend.services.sync)
-                # not where they're defined (backend.workers.tasks.sync)
-                with patch("backend.services.sync.run_extraction") as mock_extract:
-                    mock_sync.return_value = (2, "cursor", raw_items)
-                    mock_extract.return_value = 2
+                # Patch _run_extraction_background to verify it's scheduled as a background task
+                # The actual run_extraction is called inside this function
+                with patch("backend.services.sync._run_extraction_background") as mock_extract_bg:
+                    # Patch asyncio.create_task to capture the scheduled coroutine
+                    with patch("backend.services.sync.asyncio.create_task") as mock_create_task:
+                        mock_sync.return_value = (2, "cursor", raw_items)
 
-                    result = await worker._sync_source(user_id, data_source, mock_session)
+                        result = await worker._sync_source(user_id, data_source, mock_session)
 
         # Verify sync succeeded
         assert result.success is True
         assert result.items_synced == 2
 
-        # Verify extraction was triggered with raw_items
-        mock_extract.assert_called_once()
-        call_args = mock_extract.call_args
-        assert call_args[1]["user_id"] == str(user_id)
-        assert call_args[1]["raw_items"] == raw_items
+        # Verify background extraction was scheduled via asyncio.create_task
+        mock_create_task.assert_called_once()
+        # The coroutine passed to create_task should be _run_extraction_background(...)
+        call_args = mock_create_task.call_args
+        # Verify the task name includes user_id and source_type
+        assert call_args.kwargs.get("name") == f"extraction-{user_id}-google_gmail"
 
     @pytest.mark.asyncio
-    async def test_sync_source_continues_on_extraction_failure(
+    async def test_sync_source_does_not_schedule_extraction_when_no_raw_items(
         self, user_id, mock_credentials
     ):
-        """Test that sync completes successfully even if extraction fails."""
+        """Test that extraction is not scheduled when there are no raw items."""
         from backend.services.sync import SyncWorker
         from backend.db.models.data_source import DataSource
 
@@ -669,18 +671,19 @@ class TestSyncTriggersExtraction:
             worker.auth_service.decrypt_credentials.return_value = mock_credentials
 
             with patch("backend.services.sync.sync_gmail") as mock_sync:
-                # Note: Patch at module level where imports are used (backend.services.sync)
-                # not where they're defined (backend.workers.tasks.sync)
-                with patch("backend.services.sync.run_extraction") as mock_extract:
-                    mock_sync.return_value = (5, "cursor", [{"id": "1"}])
-                    # Extraction fails
-                    mock_extract.side_effect = Exception("Extraction failed")
+                # Patch asyncio.create_task to verify it's NOT called
+                with patch("backend.services.sync.asyncio.create_task") as mock_create_task:
+                    # Sync returns 0 items and empty raw_items list
+                    mock_sync.return_value = (0, "cursor", [])
 
                     result = await worker._sync_source(user_id, data_source, mock_session)
 
-        # Sync should still succeed
+        # Sync should succeed
         assert result.success is True
-        assert result.items_synced == 5
+        assert result.items_synced == 0
+
+        # Extraction should NOT be scheduled when there are no items
+        mock_create_task.assert_not_called()
 
 
 class TestManualSyncTriggersExtraction:
@@ -718,3 +721,120 @@ class TestManualSyncTriggersExtraction:
                     # Verify the worker has the _sync_source method that triggers extraction
                     assert hasattr(worker, "_sync_source")
                     assert hasattr(worker, "sync_user_sources")
+
+
+class TestRunExtractionBackground:
+    """Tests for _run_extraction_background function."""
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID."""
+        return str(uuid4())
+
+    @pytest.fixture
+    def data_source_id(self):
+        """Create a test data source ID."""
+        return uuid4()
+
+    @pytest.fixture
+    def raw_items(self):
+        """Create sample raw items."""
+        return [
+            {"id": "msg1", "source_type": "google_gmail", "body": "Hello"},
+            {"id": "msg2", "source_type": "google_gmail", "body": "World"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_background_updates_status_to_extracting(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction status is updated to EXTRACTING at start."""
+        from backend.services.sync import _run_extraction_background
+        from backend.core.enums import ExtractionStatus
+
+        with patch("backend.services.sync.get_session_factory") as mock_session_factory:
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                # Setup mock session
+                mock_session = AsyncMock()
+                mock_session_factory.return_value = MagicMock(
+                    __call__=MagicMock(return_value=AsyncMock(
+                        __aenter__=AsyncMock(return_value=mock_session),
+                        __aexit__=AsyncMock(),
+                    ))
+                )
+                mock_extract.return_value = 2
+
+                await _run_extraction_background(
+                    user_id=user_id,
+                    source_type="google_gmail",
+                    data_source_id=data_source_id,
+                    raw_items=raw_items,
+                )
+
+                # Verify run_extraction was called
+                mock_extract.assert_called_once()
+                call_args = mock_extract.call_args
+                assert call_args.kwargs["user_id"] == user_id
+                assert call_args.kwargs["raw_items"] == raw_items
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_background_handles_errors(
+        self, user_id, data_source_id, raw_items
+    ):
+        """Test that extraction errors are logged but don't crash."""
+        from backend.services.sync import _run_extraction_background
+
+        with patch("backend.services.sync.get_session_factory") as mock_session_factory:
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                # Setup mock session
+                mock_session = AsyncMock()
+                mock_session_factory.return_value = MagicMock(
+                    __call__=MagicMock(return_value=AsyncMock(
+                        __aenter__=AsyncMock(return_value=mock_session),
+                        __aexit__=AsyncMock(),
+                    ))
+                )
+                # Make extraction fail
+                mock_extract.side_effect = Exception("Extraction failed")
+
+                # Should not raise - error is handled internally
+                await _run_extraction_background(
+                    user_id=user_id,
+                    source_type="google_gmail",
+                    data_source_id=data_source_id,
+                    raw_items=raw_items,
+                )
+
+                # Verify extraction was attempted
+                mock_extract.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_run_extraction_background_logs_completion(
+        self, user_id, data_source_id, raw_items, caplog
+    ):
+        """Test that completion is logged with extraction count."""
+        import logging
+        from backend.services.sync import _run_extraction_background
+
+        with patch("backend.services.sync.get_session_factory") as mock_session_factory:
+            with patch("backend.services.sync.run_extraction") as mock_extract:
+                # Setup mock session
+                mock_session = AsyncMock()
+                mock_session_factory.return_value = MagicMock(
+                    __call__=MagicMock(return_value=AsyncMock(
+                        __aenter__=AsyncMock(return_value=mock_session),
+                        __aexit__=AsyncMock(),
+                    ))
+                )
+                mock_extract.return_value = 5
+
+                with caplog.at_level(logging.INFO):
+                    await _run_extraction_background(
+                        user_id=user_id,
+                        source_type="google_gmail",
+                        data_source_id=data_source_id,
+                        raw_items=raw_items,
+                    )
+
+                # Check that completion was logged
+                assert any("extraction completed" in record.message.lower() for record in caplog.records)

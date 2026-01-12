@@ -725,3 +725,72 @@ class TestExtractContent:
         raw_data = {}
         result = extractor_instance._extract_content(raw_data)
         assert result == ""
+
+    def test_extract_ignores_none_values(self, extractor_instance):
+        """Test that None values are ignored when extracting content."""
+        raw_data = {
+            "subject": None,
+            "from": "sender@example.com",
+            "to": None,
+            "body": None,
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        # Should only include fields with actual values
+        assert "From: sender@example.com" in result
+        assert "Subject: None" not in result
+        assert "To: None" not in result
+
+    def test_extract_ignores_empty_string_values(self, extractor_instance):
+        """Test that empty string values are ignored when extracting content."""
+        raw_data = {
+            "subject": "",
+            "from": "sender@example.com",
+            "to": "",
+            "body": "",
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        # Should only include fields with actual values
+        assert "From: sender@example.com" in result
+        # Empty strings should not produce "Subject: " lines
+        assert "Subject:" not in result
+        assert "To:" not in result
+
+    def test_extract_ignores_empty_attendees_list(self, extractor_instance):
+        """Test that empty attendees list is ignored."""
+        raw_data = {
+            "title": "Meeting",
+            "attendees": [],
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        assert "Title: Meeting" in result
+        # Empty attendees list should not produce "Attendees:" line
+        assert "Attendees:" not in result
+
+    def test_extract_from_contact_fields(self, extractor_instance):
+        """Test extraction from contact-specific fields."""
+        raw_data = {
+            "name": "John Smith",
+            "email": "john@example.com",
+            "organization": "Acme Corp",
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        assert "Name: John Smith" in result
+        assert "Email: john@example.com" in result
+        assert "Organization: Acme Corp" in result
+
+    def test_extract_from_contact_fields_ignores_falsy_values(self, extractor_instance):
+        """Test that contact fields with falsy values are ignored."""
+        raw_data = {
+            "name": "John Smith",
+            "email": None,
+            "organization": "",
+        }
+        result = extractor_instance._extract_content(raw_data)
+
+        assert "Name: John Smith" in result
+        assert "Email:" not in result
+        assert "Organization:" not in result
