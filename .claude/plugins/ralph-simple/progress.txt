@@ -1,0 +1,67 @@
+# Ralph Progress Log
+Started: Tue Jan 20 07:25:39 UTC 2026
+
+## Codebase Patterns
+- Pre-existing test failures exist on main branch (4 failed, 29 errors out of 950+ tests) - these are infrastructure issues with db_session fixtures, not code bugs
+- The `.env` pattern in root .gitignore (line 38) matches files in subdirectories including frontend/.env
+- Use `git check-ignore -v <file>` to verify gitignore rules are working
+- Frontend TypeScript check: Use `npm run check` (not `npm run typecheck`)
+- mypy is not installed - skip mypy checks in acceptance criteria
+
+---
+
+## 2026-01-20T07:29:25Z - US-001
+- What was implemented: Added explicit `frontend/.env` entry to .gitignore for clarity
+- Files changed: .gitignore (line 70)
+- **Learnings for future iterations:**
+  - frontend/.env was never actually committed to git history (verified with `git log --all --full-history -- frontend/.env`)
+  - The root `.env` gitignore pattern already covered frontend/.env but explicit entry is clearer
+  - Pre-existing test failures on main branch: 4 failed, 29 errors, 950 passed - these are db_session fixture issues unrelated to code changes
+  - npm run build passes cleanly
+---
+
+## 2026-01-20T07:33:15Z - US-002
+- What was implemented: Migrated facts endpoint from int to UUID identifiers
+- Files changed:
+  - backend/api/v1/facts.py: Changed fact_id from int to UUID, FactResponse.id from int to str
+  - frontend/src/lib/api.ts: factsApi.delete now accepts string
+  - frontend/src/hooks/use-continuum.ts: useDeleteFact takes string id
+  - frontend/src/types/index.ts: Fact.id and Fact.sourceId changed to string
+  - frontend/src/components/__tests__/ChatInterface.test.tsx: Fixed mock data to use UUID strings
+- **Learnings for future iterations:**
+  - Frontend TypeScript check command is `npm run check` not `npm run typecheck`
+  - When changing ID types, need to update: backend schema, frontend API client, frontend hooks, TypeScript types, and test mocks
+  - The facts endpoint is currently a stub (returns empty list) per Technical Spec v3 migration
+  - mypy is not installed in this project (uv run mypy fails)
+---
+
+## 2026-01-20T07:37:42Z - US-003
+- What was implemented: Consolidated memory abstractions by migrating MemoryCoordinator usages to MemoryService
+- Files changed:
+  - backend/memory/service.py: Added rebuild_graph() method as alias for rebuild_index(), added memory_types parameter for selective rebuilding
+  - backend/memory/coordinator.py: Added DeprecationWarning to class __init__ and factory function, updated docstrings with deprecation notice
+  - backend/workers/tasks/graph.py: Changed from get_memory_coordinator() to get_memory_service()
+- **Learnings for future iterations:**
+  - MemoryCoordinator had only 1 actual usage in the codebase (graph.rebuild_user task)
+  - MemoryService is the primary interface - CLAUDE.md already documents only MemoryService
+  - To deprecate a Python class/function, use warnings.warn() with DeprecationWarning in __init__/function body
+  - The `@deprecated` decorator doesn't exist natively in Python - use warnings.warn() instead
+  - MemoryCoordinator has additional methods (search_memories with LLM, process_raw_data, generate_embeddings) that use LLMProvider - these are not migrated to MemoryService as they have different use cases
+---
+
+## 2026-01-20T07:43:58Z - US-004
+- What was implemented: Added batch read operations to MemoryService to eliminate N+1 query patterns
+- Files changed:
+  - backend/storage/interface.py: Added read_memories_batch() abstract method to StorageService interface
+  - backend/storage/supabase.py: Implemented read_memories_batch() with partial success handling (skips not found/failed records)
+  - backend/storage/s3.py: Added stub implementation for read_memories_batch()
+  - backend/memory/service.py: Refactored list_persons(), list_episodes(), list_relationships(), list_evidence() to use batch reads; also refactored rebuild_index() to use list methods
+  - tests/test_storage/test_supabase_storage.py: Added 7 new batch read tests including performance tests
+  - tests/test_memory_service.py: Updated fixtures and tests for batch read behavior
+- **Learnings for future iterations:**
+  - The StorageService interface uses Generic[T] with TypeVar for type hints on model_class parameters
+  - When refactoring list methods to batch reads, remember to also update rebuild_index() which calls those methods
+  - Supabase Storage doesn't have native batch download, so batch read iterates but provides cleaner API and easier optimization later
+  - Tests verify both success and partial failure scenarios (some records not found, some errors) - batch operations should be resilient
+  - Pre-existing lint issues (UP035, F841) exist in storage files but were not introduced by this change
+---

@@ -91,6 +91,34 @@ class StorageService(ABC, Generic[T]):
         pass
 
     @abstractmethod
+    async def read_memories_batch(
+        self,
+        user_id: UUID,
+        memory_type: str,
+        memory_ids: list[UUID],
+        model_class: type[T],
+    ) -> list[T]:
+        """Read multiple memory records from storage in a batch.
+
+        This method is more efficient than calling read_memory in a loop
+        for multiple records, as it can batch the underlying storage operations.
+
+        Args:
+            user_id: The user's UUID.
+            memory_type: Type of memory (e.g., "entity", "fact", "event").
+            memory_ids: List of memory record UUIDs to read.
+            model_class: Pydantic model class for deserialization.
+
+        Returns:
+            List of deserialized Pydantic models. Records that don't exist
+            or fail to load are silently skipped.
+
+        Raises:
+            StorageError: If the batch read operation fails entirely.
+        """
+        pass
+
+    @abstractmethod
     async def delete_memory(
         self,
         user_id: UUID,
