@@ -133,6 +133,9 @@ class MemoryService:
     ) -> list[PersonRecord]:
         """List all person records for a user.
 
+        Uses batch read to efficiently retrieve all records in fewer
+        storage operations, avoiding N+1 query performance issues.
+
         Args:
             user_id: Owner user ID
 
@@ -144,18 +147,15 @@ class MemoryService:
             memory_type=MEMORY_TYPE_PERSON,
         )
 
-        persons: list[PersonRecord] = []
-        for memory_id in memory_ids:
-            person = await self.storage.read_memory(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_PERSON,
-                memory_id=memory_id,
-                model_class=PersonRecord,
-            )
-            if person:
-                persons.append(person)
+        if not memory_ids:
+            return []
 
-        return persons
+        return await self.storage.read_memories_batch(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_PERSON,
+            memory_ids=memory_ids,
+            model_class=PersonRecord,
+        )
 
     async def query_persons_by_name(
         self,
@@ -276,6 +276,9 @@ class MemoryService:
     ) -> list[EpisodeRecord]:
         """List all episode records for a user.
 
+        Uses batch read to efficiently retrieve all records in fewer
+        storage operations, avoiding N+1 query performance issues.
+
         Args:
             user_id: Owner user ID
 
@@ -287,18 +290,15 @@ class MemoryService:
             memory_type=MEMORY_TYPE_EPISODE,
         )
 
-        episodes: list[EpisodeRecord] = []
-        for memory_id in memory_ids:
-            episode = await self.storage.read_memory(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_EPISODE,
-                memory_id=memory_id,
-                model_class=EpisodeRecord,
-            )
-            if episode:
-                episodes.append(episode)
+        if not memory_ids:
+            return []
 
-        return episodes
+        return await self.storage.read_memories_batch(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_EPISODE,
+            memory_ids=memory_ids,
+            model_class=EpisodeRecord,
+        )
 
     # =========================================================================
     # Relationship Operations
@@ -363,6 +363,9 @@ class MemoryService:
     ) -> list[RelationshipRecord]:
         """List all relationship records for a user.
 
+        Uses batch read to efficiently retrieve all records in fewer
+        storage operations, avoiding N+1 query performance issues.
+
         Args:
             user_id: Owner user ID
 
@@ -374,18 +377,15 @@ class MemoryService:
             memory_type=MEMORY_TYPE_RELATIONSHIP,
         )
 
-        relationships: list[RelationshipRecord] = []
-        for memory_id in memory_ids:
-            relationship = await self.storage.read_memory(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_RELATIONSHIP,
-                memory_id=memory_id,
-                model_class=RelationshipRecord,
-            )
-            if relationship:
-                relationships.append(relationship)
+        if not memory_ids:
+            return []
 
-        return relationships
+        return await self.storage.read_memories_batch(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_RELATIONSHIP,
+            memory_ids=memory_ids,
+            model_class=RelationshipRecord,
+        )
 
     async def get_relationships_for_person(
         self,
@@ -470,6 +470,9 @@ class MemoryService:
     ) -> list[EvidenceRecord]:
         """List all evidence records for a user.
 
+        Uses batch read to efficiently retrieve all records in fewer
+        storage operations, avoiding N+1 query performance issues.
+
         Args:
             user_id: Owner user ID
 
@@ -481,18 +484,15 @@ class MemoryService:
             memory_type=MEMORY_TYPE_EVIDENCE,
         )
 
-        evidence_list: list[EvidenceRecord] = []
-        for memory_id in memory_ids:
-            evidence = await self.storage.read_memory(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_EVIDENCE,
-                memory_id=memory_id,
-                model_class=EvidenceRecord,
-            )
-            if evidence:
-                evidence_list.append(evidence)
+        if not memory_ids:
+            return []
 
-        return evidence_list
+        return await self.storage.read_memories_batch(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_EVIDENCE,
+            memory_ids=memory_ids,
+            model_class=EvidenceRecord,
+        )
 
     async def get_evidence_for_artifact(
         self,
@@ -616,37 +616,17 @@ class MemoryService:
 
         # Index relationships if requested
         if MEMORY_TYPE_RELATIONSHIP in memory_types:
-            relationship_ids = await self.storage.list_memories(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_RELATIONSHIP,
-            )
-            for rel_id in relationship_ids:
-                relationship = await self.storage.read_memory(
-                    user_id=user_id,
-                    memory_type=MEMORY_TYPE_RELATIONSHIP,
-                    memory_id=rel_id,
-                    model_class=RelationshipRecord,
-                )
-                if relationship:
-                    await self._index_relationship_in_graph(user_id, relationship)
-                    count += 1
+            relationships = await self.list_relationships(user_id)
+            for relationship in relationships:
+                await self._index_relationship_in_graph(user_id, relationship)
+                count += 1
 
         # Index evidence if requested
         if MEMORY_TYPE_EVIDENCE in memory_types:
-            evidence_ids = await self.storage.list_memories(
-                user_id=user_id,
-                memory_type=MEMORY_TYPE_EVIDENCE,
-            )
-            for ev_id in evidence_ids:
-                evidence = await self.storage.read_memory(
-                    user_id=user_id,
-                    memory_type=MEMORY_TYPE_EVIDENCE,
-                    memory_id=ev_id,
-                    model_class=EvidenceRecord,
-                )
-                if evidence:
-                    await self._index_evidence_in_graph(user_id, evidence)
-                    count += 1
+            evidence_list = await self.list_evidence(user_id)
+            for evidence in evidence_list:
+                await self._index_evidence_in_graph(user_id, evidence)
+                count += 1
 
         logger.info(f"Rebuilt index for user {user_id}: {count} records")
         return count

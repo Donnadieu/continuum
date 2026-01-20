@@ -130,6 +130,25 @@ class S3StorageService(StorageService[T]):
             "See backend/storage/s3.py for migration instructions."
         )
 
+    async def read_memories_batch(
+        self,
+        user_id: UUID,
+        memory_type: str,
+        memory_ids: list[UUID],
+        model_class: type[T],
+    ) -> list[T]:
+        """Read multiple memory records from S3 in a batch.
+
+        Not implemented. See module docstring for migration instructions.
+
+        Raises:
+            NotImplementedError: This method is not yet implemented.
+        """
+        raise NotImplementedError(
+            "S3 storage is not yet implemented. "
+            "See backend/storage/s3.py for migration instructions."
+        )
+
     async def delete_memory(
         self,
         user_id: UUID,

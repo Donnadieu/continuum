@@ -59,6 +59,7 @@ def mock_storage() -> AsyncMock:
     storage.write_memory = AsyncMock(return_value="path/to/file.json")
     storage.read_memory = AsyncMock(return_value=None)
     storage.list_memories = AsyncMock(return_value=[])
+    storage.read_memories_batch = AsyncMock(return_value=[])
     return storage
 
 
@@ -304,7 +305,7 @@ class TestListPersons:
 
         memory_ids = [uuid4(), uuid4()]
         mock_storage.list_memories.return_value = memory_ids
-        mock_storage.read_memory.side_effect = [person1, person2]
+        mock_storage.read_memories_batch.return_value = [person1, person2]
 
         result = await service.list_persons(user_id)
 
@@ -314,6 +315,12 @@ class TestListPersons:
         mock_storage.list_memories.assert_called_once_with(
             user_id=user_id,
             memory_type=MEMORY_TYPE_PERSON,
+        )
+        mock_storage.read_memories_batch.assert_called_once_with(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_PERSON,
+            memory_ids=memory_ids,
+            model_class=PersonRecord,
         )
 
     @pytest.mark.asyncio
@@ -329,26 +336,29 @@ class TestListPersons:
         result = await service.list_persons(user_id)
 
         assert result == []
+        # read_memories_batch should not be called if list is empty
+        mock_storage.read_memories_batch.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_list_persons_skips_none_results(
+    async def test_list_persons_uses_batch_read(
         self,
         service: MemoryService,
         mock_storage: AsyncMock,
         user_id: UUID,
         user_id_str: str,
     ):
-        """Test that list_persons skips records that fail to load."""
+        """Test that list_persons uses batch read for efficiency."""
         person1 = PersonRecord.create(user_id=user_id_str, canonical_name="Alice")
 
         memory_ids = [uuid4(), uuid4(), uuid4()]
         mock_storage.list_memories.return_value = memory_ids
-        # Second read returns None (failed to load)
-        mock_storage.read_memory.side_effect = [person1, None, person1]
+        mock_storage.read_memories_batch.return_value = [person1]
 
-        result = await service.list_persons(user_id)
+        await service.list_persons(user_id)
 
-        assert len(result) == 2
+        # Should use batch read, not individual reads
+        mock_storage.read_memories_batch.assert_called_once()
+        mock_storage.read_memory.assert_not_called()
 
 
 class TestQueryPersonsByName:
@@ -500,7 +510,7 @@ class TestListEpisodes:
 
         memory_ids = [uuid4(), uuid4()]
         mock_storage.list_memories.return_value = memory_ids
-        mock_storage.read_memory.side_effect = [episode1, episode2]
+        mock_storage.read_memories_batch.return_value = [episode1, episode2]
 
         result = await service.list_episodes(user_id)
 
@@ -508,6 +518,12 @@ class TestListEpisodes:
         mock_storage.list_memories.assert_called_once_with(
             user_id=user_id,
             memory_type=MEMORY_TYPE_EPISODE,
+        )
+        mock_storage.read_memories_batch.assert_called_once_with(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_EPISODE,
+            memory_ids=memory_ids,
+            model_class=EpisodeRecord,
         )
 
 
@@ -747,17 +763,19 @@ class TestRebuildIndex:
         )
 
         # Configure mocks - return one record per type
+        # list_memories called 4 times (once per type)
         mock_storage.list_memories.side_effect = [
             [uuid4()],  # persons
             [uuid4()],  # episodes
             [uuid4()],  # relationships
             [uuid4()],  # evidence
         ]
-        mock_storage.read_memory.side_effect = [
-            person,  # first call in list_persons
-            episode,  # first call in list_episodes
-            relationship,  # relationship read
-            evidence,  # evidence read
+        # read_memories_batch called 4 times (once per type with non-empty list)
+        mock_storage.read_memories_batch.side_effect = [
+            [person],  # list_persons
+            [episode],  # list_episodes
+            [relationship],  # list_relationships
+            [evidence],  # list_evidence
         ]
 
         count = await service.rebuild_index(user_id)

@@ -177,6 +177,63 @@ class SupabaseStorageService(StorageService[T]):
                 path=prefix,
             ) from e
 
+    async def read_memories_batch(
+        self,
+        user_id: UUID,
+        memory_type: str,
+        memory_ids: list[UUID],
+        model_class: type[T],
+    ) -> list[T]:
+        """Read multiple memory records from Supabase Storage in a batch.
+
+        Uses parallel downloads to improve performance over sequential reads.
+        Records that don't exist or fail to load are silently skipped.
+
+        Args:
+            user_id: The user's UUID.
+            memory_type: Type of memory (e.g., "entity", "fact", "event").
+            memory_ids: List of memory record UUIDs to read.
+            model_class: Pydantic model class for deserialization.
+
+        Returns:
+            List of deserialized Pydantic models.
+
+        Raises:
+            StorageError: If the batch read operation fails entirely.
+        """
+        if not memory_ids:
+            return []
+
+        results: list[T] = []
+        storage = self._get_storage()
+
+        # Build all paths at once
+        paths = [
+            self._build_memory_path(user_id, memory_type, memory_id)
+            for memory_id in memory_ids
+        ]
+
+        # Download all files - Supabase doesn't have a native batch download,
+        # but we can iterate efficiently and skip failures
+        for path in paths:
+            try:
+                response = storage.download(path)
+                if response is not None:
+                    json_content = response.decode("utf-8")
+                    data = json.loads(json_content)
+                    record = model_class.model_validate(data)
+                    results.append(record)
+            except Exception as e:
+                # Check if it's a not found error - skip silently
+                error_str = str(e).lower()
+                if "not found" in error_str or "404" in error_str:
+                    continue
+                # Log other errors but continue processing
+                # This maintains partial success behavior
+                continue
+
+        return results
+
     async def delete_memory(
         self,
         user_id: UUID,

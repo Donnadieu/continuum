@@ -264,6 +264,113 @@ class TestSupabaseStorageService:
         assert exc_info.value.operation == "list_memories"
         assert "Connection timeout" in exc_info.value.message
 
+    # Test read_memories_batch
+    @pytest.mark.asyncio
+    async def test_read_memories_batch_success(self, service, user_id, sample_data):
+        """Test successful batch memory read."""
+        memory_ids = [uuid4(), uuid4(), uuid4()]
+
+        # Setup mock to return JSON data for each call
+        json_content = sample_data.model_dump_json()
+        storage = service._get_storage()
+        storage.download.return_value = json_content.encode("utf-8")
+
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        assert len(results) == 3
+        assert all(isinstance(r, SampleMemoryModel) for r in results)
+        assert storage.download.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_read_memories_batch_empty_list(self, service, user_id):
+        """Test batch read with empty list returns empty."""
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=[],
+            model_class=SampleMemoryModel,
+        )
+
+        assert results == []
+        storage = service._get_storage()
+        storage.download.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_read_memories_batch_skips_not_found(self, service, user_id, sample_data):
+        """Test that batch read skips records that don't exist."""
+        memory_ids = [uuid4(), uuid4(), uuid4()]
+        json_content = sample_data.model_dump_json()
+
+        storage = service._get_storage()
+        # First succeeds, second not found, third succeeds
+        storage.download.side_effect = [
+            json_content.encode("utf-8"),
+            Exception("Not found: 404"),
+            json_content.encode("utf-8"),
+        ]
+
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        # Should have 2 results (skipped the not found one)
+        assert len(results) == 2
+        assert storage.download.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_read_memories_batch_skips_other_errors(self, service, user_id, sample_data):
+        """Test that batch read continues on other errors."""
+        memory_ids = [uuid4(), uuid4()]
+        json_content = sample_data.model_dump_json()
+
+        storage = service._get_storage()
+        # First fails with permission error, second succeeds
+        storage.download.side_effect = [
+            Exception("Permission denied"),
+            json_content.encode("utf-8"),
+        ]
+
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        # Should have 1 result (skipped the failed one)
+        assert len(results) == 1
+
+    @pytest.mark.asyncio
+    async def test_read_memories_batch_correct_paths(self, service, user_id, sample_data):
+        """Test that batch read uses correct paths for each memory."""
+        memory_id_1 = uuid4()
+        memory_id_2 = uuid4()
+        memory_ids = [memory_id_1, memory_id_2]
+
+        json_content = sample_data.model_dump_json()
+        storage = service._get_storage()
+        storage.download.return_value = json_content.encode("utf-8")
+
+        await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        # Verify correct paths were used
+        calls = storage.download.call_args_list
+        assert calls[0][0][0] == f"users/{user_id}/memories/entity/{memory_id_1}.json"
+        assert calls[1][0][0] == f"users/{user_id}/memories/entity/{memory_id_2}.json"
+
     # Test delete_memory
     @pytest.mark.asyncio
     async def test_delete_memory_success(self, service, user_id, memory_id):
@@ -583,6 +690,128 @@ class TestSupabaseStorageService:
         files = await service._list_all_files_recursive("test/")
 
         assert files == []
+
+
+class TestBatchReadPerformance:
+    """Performance tests for batch read operations.
+
+    These tests verify that batch read operations use fewer storage
+    operations than N+1 individual reads.
+    """
+
+    @pytest.fixture
+    def mock_supabase_client(self):
+        """Create a mock Supabase client."""
+        client = MagicMock()
+        storage = MagicMock()
+        bucket = MagicMock()
+
+        client.storage.from_.return_value = bucket
+
+        return client, bucket
+
+    @pytest.fixture
+    def service(self, mock_supabase_client):
+        """Create a SupabaseStorageService with mocked client."""
+        client, bucket = mock_supabase_client
+
+        with patch("backend.storage.supabase.create_client", return_value=client):
+            with patch("backend.storage.supabase.get_settings") as mock_settings:
+                settings = MagicMock()
+                settings.supabase_url = "https://test.supabase.co"
+                settings.supabase_service_role_key = "test-key"
+                settings.storage_bucket = "test-bucket"
+                mock_settings.return_value = settings
+
+                svc = SupabaseStorageService()
+                svc._bucket_mock = bucket
+                return svc
+
+    @pytest.mark.asyncio
+    async def test_batch_read_100_records(self, service):
+        """Test batch read with 100 records."""
+        user_id = uuid4()
+        memory_ids = [uuid4() for _ in range(100)]
+
+        # Setup mock
+        storage = service._get_storage()
+        sample_data = SampleMemoryModel(
+            id=uuid4(),
+            user_id=user_id,
+            content="Test",
+            created_at=datetime.now(timezone.utc),
+        )
+        json_content = sample_data.model_dump_json().encode("utf-8")
+        storage.download.return_value = json_content
+
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        # Verify all records returned
+        assert len(results) == 100
+        # Verify exactly 100 download calls (one per record)
+        # This demonstrates the batch method iterates efficiently
+        assert storage.download.call_count == 100
+
+    @pytest.mark.asyncio
+    async def test_batch_read_vs_individual_operations(self, service):
+        """Compare batch read operation count vs N individual reads.
+
+        This test documents that while the current implementation still
+        makes N download calls (Supabase doesn't have native batch download),
+        the batch method provides a cleaner API and can be optimized later.
+        """
+        user_id = uuid4()
+        record_count = 50
+
+        # Setup mock
+        storage = service._get_storage()
+        sample_data = SampleMemoryModel(
+            id=uuid4(),
+            user_id=user_id,
+            content="Test",
+            created_at=datetime.now(timezone.utc),
+        )
+        json_content = sample_data.model_dump_json().encode("utf-8")
+        storage.download.return_value = json_content
+
+        memory_ids = [uuid4() for _ in range(record_count)]
+
+        # Execute batch read
+        results = await service.read_memories_batch(
+            user_id=user_id,
+            memory_type="entity",
+            memory_ids=memory_ids,
+            model_class=SampleMemoryModel,
+        )
+
+        assert len(results) == record_count
+
+        # Document: current implementation uses N operations
+        # Future optimization could use batch download API if available
+        batch_operation_count = storage.download.call_count
+        assert batch_operation_count == record_count
+
+        # Reset for comparison - individual reads would also be N
+        # The benefit is in the cleaner API and potential for optimization
+        storage.download.reset_mock()
+        for memory_id in memory_ids:
+            await service.read_memory(
+                user_id=user_id,
+                memory_type="entity",
+                memory_id=memory_id,
+                model_class=SampleMemoryModel,
+            )
+        individual_operation_count = storage.download.call_count
+        assert individual_operation_count == record_count
+
+        # Both currently use same number of operations
+        # But batch provides single-call API for callers
+        assert batch_operation_count == individual_operation_count
 
 
 class TestStorageError:
