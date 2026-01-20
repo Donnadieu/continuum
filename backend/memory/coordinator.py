@@ -5,9 +5,26 @@ The MemoryCoordinator provides a unified interface for:
 - Read operations with caching
 - Graph rebuilding and synchronization
 - Extraction pipeline orchestration
+
+.. deprecated::
+    MemoryCoordinator is deprecated and will be removed in a future release.
+    Use MemoryService instead for all memory operations. MemoryService provides
+    the same functionality with a cleaner interface.
+
+    Migration example:
+        # Before (deprecated)
+        from backend.memory.coordinator import get_memory_coordinator
+        coordinator = get_memory_coordinator(graph=neo4j)
+        count = await coordinator.rebuild_graph(user_id)
+
+        # After (recommended)
+        from backend.memory.service import get_memory_service
+        memory_service = get_memory_service(graph=neo4j)
+        count = await memory_service.rebuild_graph(user_id)
 """
 
 import logging
+import warnings
 from typing import Any, Dict, List, Optional, Type, TypeVar
 from uuid import UUID
 
@@ -23,6 +40,11 @@ T = TypeVar("T", bound=CanonicalRecord)
 
 class MemoryCoordinator:
     """Centralized orchestration layer for memory operations.
+
+    .. deprecated::
+        This class is deprecated. Use MemoryService instead for all
+        memory operations. MemoryService provides the same functionality
+        with a cleaner, more focused interface.
 
     Coordinates writes across Storage + Neo4j, handles read operations,
     manages graph rebuilding, and orchestrates extraction pipelines.
@@ -46,6 +68,13 @@ class MemoryCoordinator:
             graph: Optional Neo4j service for graph operations
             llm: Optional LLM provider for extraction and embedding
         """
+        warnings.warn(
+            "MemoryCoordinator is deprecated and will be removed in a future release. "
+            "Use MemoryService instead for all memory operations. "
+            "See backend/memory/service.py for the recommended interface.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self.storage = storage
         self.graph = graph
         self.llm = llm
@@ -530,6 +559,9 @@ def get_memory_coordinator(
 ) -> MemoryCoordinator:
     """Factory function to get Memory Coordinator with defaults.
 
+    .. deprecated::
+        This function is deprecated. Use get_memory_service() instead.
+
     Args:
         storage: Optional storage service (uses default if not provided)
         graph: Optional Neo4j service
@@ -538,6 +570,12 @@ def get_memory_coordinator(
     Returns:
         Configured MemoryCoordinator instance
     """
+    warnings.warn(
+        "get_memory_coordinator() is deprecated. "
+        "Use get_memory_service() from backend.memory.service instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     if storage is None:
         from backend.storage.interface import get_storage_service
         storage = get_storage_service()

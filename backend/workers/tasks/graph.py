@@ -29,14 +29,14 @@ def register_graph_tasks() -> None:
             Result with record count
         """
         from backend.graph.service import Neo4jService
-        from backend.memory.coordinator import get_memory_coordinator
+        from backend.memory.service import get_memory_service
 
         neo4j = Neo4jService()
         try:
             await neo4j.connect()
 
-            coordinator = get_memory_coordinator(graph=neo4j)
-            count = await coordinator.rebuild_graph(UUID(user_id))
+            memory_service = get_memory_service(graph=neo4j)
+            count = await memory_service.rebuild_graph(UUID(user_id))
 
             return {"user_id": user_id, "records_indexed": count}
 
