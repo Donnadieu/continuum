@@ -18,7 +18,7 @@ export function useFacts(filters?: { search?: string; category?: string }) {
 export function useDeleteFact() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (id: string) => {
       return api.facts.delete(id);
     },
     onSuccess: () => {
