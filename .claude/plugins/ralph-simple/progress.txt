@@ -1,0 +1,31 @@
+# Ralph Progress Log
+Started: Tue Jan 20 14:14:15 UTC 2026
+---
+
+## Codebase Patterns
+- Git history rewrite operations require host machine access (not sandbox)
+- SSH operations to GitHub fail in sandbox: "Host key verification failed"
+- GPG signing requires host machine TTY and key access
+- GPG signing in sandbox fails: use `--no-gpg-sign` flag for commits
+- Frontend typecheck: `npm run check` (uses tsc)
+- Backend typecheck: `uv run mypy backend` (requires uv to be installed)
+
+---
+
+## 2026-01-20T14:18:58Z - US-002 Document and Test Rollback Procedure
+- What was implemented:
+  - Created comprehensive rollback documentation at `.claude/plans/git-history-rewrite-rollback.md`
+  - Documented exact commands for full rollback, local-only rollback, and filter-branch recovery
+  - Tested rollback procedure on temporary branch `test-rollback-temp`
+  - Verified `git reset --hard backup-before-rewrite` restores to expected commit
+  - Documented test results with detailed table of pass/fail status
+- Files changed:
+  - `.claude/plans/git-history-rewrite-rollback.md` (new)
+  - `.claude/plugins/ralph-simple/prd.json` (created)
+  - `.claude/plugins/ralph-simple/progress.txt` (created)
+- **Learnings for future iterations:**
+  - Rollback can be tested locally without remote access
+  - `git reset --hard` successfully moves HEAD to backup point
+  - Branch cleanup works as expected with `git branch -D`
+  - Remote operations (push/fetch) remain blocked in sandbox
+---
