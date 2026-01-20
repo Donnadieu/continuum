@@ -25,12 +25,12 @@ export interface Source {
 
 // Fact types (extracted knowledge)
 export interface Fact {
-  id: number;
+  id: string;  // UUID
   userId: string;
   content: string;
   category?: 'person' | 'company' | 'project' | 'preference' | null;
   confidence: number;
-  sourceId?: number | null;
+  sourceId?: string | null;  // UUID
   createdAt: string;
 }
 

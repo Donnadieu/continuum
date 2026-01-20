@@ -86,7 +86,7 @@ export const factsApi = {
     apiRequest<import('@/types').FactWithSource[]>(
       `/facts${search ? `?search=${encodeURIComponent(search)}` : ''}`
     ),
-  delete: (id: number) =>
+  delete: (id: string) =>
     apiRequest<void>(`/facts/${id}`, { method: 'DELETE' }),
 };
 

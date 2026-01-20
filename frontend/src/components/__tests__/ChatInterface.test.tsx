@@ -52,12 +52,12 @@ function createWrapper() {
 
 const mockCitations: FactWithSource[] = [
   {
-    id: 1,
+    id: "fact-uuid-1",
     userId: "user-1",
     content: "Test fact content",
     category: "person",
     confidence: 0.95,
-    sourceId: 1,
+    sourceId: "source-uuid-1",
     createdAt: "2024-01-10T10:00:00Z",
     source: {
       id: 1,
@@ -68,12 +68,12 @@ const mockCitations: FactWithSource[] = [
     },
   },
   {
-    id: 2,
+    id: "fact-uuid-2",
     userId: "user-1",
     content: "Another fact",
     category: "project",
     confidence: 0.88,
-    sourceId: 2,
+    sourceId: "source-uuid-2",
     createdAt: "2024-01-08T14:30:00Z",
     source: {
       id: 2,

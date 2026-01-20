@@ -8,6 +8,7 @@ For now, this returns an empty list until the new implementation is complete.
 """
 
 from typing import Annotated, Optional, List
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, Query
@@ -24,7 +25,7 @@ class FactResponse(BaseModel):
     """Response model for a fact."""
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: str  # UUID as string for JSON serialization
     content: str
     category: Optional[str] = None
     confidence: float
@@ -57,7 +58,7 @@ async def list_facts(
 
 @router.delete("/{fact_id}")
 async def delete_fact(
-    fact_id: int,
+    fact_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     """
