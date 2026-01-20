@@ -350,11 +350,12 @@ class RetrievalOrchestrator:
         if not self.graph or not self.graph.is_connected:
             return []
 
-        # Case-insensitive name search
+        # Case-insensitive name search across Entity and PersonRecord nodes
         cypher = """
-        MATCH (e:Entity {user_id: $user_id})
-        WHERE toLower(e.canonical_name) CONTAINS toLower($name)
-           OR toLower(e.name) CONTAINS toLower($name)
+        MATCH (e {user_id: $user_id})
+        WHERE (e:Entity OR e:PersonRecord)
+          AND (toLower(e.canonical_name) CONTAINS toLower($name)
+               OR toLower(e.name) CONTAINS toLower($name))
         OPTIONAL MATCH (e)-[:PARTICIPATED_IN]->(ep:Episode)
         WITH e, collect(DISTINCT ep {.id, .summary, .occurred_at})[0..5] as episodes
         RETURN e {.*, episodes: episodes} as entity
@@ -402,11 +403,13 @@ class RetrievalOrchestrator:
         if not entities or not self.graph or not self.graph.is_connected:
             return []
 
-        # Query for relationships involving any of the named entities
+        # Query for relationships involving any of the named entities (Entity or PersonRecord)
         cypher = """
-        MATCH (e1:Entity {user_id: $user_id})-[r]->(e2:Entity {user_id: $user_id})
-        WHERE (toLower(e1.canonical_name) IN $names OR toLower(e1.name) IN $names)
-           OR (toLower(e2.canonical_name) IN $names OR toLower(e2.name) IN $names)
+        MATCH (e1 {user_id: $user_id})-[r]->(e2 {user_id: $user_id})
+        WHERE (e1:Entity OR e1:PersonRecord)
+          AND (e2:Entity OR e2:PersonRecord)
+          AND ((toLower(e1.canonical_name) IN $names OR toLower(e1.name) IN $names)
+               OR (toLower(e2.canonical_name) IN $names OR toLower(e2.name) IN $names))
         RETURN e1.canonical_name as from_name,
                type(r) as relationship_type,
                r as relationship,
@@ -459,12 +462,13 @@ class RetrievalOrchestrator:
         if not self.graph or not self.graph.is_connected:
             return []
 
-        # Query for episodes involving named entities
+        # Query for episodes involving named entities (Entity or PersonRecord)
         if entities:
             cypher = """
-            MATCH (e:Entity {user_id: $user_id})-[:PARTICIPATED_IN]->(ep:Episode)
-            WHERE toLower(e.canonical_name) IN $names
-               OR toLower(e.name) IN $names
+            MATCH (e {user_id: $user_id})-[:PARTICIPATED_IN]->(ep:Episode)
+            WHERE (e:Entity OR e:PersonRecord)
+              AND (toLower(e.canonical_name) IN $names
+                   OR toLower(e.name) IN $names)
             RETURN ep {.*} as episode
             ORDER BY ep.occurred_at DESC
             LIMIT 10
