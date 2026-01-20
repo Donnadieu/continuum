@@ -568,6 +568,7 @@ class MemoryService:
     async def rebuild_index(
         self,
         user_id: UUID,
+        memory_types: list[str] | None = None,
     ) -> int:
         """Rebuild Neo4j index from Storage.
 
@@ -576,6 +577,9 @@ class MemoryService:
 
         Args:
             user_id: Owner user ID
+            memory_types: Optional list of memory types to rebuild.
+                         If None, rebuilds all types (person, episode,
+                         relationship, evidence).
 
         Returns:
             Number of records indexed. Returns 0 with warning if
@@ -585,54 +589,87 @@ class MemoryService:
             logger.warning("Neo4j not available for index rebuild")
             return 0
 
+        # Default memory types to rebuild
+        if memory_types is None:
+            memory_types = [
+                MEMORY_TYPE_PERSON,
+                MEMORY_TYPE_EPISODE,
+                MEMORY_TYPE_RELATIONSHIP,
+                MEMORY_TYPE_EVIDENCE,
+            ]
+
         count = 0
 
-        # Index all persons
-        persons = await self.list_persons(user_id)
-        for person in persons:
-            await self._index_person_in_graph(user_id, person)
-            count += 1
+        # Index persons if requested
+        if MEMORY_TYPE_PERSON in memory_types:
+            persons = await self.list_persons(user_id)
+            for person in persons:
+                await self._index_person_in_graph(user_id, person)
+                count += 1
 
-        # Index all episodes
-        episodes = await self.list_episodes(user_id)
-        for episode in episodes:
-            await self._index_episode_in_graph(user_id, episode)
-            count += 1
+        # Index episodes if requested
+        if MEMORY_TYPE_EPISODE in memory_types:
+            episodes = await self.list_episodes(user_id)
+            for episode in episodes:
+                await self._index_episode_in_graph(user_id, episode)
+                count += 1
 
-        # Index all relationships
-        relationship_ids = await self.storage.list_memories(
-            user_id=user_id,
-            memory_type=MEMORY_TYPE_RELATIONSHIP,
-        )
-        for rel_id in relationship_ids:
-            relationship = await self.storage.read_memory(
+        # Index relationships if requested
+        if MEMORY_TYPE_RELATIONSHIP in memory_types:
+            relationship_ids = await self.storage.list_memories(
                 user_id=user_id,
                 memory_type=MEMORY_TYPE_RELATIONSHIP,
-                memory_id=rel_id,
-                model_class=RelationshipRecord,
             )
-            if relationship:
-                await self._index_relationship_in_graph(user_id, relationship)
-                count += 1
+            for rel_id in relationship_ids:
+                relationship = await self.storage.read_memory(
+                    user_id=user_id,
+                    memory_type=MEMORY_TYPE_RELATIONSHIP,
+                    memory_id=rel_id,
+                    model_class=RelationshipRecord,
+                )
+                if relationship:
+                    await self._index_relationship_in_graph(user_id, relationship)
+                    count += 1
 
-        # Index all evidence
-        evidence_ids = await self.storage.list_memories(
-            user_id=user_id,
-            memory_type=MEMORY_TYPE_EVIDENCE,
-        )
-        for ev_id in evidence_ids:
-            evidence = await self.storage.read_memory(
+        # Index evidence if requested
+        if MEMORY_TYPE_EVIDENCE in memory_types:
+            evidence_ids = await self.storage.list_memories(
                 user_id=user_id,
                 memory_type=MEMORY_TYPE_EVIDENCE,
-                memory_id=ev_id,
-                model_class=EvidenceRecord,
             )
-            if evidence:
-                await self._index_evidence_in_graph(user_id, evidence)
-                count += 1
+            for ev_id in evidence_ids:
+                evidence = await self.storage.read_memory(
+                    user_id=user_id,
+                    memory_type=MEMORY_TYPE_EVIDENCE,
+                    memory_id=ev_id,
+                    model_class=EvidenceRecord,
+                )
+                if evidence:
+                    await self._index_evidence_in_graph(user_id, evidence)
+                    count += 1
 
         logger.info(f"Rebuilt index for user {user_id}: {count} records")
         return count
+
+    # Alias for backward compatibility with MemoryCoordinator interface
+    async def rebuild_graph(
+        self,
+        user_id: UUID,
+        memory_types: list[str] | None = None,
+    ) -> int:
+        """Rebuild Neo4j graph index from Storage.
+
+        This is an alias for rebuild_index() for backward compatibility
+        with code migrating from MemoryCoordinator.
+
+        Args:
+            user_id: Owner user ID
+            memory_types: Optional list of memory types to rebuild.
+
+        Returns:
+            Number of records indexed.
+        """
+        return await self.rebuild_index(user_id, memory_types)
 
     # =========================================================================
     # Private Helpers
