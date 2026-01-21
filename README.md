@@ -106,11 +106,18 @@ continuum/
 ├── supabase/
 │   └── migrations/         # SQL migrations for Supabase
 └── tests/                  # Python test suite
+    ├── api/v1/             # API v1 endpoint tests
+    ├── extractors/         # Entity extractor tests
+    ├── integrations/       # External integration tests
+    ├── query/              # Query/retrieval module tests
     ├── test_api/           # API endpoint tests
     ├── test_agents/        # Agent tests
+    ├── test_core/          # Core domain logic tests
     ├── test_db/            # Database tests
-    ├── integration/        # Integration tests
-    └── unit/               # Unit tests
+    ├── test_graph/         # Neo4j graph service tests
+    ├── test_memory/        # Memory service tests
+    ├── test_services/      # Business logic service tests
+    └── test_storage/       # Storage layer tests
 ```
 
 ## API Endpoints
