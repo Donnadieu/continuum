@@ -127,6 +127,7 @@ POST   /api/v1/evidence/verifications           # Verify evidence claim
 ### Chat
 ```
 POST   /api/v1/chat                              # Send chat message with RAG
+POST   /api/v1/chat/stream                       # Stream response token by token (NDJSON)
 GET    /api/v1/chat/conversations                # List conversations
 GET    /api/v1/chat/conversations/{id}           # Get conversation
 DELETE /api/v1/chat/conversations/{id}           # Delete conversation
@@ -136,12 +137,15 @@ DELETE /api/v1/chat/conversations/{id}           # Delete conversation
 ```
 GET    /api/v1/onboarding/status       # Get onboarding status
 POST   /api/v1/onboarding/completions  # Mark onboarding complete
+GET    /api/v1/onboarding/chat/start   # Start onboarding chat, get greeting
+POST   /api/v1/onboarding/chat         # Send message in onboarding chat
 ```
 
 ### Sync
 ```
-POST   /api/v1/sync         # Trigger manual sync (request body: {scope: "all"} or {source_types: [...]})
-GET    /api/v1/sync/status  # Get sync status
+POST   /api/v1/sync           # Trigger manual sync (request body: {scope: "all"} or {source_types: [...]})
+GET    /api/v1/sync/status    # Get sync status for all sources
+GET    /api/v1/sync/progress  # Get sync progress for onboarding UI polling
 ```
 
 ### Prompts (Progressive Capture)
@@ -154,6 +158,29 @@ GET    /api/v1/prompts/{id}                 # Get specific prompt
 POST   /api/v1/prompts/{id}/respond         # Submit answer to prompt
 POST   /api/v1/prompts/{id}/skip            # Skip prompt for later
 POST   /api/v1/prompts/{id}/dismiss         # Permanently dismiss prompt
+```
+
+### Memory Dashboard
+```
+GET    /api/v1/memory/stats                 # Get dashboard statistics (counts)
+GET    /api/v1/memory/people                # List people with search/pagination
+GET    /api/v1/memory/people/{id}           # Get person details with episodes
+PUT    /api/v1/memory/people/{id}/verify    # Verify and correct person info
+GET    /api/v1/memory/episodes              # List episodes with type filter
+```
+
+### Facts
+```
+GET    /api/v1/facts                        # List facts (stub, returns empty)
+DELETE /api/v1/facts/{id}                   # Delete fact by ID (stub)
+```
+
+### Export
+```
+GET    /api/v1/export/summary               # Get counts of exportable records
+GET    /api/v1/export/full                  # Stream full canonical data export (JSON)
+GET    /api/v1/export/memories/{type}       # Export records by memory type
+GET    /api/v1/export/raw                   # Stream raw synced data export (JSON)
 ```
 
 ## Key Patterns
