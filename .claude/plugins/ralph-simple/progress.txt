@@ -9,6 +9,7 @@ Started: Wed Jan 21 14:24:50 UTC 2026
 - Run Claude sessions from bash: `claude --dangerously-skip-permissions -p "prompt"`
 - For bash orchestration state: use Python one-liners for JSON manipulation
 - In bash with `set -e`: avoid `((var++))` when var could be 0; use `var=$((var + 1))` instead
+- For bash plugin testing: create assert functions (assert_equals, assert_file_exists, assert_json_valid) and use TMP_DIR isolation
 
 ---
 
@@ -361,4 +362,28 @@ Started: Wed Jan 21 14:24:50 UTC 2026
   - Always backup corrupted state before deleting (user may want to manually inspect)
   - Resume logic has 3 key decisions: retry (running/failed), remediate (needs_remediation), or advance (completed)
   - Python one-liners are good for JSON validation since bash has no native JSON support
+---
+
+## 2026-01-21T15:14:28Z - US-017
+- What was implemented:
+  - Created `tests/run-tests.sh` - comprehensive test runner with 62 tests across 8 suites
+  - Test suites: plugin-structure, state-management, cli-flags, phase-prompts, resume, prerequisites, skip-flags, remediation-loop
+  - Created `tests/fixtures/sample-input.md` - sample feature request for testing
+  - Created `tests/fixtures/sample-prd.json` - example PRD format fixture
+  - Updated `AGENTS.md` with testing documentation section
+  - Updated `README.md` with testing instructions and coverage details
+  - All 62 tests pass
+- Files changed:
+  - .claude/plugins/ralph-advanced/tests/run-tests.sh (new, ~700 lines)
+  - .claude/plugins/ralph-advanced/tests/fixtures/sample-input.md (new)
+  - .claude/plugins/ralph-advanced/tests/fixtures/sample-prd.json (new)
+  - .claude/plugins/ralph-advanced/AGENTS.md (updated with testing section)
+  - .claude/plugins/ralph-advanced/README.md (updated with testing section)
+  - .claude/plugins/ralph-simple/prd.json (updated US-017 passes: true)
+- **Learnings for future iterations:**
+  - Bash test frameworks are lightweight: use assert functions + exit codes
+  - Test isolation via TMP_DIR prevents test state from affecting other tests
+  - For bash-heavy plugins, test: CLI args, state management, file existence, JSON validity
+  - Python one-liners work well for JSON field assertions in bash tests
+  - Test count and pass/fail reporting provides clear feedback
 ---
