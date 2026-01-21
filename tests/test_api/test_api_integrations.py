@@ -58,6 +58,8 @@ class TestIntegrationEndpoints:
                 last_sync_at=datetime.now(timezone.utc),
                 credentials_encrypted=b"encrypted_credentials",
                 created_at=datetime.now(timezone.utc),
+                extraction_status="completed",
+                items_extracted=10,
             ),
             DataSource(
                 id=uuid4(),
@@ -66,6 +68,8 @@ class TestIntegrationEndpoints:
                 sync_status="pending",
                 credentials_encrypted=b"encrypted_credentials",
                 created_at=datetime.now(timezone.utc),
+                extraction_status="pending",
+                items_extracted=0,
             ),
         ]
 
@@ -167,7 +171,7 @@ class TestIntegrationEndpoints:
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.generate_auth_url.return_value = (
                     "https://accounts.google.com/oauth?...",
@@ -196,7 +200,7 @@ class TestIntegrationEndpoints:
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.generate_auth_url.return_value = (
                     "https://accounts.google.com/oauth?...",
@@ -241,7 +245,7 @@ class TestIntegrationEndpoints:
 
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.return_value = (
                     {"user_id": str(mock_user.id), "services": ["gmail"]},
@@ -257,7 +261,7 @@ class TestIntegrationEndpoints:
                     mock_repo.create_data_source = AsyncMock(return_value=MagicMock())
                     MockRepo.return_value = mock_repo
 
-                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                    with patch("backend.api.v1.integrations_google.trigger_background_sync") as mock_sync:
                         mock_sync.return_value = None  # async function
 
                         response = client.get(
@@ -288,7 +292,7 @@ class TestIntegrationEndpoints:
 
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.return_value = (
                     {"user_id": str(mock_user.id), "services": ["gmail"]},
@@ -304,7 +308,7 @@ class TestIntegrationEndpoints:
                     mock_repo.update_credentials = AsyncMock()
                     MockRepo.return_value = mock_repo
 
-                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                    with patch("backend.api.v1.integrations_google.trigger_background_sync") as mock_sync:
                         mock_sync.return_value = None
 
                         response = client.get(
@@ -325,7 +329,7 @@ class TestIntegrationEndpoints:
 
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 # Test with multiple services
                 auth_service.exchange_code.return_value = (
@@ -342,7 +346,7 @@ class TestIntegrationEndpoints:
                     mock_repo.create_data_source = AsyncMock(return_value=MagicMock())
                     MockRepo.return_value = mock_repo
 
-                    with patch("backend.api.v1.integrations.trigger_background_sync") as mock_sync:
+                    with patch("backend.api.v1.integrations_google.trigger_background_sync") as mock_sync:
                         mock_sync.return_value = None
 
                         response = client.get(
@@ -371,7 +375,7 @@ class TestIntegrationEndpoints:
 
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.side_effect = ValueError("Invalid state")
                 auth_service.get_callback_redirect_url.return_value = "http://app.com/error"
@@ -394,7 +398,7 @@ class TestIntegrationEndpoints:
 
         app.dependency_overrides[get_settings] = lambda: mock_settings
         try:
-            with patch("backend.api.v1.integrations.get_google_auth_service") as mock_auth:
+            with patch("backend.api.v1.integrations_google.get_google_auth_service") as mock_auth:
                 auth_service = MagicMock()
                 auth_service.exchange_code.side_effect = Exception("Exchange failed")
                 auth_service.get_callback_redirect_url.return_value = "http://app.com/error"
