@@ -169,7 +169,7 @@ async def list_integrations(
 @router.post("/sync-all", response_model=SyncAllResponse)
 async def trigger_sync_all(
     current_user: Annotated[User, Depends(get_current_user)],
-    session: Annotated[AsyncSession, Depends(get_db_session)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
     force: bool = Query(default=False, description="Force sync even if one appears to be running"),
 ) -> SyncAllResponse:
     """
@@ -178,7 +178,7 @@ async def trigger_sync_all(
     This will fetch new data from all integrations since the last sync.
     Useful for manual full refresh or initial data population.
     """
-    from sqlalchemy import select, func
+    from backend.db.repositories import DataSourceRepository
     from backend.services.background_sync import is_sync_running_for_user, cancel_sync_for_user
 
     # Check if sync is already running
@@ -193,12 +193,9 @@ async def trigger_sync_all(
                 detail="A sync is already running for this user. Add ?force=true to override.",
             )
 
-    # Count user's data sources
-    count_query = select(func.count(DataSource.id)).where(
-        DataSource.user_id == current_user.id
-    )
-    result = await session.execute(count_query)
-    source_count = result.scalar() or 0
+    # Count user's data sources using repository
+    repo = DataSourceRepository(db)
+    source_count = await repo.count(current_user.id)
 
     if source_count == 0:
         raise HTTPException(
@@ -225,24 +222,21 @@ async def trigger_sync_all(
 async def trigger_sync(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    session: Annotated[AsyncSession, Depends(get_db_session)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncStatusResponse:
     """
     Trigger a sync for a specific data source.
 
     This will fetch new data from the integration since the last sync.
     """
-    from sqlalchemy import select
+    from backend.db.repositories import DataSourceRepository
     from backend.core.enums import SyncStatus
     from backend.services.background_sync import is_sync_running_for_user
 
+    repo = DataSourceRepository(db)
+
     # 1. Verify user owns this data source
-    query = select(DataSource).where(
-        DataSource.id == source_id,
-        DataSource.user_id == current_user.id,
-    )
-    result = await session.execute(query)
-    data_source = result.scalar_one_or_none()
+    data_source = await repo.get_by_id_for_user(source_id, current_user.id)
 
     if not data_source:
         raise HTTPException(
@@ -294,19 +288,15 @@ async def trigger_sync(
 async def get_sync_status(
     source_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    session: Annotated[AsyncSession, Depends(get_db_session)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncStatusResponse:
     """
     Get the sync status for a specific data source.
     """
-    from sqlalchemy import select
+    from backend.db.repositories import DataSourceRepository
 
-    query = select(DataSource).where(
-        DataSource.id == source_id,
-        DataSource.user_id == current_user.id,
-    )
-    result = await session.execute(query)
-    data_source = result.scalar_one_or_none()
+    repo = DataSourceRepository(db)
+    data_source = await repo.get_by_id_for_user(source_id, current_user.id)
 
     if not data_source:
         raise HTTPException(

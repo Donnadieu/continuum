@@ -152,3 +152,56 @@ class ConversationRepository(BaseRepository[Conversation]):
         await self.session.delete(conversation)
         await self.session.flush()
         return True
+
+    async def get_latest_by_type(
+        self,
+        user_id: UUID,
+        conversation_type: str,
+    ) -> Optional[Conversation]:
+        """Get the most recent conversation of a specific type for a user.
+
+        Args:
+            user_id: The user's UUID
+            conversation_type: Type of conversation (e.g., 'onboarding', 'general')
+
+        Returns:
+            The most recent Conversation of that type if found, None otherwise
+        """
+        result = await self.session.execute(
+            select(Conversation)
+            .options(selectinload(Conversation.messages))
+            .where(
+                Conversation.user_id == user_id,
+                Conversation.conversation_type == conversation_type,
+            )
+            .order_by(Conversation.created_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_id_and_type_for_user(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        conversation_type: str,
+    ) -> Optional[Conversation]:
+        """Get a conversation by ID and type for a specific user.
+
+        Args:
+            conversation_id: The conversation's UUID
+            user_id: The user's UUID
+            conversation_type: Expected type of conversation
+
+        Returns:
+            The Conversation with messages if found, None otherwise
+        """
+        result = await self.session.execute(
+            select(Conversation)
+            .options(selectinload(Conversation.messages))
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+                Conversation.conversation_type == conversation_type,
+            )
+        )
+        return result.scalar_one_or_none()

@@ -226,3 +226,25 @@ class DataSourceRepository(BaseRepository[DataSource]):
             .limit(1)
         )
         return result.scalar_one_or_none() is not None
+
+    async def get_by_id_for_user(
+        self,
+        source_id: UUID,
+        user_id: UUID,
+    ) -> Optional[DataSource]:
+        """Get a data source by ID for a specific user.
+
+        Args:
+            source_id: The data source's UUID
+            user_id: The user's UUID
+
+        Returns:
+            The DataSource if found and belongs to user, None otherwise
+        """
+        result = await self.session.execute(
+            select(DataSource).where(
+                DataSource.id == source_id,
+                DataSource.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
