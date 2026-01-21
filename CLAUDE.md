@@ -244,19 +244,108 @@ async def get_user(user_id: UUID) -> User:
 
 ## Environment Variables
 
-### Backend (.env)
+All settings are loaded from environment variables via `backend/config/settings.py` using Pydantic Settings.
 
+### Application Settings
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `APP_NAME` | `Continuum` | Application name |
+| `APP_ENV` | `development` | Environment: `development` or `production` |
+| `DEBUG` | `true` | Enable debug mode |
+| `LOG_LEVEL` | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `ENABLE_BACKGROUND_WORKERS` | `true` | Enable background task workers and scheduler |
+
+### Server Settings
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HOST` | `0.0.0.0` | Server bind address |
+| `PORT` | `80` | Server port (80 for production, commonly 8000 for dev) |
+
+### Supabase Configuration
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `SUPABASE_URL` | Yes | Supabase project URL (e.g., `https://xxx.supabase.co`) |
+| `SUPABASE_ANON_KEY` | Yes | Supabase anonymous key for client access |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Supabase service role key for server operations |
+| `DATABASE_URL` | Yes | PostgreSQL connection URL: `postgresql+asyncpg://user:pass@host:5432/db` |
+
+### LLM Provider Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LLM_PROVIDER` | `openai` | LLM provider: `openai` or `ollama` |
+
+#### OpenAI Settings (when LLM_PROVIDER=openai)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OPENAI_API_KEY` | - | OpenAI API key (required when using OpenAI) |
+| `OPENAI_MODEL` | `gpt-4-turbo-preview` | Model for chat completions |
+| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Model for embeddings |
+
+#### Ollama Settings (when LLM_PROVIDER=ollama)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama server URL |
+| `OLLAMA_MODEL` | `llama3` | Model for chat completions |
+| `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Model for embeddings |
+
+### Google OAuth Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GOOGLE_CLIENT_ID` | - | Google OAuth client ID |
+| `GOOGLE_CLIENT_SECRET` | - | Google OAuth client secret |
+| `GOOGLE_REDIRECT_URI` | `http://localhost:8000/api/v1/integrations/google/callback` | OAuth callback URL |
+
+### Security Settings
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `ENCRYPTION_KEY` | **Yes** | Fernet encryption key for OAuth tokens. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `JWT_SECRET` | No | JWT secret (Supabase handles JWT validation) |
+| `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
+
+### CORS Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CORS_ORIGINS` | `["http://localhost:5000", "http://localhost:8000"]` | Allowed origins for development |
+| `CORS_ORIGINS_PRODUCTION` | `[]` | **Required for production**: Explicit CORS origins (no wildcards) |
+
+Note: For Replit development, add wildcard patterns via CORS_ORIGINS:
 ```
-DATABASE_URL=postgresql+asyncpg://...
-SUPABASE_URL=https://xxx.supabase.co
-SUPABASE_SERVICE_KEY=...
-OPENAI_API_KEY=sk-...
-NEO4J_URI=bolt://localhost:7687      # Optional: for graph queries
-NEO4J_USER=neo4j                     # Optional: Neo4j auth
-NEO4J_PASSWORD=...                   # Optional: Neo4j auth
+CORS_ORIGINS=["http://localhost:5000", "https://*.replit.dev", "https://*.repl.co"]
 ```
 
-### Frontend (frontend/.env)
+### Storage Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `STORAGE_PROVIDER` | `supabase` | Storage provider: `supabase` or `s3` |
+| `STORAGE_BUCKET` | `canonical` | Bucket name for canonical JSON files |
+
+### Neo4j Graph Database (Optional)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NEO4J_URI` | - | Neo4j connection URI: `bolt://` or `neo4j+s://` |
+| `NEO4J_USERNAME` | `neo4j` | Neo4j database username |
+| `NEO4J_PASSWORD` | - | Neo4j database password |
+
+Neo4j is optional. The application gracefully degrades when Neo4j is unavailable, returning empty results for graph queries.
+
+### Frontend URL
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FRONTEND_URL` | `http://localhost:5000` | Frontend application URL for redirects |
+
+### Frontend (.env in frontend/)
 
 ```
 VITE_SUPABASE_URL=https://xxx.supabase.co

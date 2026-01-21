@@ -626,8 +626,8 @@
         "Typecheck passes"
       ],
       "priority": 35,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Changed person_id parameter from str to UUID in memory_people.py and memory_people_verify.py. UUID is internally converted to URN format via create_urn(). Frontend API client not affected as it doesn't use these endpoints yet. Updated tests to use UUID format."
     },
     {
       "id": "US-036",
@@ -646,8 +646,8 @@
         "Typecheck passes"
       ],
       "priority": 36,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Created 6 test files with 133 total tests covering all onboarding components. Tests verify rendering, user interactions, state changes, loading states, error handling, and prop callbacks. Added scrollIntoView mock for jsdom. All tests pass with npm run test. TypeScript types verified with npm run check. Build passes."
     },
     {
       "id": "US-037",
@@ -666,8 +666,8 @@
         "Typecheck passes"
       ],
       "priority": 37,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Created 6 test files with 196 total tests covering all source components. Tests verify modal visibility, form inputs, service selection, loading states, error handling, sync status badges, disconnect flows, and prop callbacks. All tests pass with npm run test. TypeScript types verified."
     },
     {
       "id": "US-038",
@@ -682,8 +682,8 @@
         "Typecheck passes"
       ],
       "priority": 38,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Created 2 test files with 75 total tests covering all prompt components. Tests verify rendering, user interactions, state changes, loading states, API mutations, and collapsible behavior. All tests pass with npm run test. TypeScript types verified with npm run check. Build passes."
     },
     {
       "id": "US-039",
@@ -703,8 +703,8 @@
         "Typecheck passes"
       ],
       "priority": 39,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Created 8 test files with 195 total tests covering all page components. Tests verify page rendering, user interactions, API integration mocks, state management, accessibility, and navigation. Also added not-found.test.tsx for the 404 page. All tests pass with npm run test. TypeScript types verified with npm run check."
     },
     {
       "id": "US-040",
@@ -719,8 +719,8 @@
         "Typecheck passes"
       ],
       "priority": 40,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Updated README.md test directory structure to include: api/v1/, extractors/, integrations/, query/, test_api/, test_agents/, test_core/, test_db/, test_graph/, test_memory/, test_services/, test_storage/. Removed non-existent integration/ and unit/ directories."
     },
     {
       "id": "US-041",
@@ -734,8 +734,8 @@
         "Typecheck passes"
       ],
       "priority": 41,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Added comprehensive Services section to CLAUDE.md under Architecture Modules. Documents BackgroundSync, ConfidenceScoringService, PromptQueueService, and sync/ module with SyncWorker. Includes Sync Flow diagram showing data source to memory pipeline."
     },
     {
       "id": "US-042",
@@ -750,8 +750,8 @@
         "Typecheck passes"
       ],
       "priority": 42,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Added comprehensive Workers section to CLAUDE.md documenting: base.py (TaskStatus, Task, TaskRegistry, BackgroundWorker), scheduler.py (ScheduledTask, DeferredTask, TaskScheduler), and tasks/ (sync, cleanup, graph). Includes worker lifecycle diagram and task registration pattern example."
     },
     {
       "id": "US-043",
