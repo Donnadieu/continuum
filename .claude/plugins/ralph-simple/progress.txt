@@ -7,6 +7,7 @@ Started: Tue Jan 20 07:25:39 UTC 2026
 - Use `git check-ignore -v <file>` to verify gitignore rules are working
 - Frontend TypeScript check: Use `npm run check` (not `npm run typecheck`)
 - mypy is not installed - skip mypy checks in acceptance criteria
+- API endpoints should use repositories, never direct SQLAlchemy select()/execute() - repositories encapsulate all data access
 
 ---
 
@@ -246,4 +247,48 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Use composition (has-a) rather than inheritance for splitting modules
   - All resulting files under 400 lines: person (383), person_llm (222), fact (257), fact_llm (235), fact_graph (182), coordinator (302), coordinator_extraction (133), coordinator_graph (196), sync (291), sync_google (165), sync_extraction (147), service (256), setup (205), query_ops (366)
   - Re-export constants (like PERSON_EXTRACTION_PROMPT, FACT_EXTRACTION_PROMPT) for backward compatibility
+---
+
+## 2026-01-21T02:33:47Z - US-013
+- What was implemented: Created ConversationRepository and MessageRepository, refactored chat.py to use repositories
+- Files changed:
+  - backend/db/repositories/conversation.py (137 lines): New ConversationRepository class
+    - get_by_id_for_user(): Get conversation by ID for specific user
+    - get_with_messages(): Get conversation with messages eagerly loaded
+    - list_by_user(): Paginated conversation list
+    - count_by_user(): Total conversation count for user
+    - create_conversation(): Create new conversation
+    - delete_conversation(): Delete conversation with user ownership check
+  - backend/db/repositories/message.py (107 lines): New MessageRepository class
+    - get_by_conversation(): Get all messages for a conversation
+    - create_message(): Create message with role, content, evidence/entity IDs
+    - create_user_message(): Helper for user messages
+    - create_assistant_message(): Helper for assistant messages
+    - update_conversation_timestamp(): Update conversation's updated_at
+  - backend/api/v1/chat.py: Refactored to use repositories
+    - Added dependency injection for ConversationRepository and MessageRepository
+    - Removed all direct SQLAlchemy select()/execute() calls
+    - All 5 endpoints now use repository methods
+  - backend/db/repositories/__init__.py: Added exports for new repositories
+- **Learnings for future iterations:**
+  - Follow existing repository patterns: extend BaseRepository, pass session to constructor
+  - Use get_db_session dependency to create repositories at request time
+  - Keep db dependency for commit() - repositories use flush() for atomic operations
+  - stream_message endpoint needs special handling: capture conversation_id before generator
+  - Only import AsyncSession from SQLAlchemy (for type hints), no query building in API layer
+---
+
+## 2026-01-21T02:39:51Z - US-014
+- What was implemented: Fixed all API layer direct DB access by migrating to repository pattern
+- Files changed:
+  - backend/db/repositories/data_source_repository.py: Added get_by_id_for_user() method
+  - backend/db/repositories/conversation.py: Added get_latest_by_type() and get_by_id_and_type_for_user() methods
+  - backend/api/v1/integrations.py: Migrated trigger_sync_all(), trigger_sync(), get_sync_status() to use DataSourceRepository
+  - backend/api/v1/onboarding.py: Migrated start_onboarding_chat(), send_onboarding_chat_message() to use ConversationRepository and MessageRepository
+- **Learnings for future iterations:**
+  - API layer should only use AsyncSession for type hints, never for query building
+  - When migrating direct queries to repositories, check for user ownership patterns - create get_by_id_for_user() methods
+  - Repository methods should load relationships via selectinload() when the caller needs them (e.g., conversation.messages)
+  - Pre-existing test failures in test_endpoints.py (3 failed expecting 501) are outdated tests expecting "not implemented" for now-implemented endpoints
+  - Pre-existing db_session fixture errors (3 errors) in chat tests are infrastructure issues on main branch
 ---
