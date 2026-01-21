@@ -370,3 +370,95 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - When removing an endpoint, update documentation and frontend API client together
   - Some test files had pre-existing issues with pagination keys not matching new camelCase format
 ---
+
+## 2026-01-21T03:09:45Z - US-019
+- What was implemented: Standardized list response formats for evidence and relationship endpoints
+- Files changed:
+  - backend/api/v1/schemas/entities.py: Added RelationshipListResponse schema
+  - backend/api/v1/schemas/evidence.py: Added EvidenceListResponse schema, imported PaginationMetadata
+  - backend/api/v1/evidence.py: Refactored /artifact/{artifact_id} to return EvidenceListResponse with pagination
+  - backend/api/v1/entities.py: Refactored /{entity_id}/evidence and /{entity_id}/relationships to return wrapped responses with pagination
+  - frontend/src/types/index.ts: Added EvidenceListResponse, RelationshipListResponse, updated EvidenceLink and Relationship interfaces
+  - frontend/src/lib/api.ts: Updated entitiesApi.getEvidence, added entitiesApi.getRelationships, added evidenceApi
+  - tests/test_api/test_api_entities.py: Updated tests to expect wrapped response format
+  - tests/test_api/test_api_evidence.py: Updated tests to expect wrapped response format
+- **Learnings for future iterations:**
+  - All list endpoints now consistently return { items: [...], pagination: {...} } format
+  - PaginationMetadata uses camelCase aliases in JSON (pageSize, totalPages, hasMore) per Pydantic config
+  - Tests checking for bare arrays must be updated to check for data["items"] instead
+  - Frontend API client methods should accept page/pageSize parameters for all list endpoints
+  - Adding new response schemas (EvidenceListResponse, RelationshipListResponse) is cleaner than using Generic types
+---
+
+## 2026-01-21T03:15:39Z - US-020
+- What was implemented: Added comprehensive tests for S3 Storage Provider and implemented full boto3 integration
+- Files changed:
+  - backend/storage/s3.py: Fully implemented S3StorageService with boto3 (was stub, now ~520 lines)
+    - write_memory(), read_memory(), list_memories(), delete_memory()
+    - read_memories_batch(), write_raw_data(), write_event_log()
+    - export_user_data(), delete_by_source(), _list_all_files()
+    - Constructor supports dependency injection for testing
+  - tests/test_storage/test_s3_storage.py (new file, 48 tests): Comprehensive test coverage
+    - TestS3StorageService: 41 tests covering all methods and error scenarios
+    - TestS3StorageServiceInit: 3 tests for initialization
+    - TestJsonSerializer: 3 tests for datetime/UUID serialization
+    - TestBatchReadPerformance: 2 performance tests
+  - tests/test_storage/__init__.py: Updated docstring
+- **Learnings for future iterations:**
+  - S3StorageService uses constructor injection for client and bucket to enable testing without boto3
+  - boto3 is an optional dependency - only imported when creating real S3 client (not when injecting mock)
+  - S3 error handling uses string pattern matching for "NoSuchKey", "not found", "404" to return None instead of raising
+  - Use get_paginator("list_objects_v2") for paginated listing operations
+  - Mock S3 responses need MockS3Body class with read() method to simulate streaming body
+  - Tests created in tests/test_storage/ directory alongside test_supabase_storage.py (84 total storage tests pass)
+---
+
+## 2026-01-21T03:18:03Z - US-021
+- What was implemented: Added comprehensive tests for Facts API endpoint
+- Files changed:
+  - tests/test_api/test_api_facts.py (new file, 14 tests): Complete test coverage for facts endpoint
+    - TestFactsEndpoints: 12 tests for GET /facts and DELETE /facts/{id}
+    - TestFactsSchemas: 2 tests for schema validation
+    - Tests cover: list with/without search, category filter, pagination, authentication, delete operations
+- **Learnings for future iterations:**
+  - Facts API is a stub implementation returning empty list and success messages
+  - Follow test_api_evidence.py pattern for API testing: create_mock_user(), create_auth_error(), dependency overrides
+  - Use FastAPI dependency_overrides pattern for mocking authentication
+  - Clear dependency_overrides in finally blocks to avoid test pollution
+  - Test pagination bounds validation (422 for page < 1 or page_size > max)
+---
+
+## 2026-01-21T03:19:56Z - US-022
+- What was implemented: Documented extractors/ module in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Added comprehensive Extractors section under Architecture Modules
+    - Documented PersonExtractor, EventExtractor, FactExtractor, RelationshipExtractor
+    - Explained extraction pipeline flow (sync → raw data → extraction → memory records)
+    - Listed key methods (extract_from_raw, process_for_user)
+    - Referenced backend/extractors/AGENTS.md for detailed guidance
+- **Learnings for future iterations:**
+  - Extractors follow a consistent pattern: main class delegates LLM work to *LLMExtractor helper class
+  - Graph operations are separated into *GraphOps classes (relationship_graph.py, fact_graph.py)
+  - EventExtractor has special handling: structured extraction for calendar, LLM for emails
+  - All extractors use lazy initialization via @property for services
+  - CLAUDE.md Architecture Modules section is the right place for module documentation
+---
+
+## 2026-01-21T03:21:34Z - US-023
+- What was implemented: Documented query/ module (RAG system) in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Added comprehensive Query/Retrieval section under Architecture Modules
+    - Documented RetrievalOrchestrator as main orchestrator for query processing
+    - Documented QueryAnalyzer for understanding user query intent
+    - Documented EvidenceRetriever for fetching evidence from Neo4j
+    - Documented graph_queries.py pure functions for Cypher queries
+    - Documented ResponseGenerator for generating evidence-backed responses
+    - Explained RAG flow: Query → Analysis → Evidence Retrieval → Response Generation
+    - Listed key data classes: Citation, QueryResult
+- **Learnings for future iterations:**
+  - Query module uses lazy initialization for all dependencies via @property
+  - EvidenceRetriever uses 5 strategies: entity lookup, relationship queries, episode queries, semantic knowledge, and vector search fallback
+  - graph_queries.py contains pure functions that take Neo4jService as parameter - easy to test
+  - ResponseGenerator calculates confidence from average of evidence confidence scores
+  - CLAUDE.md already had a "RAG with Citations" pattern but this documents the implementation details
+---

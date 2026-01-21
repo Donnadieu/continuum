@@ -403,6 +403,64 @@ Path patterns:
 
 Factory function `get_storage_service()` returns configured provider.
 
+### Query/Retrieval (`backend/query/`)
+
+RAG (Retrieval-Augmented Generation) system for evidence-backed query responses:
+
+- **RetrievalOrchestrator** (`retriever.py`)
+  - Main orchestrator for query processing
+  - Coordinates query analysis, evidence retrieval, and response generation
+  - Uses lazy initialization for all dependencies (LLM, Neo4j, Storage, MemoryService)
+  - Provides specialized queries: `who_is()`, `how_do_i_know()`
+  - Returns `QueryResult` with answer, citations, entities, and confidence
+
+- **QueryAnalyzer** (`analysis.py`)
+  - Uses LLM to understand user query intent
+  - Extracts: query_type, entities, relationships, time_context
+  - Determines if semantic search is needed
+  - Query types: who_is, what_is, when, where, how, relationship, event, general
+
+- **EvidenceRetriever** (`evidence.py`)
+  - Retrieves relevant evidence from Neo4j knowledge graph
+  - Multiple retrieval strategies:
+    - Entity lookups by name
+    - Relationship queries between entities
+    - Episode/event queries with time filtering
+    - Semantic knowledge (claim) queries
+    - Vector semantic search fallback via MemoryService
+  - Deduplicates evidence by source_id
+
+- **Graph Queries** (`graph_queries.py`)
+  - Pure functions for Neo4j Cypher queries
+  - `lookup_entity_by_name()` - Case-insensitive entity search
+  - `query_relationships()` - Find relationships involving entities
+  - `query_episodes()` - Get events related to entities
+  - `query_semantic_knowledge()` - Query claims and facts
+
+- **ResponseGenerator** (`response.py`)
+  - Generates evidence-backed responses using LLM
+  - Formats evidence for LLM context
+  - Builds `Citation` objects from evidence
+  - Calculates confidence from evidence scores
+
+#### RAG Flow: Query to Response
+
+```
+1. User sends query via chat endpoint
+2. QueryAnalyzer extracts intent (query_type, entities, relationships)
+3. EvidenceRetriever fetches evidence using multiple strategies:
+   - Entity lookups for mentioned names
+   - Relationship queries for "how do I know" type questions
+   - Episode queries for "when" type questions
+   - Semantic search for general queries
+4. ResponseGenerator formats evidence and generates response with LLM
+5. Returns QueryResult with answer, citations, and confidence
+```
+
+Key data classes:
+- `Citation` - Source reference with type, ID, excerpt, confidence
+- `QueryResult` - Complete response with answer, citations, entities, confidence
+
 ## Testing
 
 ### Backend Tests
