@@ -4,7 +4,8 @@ FastAPI REST endpoints for all Continuum functionality.
 
 ## Quick Reference
 
-- **Primary files**: `chat.py`, `entities.py`, `integrations.py`, `sync.py`, `memory.py`, `export.py`
+- **Primary files**: `chat.py`, `entities.py`, `integrations.py`, `sync.py`, `memory.py` (facade), `export.py`
+- **Memory modules**: `memory_stats.py`, `memory_people.py`, `memory_people_verify.py`, `memory_episodes.py`, `memory_helpers.py`
 - **Depends on**: `db/`, `services/`, `query/`, `core/`, `schemas/`
 - **Used by**: Frontend, external clients
 - **Test location**: `tests/test_api/`, `tests/api/v1/`
@@ -69,6 +70,7 @@ async def list_items(
 - NEVER accept `user_id` from request body - always use `current_user.id`
 - Test with `authenticated_client` fixture, not `client`
 - Memory endpoints use canonical storage, not database
+- Memory module is split into sub-modules - share dependencies via `memory_helpers.py` to ensure test mocking works
 - Rate limiting is disabled in tests via `disable_rate_limiting` fixture
 
 ## Related
