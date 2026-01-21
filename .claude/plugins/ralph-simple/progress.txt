@@ -738,3 +738,137 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Pre-existing N818 lint warning for OAuthReauthRequired is acceptable - renaming would be a breaking change
   - Pre-existing db_session fixture errors in test_endpoints.py are infrastructure issues, not related to this change
 ---
+
+## 2026-01-21T04:20:50Z - US-035
+- What was implemented: Standardized path parameter types for memory people endpoints
+- Files changed:
+  - backend/api/v1/memory_people.py: Changed person_id from str to UUID, added create_urn import, convert UUID to URN internally
+  - backend/api/v1/memory_people_verify.py: Same changes - UUID path param with internal URN conversion
+  - tests/test_api/test_api_memory.py: Updated person_id fixtures to return UUID strings, updated mock data to use URN format internally
+- **Learnings for future iterations:**
+  - This codebase uses URN format internally (e.g., `urn:continuum:person:user_id:record_id`) but API should accept UUIDs
+  - Use `create_urn("person", user_id, str(person_id))` to convert UUID path params to URN format for storage lookups
+  - Follow the entities.py pattern for UUID path parameters - that module already uses UUID with internal URN conversion
+  - Tests need to: pass UUID in URL path, but mock responses with URN format in the data
+  - Frontend doesn't use these endpoints yet (dashboard still uses hardcoded data), so no frontend changes needed
+  - Pre-existing test failures for pagination (expect old limit/offset format) and not-implemented endpoints are unrelated to this change
+---
+
+## 2026-01-21T04:28:00Z - US-036
+- What was implemented: Added comprehensive frontend tests for all 6 onboarding components
+- Files changed:
+  - frontend/src/components/onboarding/__tests__/ProgressIndicator.test.tsx (15 tests): Tests for step rendering, current step highlighting, completed steps with checkmarks, connector line states, edge cases (single step, empty array)
+  - frontend/src/components/onboarding/__tests__/GoogleSourceCard.test.tsx (22 tests): Tests for collapsed/expanded state, service selection, connect button behavior, connecting state, visual indicators (checkmark, chevron rotation)
+  - frontend/src/components/onboarding/__tests__/LinkedInSourceCard.test.tsx (26 tests): Tests for import type toggle (profile/connections), content input, import button behavior, importing state, error display, instructions display
+  - frontend/src/components/onboarding/__tests__/ManualNotesCard.test.tsx (23 tests): Tests for add notes functionality, content input, adding state, error display, suggestion section
+  - frontend/src/components/onboarding/__tests__/OnboardingChat.test.tsx (27 tests): Tests for chat message display, input behavior (Enter, Shift+Enter), loading states, error states, progress tracking, completion state. Mocked useOnboardingChat hook and framer-motion
+  - frontend/src/components/onboarding/__tests__/SyncProgressIndicator.test.tsx (20 tests): Tests for waiting state (no sources), syncing state, complete state, error state, visual styling (spinner colors, checkmarks, warnings)
+- **Learnings for future iterations:**
+  - jsdom doesn't implement scrollIntoView - add `Element.prototype.scrollIntoView = vi.fn()` at top of test file
+  - When mocking hooks that return mutable objects, define explicit TypeScript interface for the mock to avoid type errors
+  - Use `role: "user" | "assistant"` (not `as const`) in mock message arrays to match type definitions
+  - framer-motion mocks need both `motion.div` and `AnimatePresence` for components using animations
+  - Test files follow existing pattern in frontend/src/components/__tests__/ - use vitest, @testing-library/react, userEvent
+  - Component tests should cover: rendering, user interactions, state changes, loading states, error handling, callback invocations
+---
+
+## 2026-01-21T04:39:14Z - US-037
+- What was implemented: Added comprehensive tests for all source components
+- Files changed:
+  - frontend/src/components/sources/__tests__/ConnectedSourcesList.test.tsx (25 tests)
+  - frontend/src/components/sources/__tests__/GoogleServicesModal.test.tsx (31 tests)
+  - frontend/src/components/sources/__tests__/LinkedInImportModal.test.tsx (36 tests)
+  - frontend/src/components/sources/__tests__/ManualNotesModal.test.tsx (33 tests)
+  - frontend/src/components/sources/__tests__/SourceCard.test.tsx (38 tests)
+  - frontend/src/components/sources/__tests__/DisconnectConfirmDialog.test.tsx (33 tests)
+- **Learnings for future iterations:**
+  - Source component modals use hooks from use-onboarding.ts: useGoogleOAuth, useLinkedInImport, useManualNotes
+  - DataSource type has minimal fields: id, sourceType, syncStatus, createdAt, lastSyncAt (no userId, itemsSynced, etc.)
+  - Card component uses class "shadcn-card" - use container.querySelector(".shadcn-card") to find cards
+  - Checkbox checked state: use getAttribute("data-state") === "checked" not the checked property
+  - Modal hooks return error as Error | null - type mock functions with explicit return type annotation
+  - "Coming Soon" text appears twice in SourceCard (badge + button) - use getAllByText for these tests
+  - SyncStatusBadge in SourceCard uses div, not span - check container.innerHTML for color classes
+---
+
+## 2026-01-21T04:45:19Z - US-038
+- What was implemented: Added comprehensive frontend tests for all prompt components
+- Files changed:
+  - frontend/src/components/prompts/__tests__/PromptCard.test.tsx (44 tests): Tests for rendering, option selection, submit/skip/dismiss actions, loading states, prompt type icons/colors, accessibility
+  - frontend/src/components/prompts/__tests__/PromptQueue.test.tsx (31 tests): Tests for loading/error/complete states, stats display, mutations (respond/skip/dismiss), collapsible behavior, refresh functionality
+- **Learnings for future iterations:**
+  - Prompt type has required fields createdAt and updatedAt - include these in createPrompt helpers
+  - ApplyAnswerResponse requires `prompt` field along with success and message
+  - Use `vi.mocked(module)` for type-safe mock casting in Vitest
+  - framer-motion warns about `layout` prop in tests - this is expected behavior, mock motion components to avoid
+  - PromptQueue uses React Query - wrap in QueryClientProvider with `retry: false` and `gcTime: 0` for testing
+  - promptsApi.list takes pageSize parameter (camelCase), not page_size
+---
+
+## 2026-01-21T04:57:02Z - US-039
+- What was implemented: Created comprehensive test suites for all main page components
+- Files changed:
+  - frontend/src/pages/__tests__/memory.test.tsx (new): 23 tests for MemoryPage
+  - frontend/src/pages/__tests__/home.test.tsx (new): 11 tests for HomePage
+  - frontend/src/pages/__tests__/chat.test.tsx (new): 24 tests for ChatPage
+  - frontend/src/pages/__tests__/dashboard.test.tsx (new): 39 tests for DashboardPage
+  - frontend/src/pages/__tests__/landing.test.tsx (new): 38 tests for LandingPage
+  - frontend/src/pages/__tests__/onboarding.test.tsx (new): 22 tests for OnboardingPage
+  - frontend/src/pages/__tests__/sources.test.tsx (new): 31 tests for SourcesPage
+  - frontend/src/pages/__tests__/not-found.test.tsx (new): 7 tests for NotFound
+- **Learnings for future iterations:**
+  - Mock heavy components (SidebarLayout, ChatInterface) to isolate page logic
+  - Use vi.mock() to mock hooks, framer-motion, and routing (wouter)
+  - For tests with multiple elements matching same selector, use getAllBy* and access by index
+  - When mocking useState in vi.mock(), use external useState import or simple state tracking
+  - Form submit buttons need data-testid or specific queries to avoid duplicate match issues
+  - Use `npm run check` for TypeScript validation before committing
+  - Fact category enum values are: "person" | "company" | "project" | "preference" | null
+  - DataSource syncStatus enum values are: "error" | "pending" | "syncing" | "completed"
+---
+
+## 2026-01-21T04:58:47Z - US-040
+- What was implemented: Updated test directory structure in README.md to match actual directory structure
+- Files changed:
+  - README.md: Updated tests/ directory listing to include all actual test directories
+    - Added: api/v1/, extractors/, integrations/, query/, test_core/, test_graph/, test_memory/, test_services/, test_storage/
+    - Removed non-existent directories: integration/, unit/
+- **Learnings for future iterations:**
+  - README.md had outdated test structure listing `integration/` and `unit/` that don't exist
+  - Actual test directories follow two patterns: `test_*` (older convention) and bare names like `extractors/`, `query/` (newer convention)
+  - Use `find tests -type d -maxdepth 2 | sort` to get actual directory structure
+  - The `api/v1/` directory exists alongside `test_api/` - both contain API tests
+---
+
+## 2026-01-21T05:01:47Z - US-041
+- What was implemented: Documented the services module completely in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Added comprehensive Services section under Architecture Modules
+    - BackgroundSync (background_sync.py): Fire-and-forget sync trigger with retry logic and task tracking
+    - ConfidenceScoringService (confidence.py): Facade for progressive capture, delegates to PromptGenerator and AnswerApplicator
+    - PromptQueueService (prompt_queue.py): Prompt lifecycle management with templates for relationship, significance, confirmation, disambiguation, preference
+    - Sync Module (sync/): SyncWorker orchestrator with gmail_sync, calendar_sync, contacts_sync, and models
+    - Added "Sync Flow: Data Source to Memory" diagram showing the complete sync pipeline
+- **Learnings for future iterations:**
+  - Services module has clear separation: background_sync for async triggers, confidence for progressive capture scoring, prompt_queue for prompt lifecycle, sync/ for data synchronization
+  - SyncWorker handles fire-and-forget extraction after successful sync via asyncio.create_task()
+  - ConfidenceScoringService uses facade pattern delegating to PromptGenerator and AnswerApplicator
+  - Pre-existing db_session fixture errors prevent running full test suite locally - use TypeScript check and build as quality gates
+---
+
+## 2026-01-21T05:03:42Z - US-042
+- What was implemented: Documented the workers module completely in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Added comprehensive Workers section under Architecture Modules
+    - Base Infrastructure (base.py): TaskStatus enum, Task dataclass, TaskRegistry, BackgroundWorker class with key methods
+    - Scheduler (scheduler.py): ScheduledTask, DeferredTask, TaskScheduler class with scheduling methods
+    - Task Implementations (tasks/): Sync tasks (all_users, google_full/incremental, gmail/calendar/contacts, process_extraction), Cleanup tasks (expire_prompts, purge_old_events, clean_stale_sessions, vacuum_embeddings), Graph tasks (rebuild_user, index_record, create_relationship, infer_relationships, optimize_indexes)
+    - Worker Lifecycle diagram showing startup to shutdown flow
+    - Task Registration Pattern example with code sample
+- **Learnings for future iterations:**
+  - Workers module uses asyncio for non-blocking task execution with concurrency control
+  - TaskRegistry uses decorator pattern for registering handlers: @task_registry.register("name")
+  - BackgroundWorker provides retry logic (configurable max_retries) and graceful shutdown
+  - TaskScheduler supports both periodic (interval-based) and deferred (one-time delayed) tasks
+  - Task namespacing pattern: "namespace.task_name" (e.g., "sync.gmail", "cleanup.expire_prompts", "graph.rebuild_user")
+---
