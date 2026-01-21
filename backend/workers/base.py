@@ -5,14 +5,14 @@ Supports immediate tasks, scheduled tasks, and deferred tasks.
 """
 
 import asyncio
-import logging
+import structlog
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import UUID, uuid4
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class TaskStatus(str, Enum):
@@ -86,7 +86,7 @@ class TaskRegistry:
         """
         def decorator(func: Callable[..., Awaitable[Any]]) -> Callable:
             self._handlers[name] = func
-            logger.debug(f"Registered task handler: {name}")
+            logger.debug("Registered task handler", name=name)
             return func
 
         if handler is not None:
@@ -149,13 +149,13 @@ class BackgroundWorker:
     async def start(self) -> None:
         """Start the background worker."""
         if self._is_running:
-            logger.warning(f"Worker {self.name} is already running")
+            logger.warning("Worker is already running", worker_name=self.name)
             return
 
         self._is_running = True
         self._semaphore = asyncio.Semaphore(self.max_concurrent)
         self._worker_task = asyncio.create_task(self._run_loop())
-        logger.info(f"Background worker {self.name} started")
+        logger.info("Background worker started", worker_name=self.name)
 
     async def stop(self, timeout: float = 30.0) -> None:
         """Stop the background worker gracefully.
@@ -174,7 +174,7 @@ class BackgroundWorker:
             try:
                 await asyncio.wait_for(asyncio_task, timeout=5.0)
             except (asyncio.CancelledError, asyncio.TimeoutError):
-                logger.warning(f"Task {task_id} cancelled forcefully")
+                logger.warning("Task cancelled forcefully", task_id=task_id)
 
         # Cancel worker loop
         if self._worker_task:
@@ -185,7 +185,7 @@ class BackgroundWorker:
                 pass
 
         self._running_tasks.clear()
-        logger.info(f"Background worker {self.name} stopped")
+        logger.info("Background worker stopped", worker_name=self.name)
 
     async def submit(
         self,
@@ -218,7 +218,7 @@ class BackgroundWorker:
         )
 
         await self._queue.put(task)
-        logger.debug(f"Submitted task {task.id}: {task_name}")
+        logger.debug("Submitted task", task_id=task.id, task_name=task_name)
         return task.id
 
     async def submit_task(self, task: Task) -> str:
@@ -231,7 +231,7 @@ class BackgroundWorker:
             Task ID
         """
         await self._queue.put(task)
-        logger.debug(f"Submitted task {task.id}: {task.name}")
+        logger.debug("Submitted task", task_id=task.id, task_name=task.name)
         return task.id
 
     def get_task_status(self, task_id: str) -> Optional[Task]:
@@ -269,7 +269,7 @@ class BackgroundWorker:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"Worker {self.name} loop error: {e}")
+                logger.error("Worker loop error", worker_name=self.name, error=str(e))
 
     async def _execute_task(self, task: Task) -> None:
         """Execute a single task with retry logic.
@@ -284,12 +284,12 @@ class BackgroundWorker:
             # Execute the task function
             task.result = await task.func(*task.args, **task.kwargs)
             task.status = TaskStatus.COMPLETED
-            logger.info(f"Task {task.id} ({task.name}) completed successfully")
+            logger.info("Task completed successfully", task_id=task.id, task_name=task.name)
 
         except asyncio.CancelledError:
             task.status = TaskStatus.CANCELLED
             task.error = "Task was cancelled"
-            logger.warning(f"Task {task.id} ({task.name}) was cancelled")
+            logger.warning("Task was cancelled", task_id=task.id, task_name=task.name)
             raise
 
         except Exception as e:
@@ -300,14 +300,19 @@ class BackgroundWorker:
                 task.retry_count += 1
                 task.status = TaskStatus.PENDING
                 logger.warning(
-                    f"Task {task.id} ({task.name}) failed, retry {task.retry_count}/{task.max_retries}: {e}"
+                    "Task failed, retrying",
+                    task_id=task.id,
+                    task_name=task.name,
+                    retry_count=task.retry_count,
+                    max_retries=task.max_retries,
+                    error=str(e),
                 )
                 # Re-queue for retry
                 await self._queue.put(task)
                 return
 
             task.status = TaskStatus.FAILED
-            logger.error(f"Task {task.id} ({task.name}) failed permanently: {e}")
+            logger.error("Task failed permanently", task_id=task.id, task_name=task.name, error=str(e))
 
         finally:
             task.completed_at = datetime.now(timezone.utc)

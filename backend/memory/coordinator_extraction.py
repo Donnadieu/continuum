@@ -8,7 +8,7 @@ to separate concerns. This module is deprecated along with MemoryCoordinator.
     and appropriate extractors for extraction pipelines.
 """
 
-import logging
+import structlog
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -16,7 +16,7 @@ from backend.agents.llm_provider import LLMProvider
 from backend.memory.schemas.base import CanonicalRecord
 from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class ExtractionOperations:
@@ -80,7 +80,7 @@ class ExtractionOperations:
 
         # Placeholder for extraction logic
         # In production, this would call extraction agents
-        logger.info(f"Raw data stored for {source_type}/{data_id}, extraction pending")
+        logger.info("Raw data stored, extraction pending", source_type=source_type, data_id=data_id)
 
         return []
 

@@ -3,7 +3,7 @@
 Contains all person-related CRUD operations and Neo4j indexing logic.
 """
 
-import logging
+import structlog
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from backend.graph.service import Neo4jService
     from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Memory type constant for storage paths
 MEMORY_TYPE_PERSON = "person"
@@ -72,7 +72,7 @@ class PersonOperations:
             data=person,
         )
 
-        logger.info(f"Saved person: {person.id}")
+        logger.info("Saved person", person_id=person.id)
 
         if self.graph_available:
             await self._index_person_in_graph(user_id, person)
@@ -186,7 +186,7 @@ class PersonOperations:
             return persons
 
         except Exception as e:
-            logger.warning(f"Neo4j name query failed: {e}, returning empty results")
+            logger.warning("Neo4j name query failed, returning empty results", error=str(e))
             return []
 
     async def _index_person_in_graph(

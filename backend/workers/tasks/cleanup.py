@@ -6,14 +6,14 @@ Handles:
 - Purging old event logs
 """
 
-import logging
+import structlog
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
 from backend.workers.base import task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def register_cleanup_tasks() -> None:
@@ -39,7 +39,7 @@ def register_cleanup_tasks() -> None:
             count = await service.expire_old_prompts(user_uuid)
 
             await session.commit()
-            logger.info(f"Expired {count} prompts")
+            logger.info("Expired prompts", count=count)
             return count
 
     @task_registry.register("cleanup.purge_old_events")
@@ -57,7 +57,7 @@ def register_cleanup_tasks() -> None:
             Number of events purged
         """
         # Placeholder - would need storage support for deletion by date
-        logger.info(f"Purge events older than {days_to_keep} days (not implemented)")
+        logger.info("Purge events (not implemented)", days_to_keep=days_to_keep)
         return 0
 
     @task_registry.register("cleanup.clean_stale_sessions")
@@ -71,7 +71,7 @@ def register_cleanup_tasks() -> None:
             Number of sessions cleaned
         """
         # Placeholder - depends on session management implementation
-        logger.info(f"Clean sessions older than {max_age_hours} hours (not implemented)")
+        logger.info("Clean sessions (not implemented)", max_age_hours=max_age_hours)
         return 0
 
     @task_registry.register("cleanup.vacuum_embeddings")
@@ -104,7 +104,7 @@ def register_cleanup_tasks() -> None:
                     """)
                 )
                 await session.commit()
-                logger.info(f"Removed {orphan_count} orphaned embeddings")
+                logger.info("Removed orphaned embeddings", count=orphan_count)
 
             return orphan_count
 

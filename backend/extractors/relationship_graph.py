@@ -4,13 +4,13 @@ Handles graph queries and edge creation for the relationship extractor.
 Separates graph concerns from LLM extraction logic.
 """
 
-import logging
+import structlog
 from datetime import datetime
 from typing import Any
 
 from backend.graph.service import Neo4jService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class RelationshipGraphOps:
@@ -48,7 +48,7 @@ class RelationshipGraphOps:
             try:
                 await self._graph.connect()
             except Exception as e:
-                logger.warning(f"Failed to connect to Neo4j: {e}")
+                logger.warning("Failed to connect to Neo4j", error=str(e))
                 return False
 
         return self._graph.is_connected
@@ -88,7 +88,7 @@ class RelationshipGraphOps:
                 return results[0].get("person")
             return None
         except Exception as e:
-            logger.error(f"Failed to lookup person node: {e}")
+            logger.error("Failed to lookup person node", error=str(e))
             return None
 
     async def create_knows_edge(
@@ -130,13 +130,11 @@ class RelationshipGraphOps:
                     "updated_at": datetime.utcnow().isoformat(),
                 },
             )
-            logger.debug(
-                f"Created KNOWS edge: {user_entity_id} -> {person_entity_id}"
-            )
+            logger.debug("Created KNOWS edge", from_id=user_entity_id, to_id=person_entity_id)
             return True
 
         except Exception as e:
-            logger.error(f"Failed to create KNOWS edge: {e}")
+            logger.error("Failed to create KNOWS edge", error=str(e))
             return False
 
     async def get_known_people(
@@ -165,7 +163,7 @@ class RelationshipGraphOps:
             results = await self._graph.query(query, {"user_id": user_id})
             return [{"id": r["id"], "name": r["name"]} for r in results]
         except Exception as e:
-            logger.error(f"Failed to get known people: {e}")
+            logger.error("Failed to get known people", error=str(e))
             return []
 
     async def get_user_entity_id(self, user_id: str) -> str | None:
@@ -192,5 +190,5 @@ class RelationshipGraphOps:
                 return results[0].get("id")
             return None
         except Exception as e:
-            logger.error(f"Failed to get user entity: {e}")
+            logger.error("Failed to get user entity", error=str(e))
             return None

@@ -9,7 +9,7 @@ Uses MemoryService as the primary interface for storing PersonRecords,
 which handles both Storage writes and Neo4j indexing automatically.
 """
 
-import logging
+import structlog
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -27,7 +27,7 @@ from backend.memory.schemas.person import PersonRecord
 from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Re-export for backward compatibility
 __all__ = ["PersonExtractor", "ExtractionError", "PERSON_EXTRACTION_PROMPT"]
@@ -140,11 +140,11 @@ class PersonExtractor:
 
             # Parse JSON response
             people = self._llm_extractor.parse_llm_response(response)
-            logger.info(f"Extracted {len(people)} people from raw artifact for user {user_id}")
+            logger.info("Extracted people from raw artifact", count=len(people), user_id=user_id)
             return people
 
         except Exception as e:
-            logger.error(f"LLM extraction failed for user {user_id}: {e}")
+            logger.error("LLM extraction failed", user_id=user_id, error=str(e))
             return []
 
     async def _create_person_with_provenance(
@@ -277,7 +277,7 @@ class PersonExtractor:
         # we have another way to discover them. For now, this is a
         # placeholder that processes a single item when called with raw_data.
 
-        logger.info(f"Processing pending raw files for user {user_id}, type: {data_type}")
+        logger.info("Processing pending raw files", user_id=user_id, data_type=data_type)
 
         # In a full implementation, we would:
         # 1. List raw files from storage
@@ -357,7 +357,7 @@ class PersonExtractor:
                 # Save evidence via MemoryService
                 evidence: EvidenceRecord = records["evidence"]
                 await self.memory_service.save_evidence(user_uuid, evidence)
-                logger.info(f"Saved evidence {evidence.id} to Storage")
+                logger.info("Saved evidence to Storage", evidence_id=evidence.id)
 
                 # Write claim record directly to storage (MemoryService doesn't handle claims)
                 claim: ClaimRecord = records["claim"]
@@ -367,17 +367,17 @@ class PersonExtractor:
                     memory_id=UUID(claim.id.split(":")[-1]),
                     data=claim,
                 )
-                logger.info(f"Saved claim {claim.id} to Storage")
+                logger.info("Saved claim to Storage", claim_id=claim.id)
 
                 # Save person via MemoryService (handles both Storage and Neo4j)
                 person: PersonRecord = records["person"]
                 await self.memory_service.save_person(user_uuid, person)
-                logger.info(f"Saved PersonRecord {person.canonical_name} to Storage via MemoryService")
+                logger.info("Saved PersonRecord to Storage via MemoryService", person_name=person.canonical_name)
 
                 results.append(records)
 
             except Exception as e:
-                logger.error(f"Failed to store person records: {e}")
+                logger.error("Failed to store person records", error=str(e))
                 continue
 
         return results

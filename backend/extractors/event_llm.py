@@ -5,7 +5,7 @@ for extracting events from unstructured content like emails and notes.
 """
 
 import json
-import logging
+import structlog
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -19,7 +19,7 @@ from backend.memory.schemas.episode import (
     Significance,
 )
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Maximum content length for LLM extraction to avoid token limits
 MAX_CONTENT_LENGTH = 8000
@@ -150,7 +150,7 @@ class EventLLMExtractor:
             return episodes
 
         except Exception as e:
-            logger.error(f"LLM extraction failed: {e}")
+            logger.error("LLM extraction failed", error=str(e))
             if raise_on_error:
                 raise ExtractionError(f"LLM extraction failed: {e}") from e
             return []
@@ -188,7 +188,7 @@ class EventLLMExtractor:
                         occurred_at_str.replace("Z", "+00:00")
                     )
                 except ValueError:
-                    logger.warning(f"Could not parse occurred_at: {occurred_at_str}")
+                    logger.warning("Could not parse occurred_at", value=occurred_at_str)
 
             # Parse location type
             location_type_str = llm_output.get("location_type", "unknown").lower()
@@ -227,7 +227,7 @@ class EventLLMExtractor:
             )
 
         except Exception as e:
-            logger.error(f"Failed to create episode from LLM output: {e}")
+            logger.error("Failed to create episode from LLM output", error=str(e))
             return None
 
     def _build_content_string(
@@ -305,7 +305,7 @@ class EventLLMExtractor:
             except json.JSONDecodeError:
                 pass
 
-        logger.warning(f"Could not parse LLM response as JSON: {response[:200]}")
+        logger.warning("Could not parse LLM response as JSON", response_preview=response[:200])
         return []
 
     def _parse_event_type(self, type_str: str) -> EventType:

@@ -6,12 +6,12 @@ Handles background sync for Google data sources:
 - Contacts
 """
 
-import logging
+import structlog
 from uuid import UUID
 
 from backend.workers.base import task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def register_google_sync_tasks() -> None:
@@ -40,7 +40,7 @@ def register_google_sync_tasks() -> None:
             )
 
             await session.commit()
-            logger.info(f"Full Google sync completed for user {user_id}: {result}")
+            logger.info("Full Google sync completed", user_id=user_id, result=result)
             return result
 
     @task_registry.register("sync.google_incremental")
@@ -66,7 +66,7 @@ def register_google_sync_tasks() -> None:
             )
 
             await session.commit()
-            logger.info(f"Incremental Google sync completed for user {user_id}: {result}")
+            logger.info("Incremental Google sync completed", user_id=user_id, result=result)
             return result
 
     @task_registry.register("sync.gmail")
@@ -98,7 +98,7 @@ def register_google_sync_tasks() -> None:
             )
 
             await session.commit()
-            logger.info(f"Gmail sync completed for user {user_id}: {result}")
+            logger.info("Gmail sync completed", user_id=user_id, result=result)
             return result
 
     @task_registry.register("sync.calendar")
@@ -133,7 +133,7 @@ def register_google_sync_tasks() -> None:
             )
 
             await session.commit()
-            logger.info(f"Calendar sync completed for user {user_id}: {result}")
+            logger.info("Calendar sync completed", user_id=user_id, result=result)
             return result
 
     @task_registry.register("sync.contacts")
@@ -159,7 +159,7 @@ def register_google_sync_tasks() -> None:
             )
 
             await session.commit()
-            logger.info(f"Contacts sync completed for user {user_id}: {result}")
+            logger.info("Contacts sync completed", user_id=user_id, result=result)
             return result
 
     logger.debug("Google sync tasks registered")

@@ -9,13 +9,13 @@ Provides async Neo4j driver connection and methods for:
 - Rebuilding indexes from canonical storage
 """
 
-import logging
+import structlog
 from typing import Any, Dict, List, Optional
 
 from backend.graph.setup import Neo4jConnection, Neo4jIndexSetup
 from backend.graph.query_ops import Neo4jQueryOperations, Neo4jIndexOperations
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class Neo4jService:

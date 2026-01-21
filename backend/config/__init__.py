@@ -3,7 +3,7 @@
 Provides application settings and configuration loading utilities.
 """
 
-import logging
+import structlog
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -13,7 +13,7 @@ import yaml
 # Re-export Settings and get_settings for backward compatibility
 from backend.config.settings import Settings, get_settings
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Path to the extraction registry YAML file
 EXTRACTION_REGISTRY_PATH = Path(__file__).parent / "extraction_registry.yaml"
@@ -52,7 +52,7 @@ def load_extraction_registry() -> dict[str, Any]:
         logger.warning("Extraction registry is empty")
         return {}
 
-    logger.debug(f"Loaded extraction registry with {len(registry)} source types")
+    logger.debug("Loaded extraction registry", source_types=len(registry))
     return registry
 
 
@@ -76,7 +76,7 @@ def get_extractors_for_source(source_type: str) -> list[str]:
     source_config = registry.get(source_type, {})
 
     if not source_config:
-        logger.warning(f"No extractors configured for source type: {source_type}")
+        logger.warning("No extractors configured for source type", source_type=source_type)
         return []
 
     extractors: list[str] = source_config.get("extractors", [])

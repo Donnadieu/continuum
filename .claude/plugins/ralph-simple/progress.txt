@@ -462,3 +462,63 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - ResponseGenerator calculates confidence from average of evidence confidence scores
   - CLAUDE.md already had a "RAG with Citations" pattern but this documents the implementation details
 ---
+
+## 2026-01-21T03:23:37Z - US-024
+- What was implemented: Documented all undocumented API endpoints in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Added documentation for 16+ previously undocumented endpoints
+    - POST /chat/stream - Streaming chat response endpoint
+    - GET /onboarding/chat/start - Start onboarding chat
+    - POST /onboarding/chat - Send onboarding chat message
+    - GET /sync/progress - Sync progress for UI polling
+    - GET /memory/stats - Dashboard statistics
+    - GET /memory/people - List people with pagination
+    - GET /memory/people/{id} - Person details
+    - PUT /memory/people/{id}/verify - Verify person info
+    - GET /memory/episodes - List episodes
+    - GET /facts - List facts (stub)
+    - DELETE /facts/{id} - Delete fact (stub)
+    - GET /export/summary - Export summary counts
+    - GET /export/full - Full data export streaming
+    - GET /export/memories/{type} - Export by memory type
+    - GET /export/raw - Raw data export streaming
+- **Learnings for future iterations:**
+  - Note: POST /integrations/sync-all was removed in US-018 and replaced by POST /sync with {scope: "all"}
+  - API documentation should be organized by functional area (Chat, Memory, Sync, Export)
+  - Mark stub endpoints clearly (e.g., "stub, returns empty") so developers know implementation status
+  - Streaming endpoints should note the response format (NDJSON, JSON stream)
+---
+
+## 2026-01-21T03:25:01Z - US-025
+- What was implemented: Fixed outdated frontend auth reference in requirements.md
+- Files changed:
+  - frontend/requirements.md: Removed Replit Auth reference, documented Supabase Auth
+    - Added Authentication section with full auth flow explanation
+    - Documented three-step flow: Supabase JS Client -> JWT Tokens -> Backend Verification
+    - Listed key auth-related source files (use-auth.ts, api.ts, auth-utils.ts)
+- **Learnings for future iterations:**
+  - Frontend uses `@supabase/supabase-js` for authentication with signInWithPassword, signUp, signInWithOAuth
+  - JWT tokens are automatically managed by Supabase client with refresh handling
+  - Backend validates JWTs using Supabase service key (see backend/api/v1/auth.py)
+  - Session state is persisted in browser storage by Supabase client
+---
+
+## 2026-01-21T03:28:37Z - US-026
+- What was implemented: Fixed bare exception handling across multiple files
+- Files changed:
+  - backend/extractors/fact_llm.py: Changed `except Exception:` to `except (TypeError, ValueError)` for JSON serialization
+  - backend/integrations/google/gmail.py: Changed two bare exceptions:
+    - `_parse_email_date`: Now catches `(ValueError, TypeError)` for date parsing
+    - `_decode_body`: Now catches `(ValueError, UnicodeDecodeError, TypeError)` for body decoding
+  - backend/storage/supabase.py: Improved exception handling in 5 locations:
+    - `delete_memory`: Better not-found error detection
+    - `export_user_data`: Better download error handling
+    - `_list_all_files_recursive`: Graceful handling of listing errors
+    - `delete_by_source`: Specific exceptions for JSON decoding and encoding errors
+- **Learnings for future iterations:**
+  - Line numbers in acceptance criteria may be outdated after code splits (US-012 changed fact.py locations)
+  - JSON serialization can fail with TypeError (for non-serializable types) and ValueError (for invalid data)
+  - Base64 decoding can fail with ValueError (invalid padding) or binascii.Error
+  - Supabase Storage errors manifest as generic exceptions with "not found" or "404" in the message string
+  - When fixing bare exceptions, also add context to log messages for debugging
+---

@@ -4,7 +4,7 @@ This module serves as a facade for confidence scoring operations,
 delegating to specialized modules for prompt generation and answer application.
 """
 
-import logging
+import structlog
 from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -20,7 +20,7 @@ from backend.services.confidence_prompts import (
 )
 from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Re-export thresholds for backward compatibility
 __all__ = [

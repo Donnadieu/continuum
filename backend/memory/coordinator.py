@@ -23,7 +23,7 @@ The MemoryCoordinator provides a unified interface for:
         count = await memory_service.rebuild_graph(user_id)
 """
 
-import logging
+import structlog
 import warnings
 from typing import Any, Dict, List, Optional, Type, TypeVar
 from uuid import UUID
@@ -35,7 +35,7 @@ from backend.memory.coordinator_graph import GraphSyncOperations
 from backend.memory.schemas.base import CanonicalRecord, extract_id_from_urn
 from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 T = TypeVar("T", bound=CanonicalRecord)
 
@@ -118,7 +118,7 @@ class MemoryCoordinator:
             data=record,
         )
 
-        logger.info(f"Created memory record: {record.id} at {path}")
+        logger.info("Created memory record", record_id=record.id, path=path)
 
         if sync_to_graph and self._graph_ops.is_available:
             await self._graph_ops.sync_record_to_graph(user_id, record)
@@ -149,7 +149,7 @@ class MemoryCoordinator:
         )
 
         if deleted:
-            logger.info(f"Deleted memory record: {memory_type}/{memory_id}")
+            logger.info("Deleted memory record", memory_type=memory_type, memory_id=str(memory_id))
             if remove_from_graph and self._graph_ops.is_available:
                 urn = f"urn:continuum:{memory_type}:{user_id}:{memory_id}"
                 await self._graph_ops.remove_from_graph(str(user_id), urn)

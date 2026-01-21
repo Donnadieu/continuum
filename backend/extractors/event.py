@@ -5,7 +5,7 @@ time-based data sources. Uses structured extraction for calendar data
 and delegates to EventLLMExtractor for unstructured content like emails.
 """
 
-import logging
+import structlog
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
@@ -26,7 +26,7 @@ from backend.memory.schemas.episode import (
 )
 from backend.storage.interface import StorageService, get_storage_service
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Re-export for backward compatibility
 __all__ = ["EventExtractor", "ExtractionError", "EVENT_EXTRACTION_PROMPT"]
@@ -166,14 +166,14 @@ class EventExtractor:
             try:
                 return datetime.fromisoformat(date_time_str.replace("Z", "+00:00"))
             except ValueError:
-                logger.warning(f"Could not parse dateTime: {date_time_str}")
+                logger.warning("Could not parse dateTime", value=date_time_str)
 
         date_str = time_obj.get("date")
         if date_str:
             try:
                 return datetime.fromisoformat(date_str)
             except ValueError:
-                logger.warning(f"Could not parse date: {date_str}")
+                logger.warning("Could not parse date", value=date_str)
 
         return None
 
@@ -192,9 +192,9 @@ class EventExtractor:
             for file_id in file_ids:
                 try:
                     path = f"users/{user_id}/raw/calendar/{file_id}.json"
-                    logger.info(f"Processing calendar file: {path}")
+                    logger.info("Processing calendar file", path=path)
                 except Exception as e:
-                    logger.error(f"Failed to process calendar file {file_id}: {e}")
+                    logger.error("Failed to process calendar file", file_id=file_id, error=str(e))
         return all_episodes
 
     async def create_participant_edges(
@@ -236,9 +236,9 @@ class EventExtractor:
                         "created_at": datetime.utcnow().isoformat(),
                     },
                 )
-                logger.debug(f"Created PARTICIPATED_IN edge: {person_id} -> {episode.id}")
+                logger.debug("Created PARTICIPATED_IN edge", from_id=person_id, to_id=episode.id)
             except Exception as e:
-                logger.error(f"Failed to create edge for {name}: {e}")
+                logger.error("Failed to create edge", participant_name=name, error=str(e))
 
     def _determine_location_type(self, event: Dict[str, Any]) -> LocationType:
         """Determine if event location is physical or virtual."""

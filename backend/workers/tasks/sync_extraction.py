@@ -5,7 +5,7 @@ Handles extraction of entities from raw artifacts after sync:
 - Relationship extraction
 """
 
-import logging
+import structlog
 from typing import Any
 
 from backend.extractors.person import PersonExtractor
@@ -14,7 +14,7 @@ from backend.memory.service import get_memory_service
 from backend.storage.interface import get_storage_service
 from backend.workers.base import task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def register_extraction_tasks() -> None:
@@ -43,7 +43,7 @@ def register_extraction_tasks() -> None:
         Returns:
             Extraction result with counts for persons and relationships extracted
         """
-        logger.info(f"Processing extraction for {source_type}/{artifact_id}")
+        logger.info("Processing extraction", source_type=source_type, artifact_id=artifact_id)
 
         result: dict[str, Any] = {
             "status": "completed",
@@ -58,8 +58,8 @@ def register_extraction_tasks() -> None:
         if not raw_data:
             result["status"] = "pending"
             logger.info(
-                f"No raw_data provided for extraction {artifact_id}, "
-                "extraction will be processed when data is available"
+                "No raw_data provided for extraction, will be processed later",
+                artifact_id=artifact_id,
             )
             return result
 
@@ -77,7 +77,7 @@ def register_extraction_tasks() -> None:
                 logger.warning("Neo4j not available, extraction will skip graph indexing")
                 graph = None
         except Exception as e:
-            logger.warning(f"Failed to connect to Neo4j: {e}")
+            logger.warning("Failed to connect to Neo4j", error=str(e))
             graph = None
 
         memory_service = get_memory_service(storage=storage, graph=graph)
@@ -103,8 +103,9 @@ def register_extraction_tasks() -> None:
             )
             result["persons_extracted"] = len(person_results)
             logger.info(
-                f"Extracted {len(person_results)} PersonRecords from artifact "
-                f"{artifact_id} to Storage via MemoryService"
+                "Extracted PersonRecords from artifact to Storage via MemoryService",
+                count=len(person_results),
+                artifact_id=artifact_id,
             )
 
             # Extract relationships from the same content
@@ -122,20 +123,23 @@ def register_extraction_tasks() -> None:
                 if rel_errors:
                     result["errors"].extend(rel_errors)
                 logger.info(
-                    f"Extracted {result['relationships_extracted']} RelationshipRecords "
-                    f"from artifact {artifact_id} to Storage via MemoryService"
+                    "Extracted RelationshipRecords from artifact to Storage via MemoryService",
+                    count=result["relationships_extracted"],
+                    artifact_id=artifact_id,
                 )
 
             logger.info(
-                f"Extraction complete for {source_type}/{artifact_id}: "
-                f"persons={result['persons_extracted']}, "
-                f"relationships={result['relationships_extracted']}"
+                "Extraction complete",
+                source_type=source_type,
+                artifact_id=artifact_id,
+                persons=result["persons_extracted"],
+                relationships=result["relationships_extracted"],
             )
 
         except Exception as e:
             result["status"] = "failed"
             result["errors"].append(str(e))
-            logger.error(f"Extraction failed for {artifact_id}: {e}")
+            logger.error("Extraction failed", artifact_id=artifact_id, error=str(e))
 
         finally:
             # Close Neo4j connection

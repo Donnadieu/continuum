@@ -6,7 +6,7 @@ Handles connection management and index creation for Neo4j:
 - Connection lifecycle management
 """
 
-import logging
+import structlog
 from typing import Optional
 
 from neo4j import AsyncGraphDatabase, AsyncDriver, AsyncSession
@@ -14,7 +14,7 @@ from neo4j.exceptions import ServiceUnavailable, AuthError
 
 from backend.config import get_settings
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class Neo4jConnection:
@@ -71,9 +71,9 @@ class Neo4jConnection:
             )
             # Verify connectivity
             await self._driver.verify_connectivity()
-            logger.info(f"Connected to Neo4j at {self._uri}")
+            logger.info("Connected to Neo4j", uri=self._uri)
         except (ServiceUnavailable, AuthError) as e:
-            logger.error(f"Failed to connect to Neo4j: {e}")
+            logger.error("Failed to connect to Neo4j", error=str(e))
             self._driver = None
             raise
 
@@ -164,7 +164,7 @@ class Neo4jIndexSetup:
                     await session.run(query)
                 except Exception as e:
                     # Index might already exist, log and continue
-                    logger.debug(f"Index creation note: {e}")
+                    logger.debug("Index creation note", error=str(e))
 
         logger.info("Neo4j indexes setup complete")
 
@@ -199,7 +199,7 @@ class Neo4jIndexSetup:
         async with await self._connection.get_session() as session:
             try:
                 await session.run(query)
-                logger.info(f"Vector index '{index_name}' created/verified")
+                logger.info("Vector index created/verified", index_name=index_name)
             except Exception as e:
-                logger.error(f"Failed to create vector index: {e}")
+                logger.error("Failed to create vector index", error=str(e))
                 raise
