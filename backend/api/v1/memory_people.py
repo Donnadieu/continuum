@@ -1,0 +1,200 @@
+"""Memory Dashboard People API endpoints.
+
+Provides endpoints for the memory dashboard UI to access:
+- People listing with search and pagination
+- Person details with graph context
+"""
+
+from datetime import datetime
+from typing import Annotated, Optional
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from backend.api.v1.memory_helpers import (
+    PEOPLE_COUNT_QUERY,
+    PEOPLE_COUNT_SEARCH_QUERY,
+    PEOPLE_LIST_QUERY,
+    PEOPLE_LIST_SEARCH_QUERY,
+    PERSON_DETAILS_QUERY,
+    get_neo4j_service,
+    parse_datetime,
+    parse_json_field,
+)
+from backend.api.v1.schemas.memory import (
+    EpisodeSummary,
+    PersonDetail,
+    PersonListResponse,
+    PersonSummary,
+)
+from backend.db.models.user import User
+from backend.dependencies import get_current_user
+from backend.graph.service import Neo4jService
+
+logger = structlog.get_logger()
+router = APIRouter()
+
+
+@router.get("/people", response_model=PersonListResponse)
+async def list_people(
+    current_user: Annotated[User, Depends(get_current_user)],
+    neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
+    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of results"),
+    offset: int = Query(default=0, ge=0, description="Offset for pagination"),
+    search: Optional[str] = Query(default=None, description="Search by name or email"),
+) -> PersonListResponse:
+    """
+    List people in the user's memory with pagination and search.
+
+    Returns a summary of each person including their relationship to the user
+    and last interaction date.
+    """
+    user_id = str(current_user.id)
+
+    try:
+        await neo4j.connect()
+
+        if not neo4j.is_connected:
+            logger.warning("Neo4j not connected, returning empty list")
+            return PersonListResponse(items=[], total=0, limit=limit, offset=offset)
+
+        # Build query parameters
+        params = {"user_id": user_id, "offset": offset, "limit": limit}
+        count_params = {"user_id": user_id}
+
+        if search:
+            search_pattern = f"(?i).*{search}.*"
+            params["search_pattern"] = search_pattern
+            count_params["search_pattern"] = search_pattern
+            query = PEOPLE_LIST_SEARCH_QUERY
+            count_query = PEOPLE_COUNT_SEARCH_QUERY
+        else:
+            query = PEOPLE_LIST_QUERY
+            count_query = PEOPLE_COUNT_QUERY
+
+        # Execute queries
+        results = await neo4j.query(query, params)
+        count_results = await neo4j.query(count_query, count_params)
+        total = count_results[0].get("total", 0) if count_results else 0
+
+        # Build response items
+        items = []
+        for row in results:
+            last_interaction = parse_datetime(row.get("last_interaction"))
+            items.append(
+                PersonSummary(
+                    id=row.get("id", ""),
+                    name=row.get("name", "Unknown"),
+                    email=row.get("email"),
+                    company=row.get("company"),
+                    title=row.get("title"),
+                    relationship_type=row.get("relationship_type"),
+                    last_interaction=last_interaction,
+                    confidence=row.get("confidence", 0.5) or 0.5,
+                )
+            )
+
+        await neo4j.close()
+        return PersonListResponse(items=items, total=total, limit=limit, offset=offset)
+
+    except Exception as e:
+        logger.error("Failed to list people", error=str(e), user_id=user_id)
+        await neo4j.close()
+        return PersonListResponse(items=[], total=0, limit=limit, offset=offset)
+
+
+@router.get("/people/{person_id}", response_model=PersonDetail)
+async def get_person_details(
+    person_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
+) -> PersonDetail:
+    """
+    Get full details for a specific person.
+
+    Fetches the canonical record from storage and enriches it with
+    graph context (relationships, recent episodes).
+    """
+    user_id = str(current_user.id)
+
+    try:
+        await neo4j.connect()
+
+        if not neo4j.is_connected:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Graph database not available",
+            )
+
+        results = await neo4j.query(
+            PERSON_DETAILS_QUERY,
+            {"person_id": person_id, "user_id": user_id},
+        )
+
+        if not results or not results[0].get("person"):
+            await neo4j.close()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Person not found",
+            )
+
+        row = results[0]
+        person_data = row.get("person", {})
+
+        # Parse fields
+        aliases = parse_json_field(person_data.get("aliases", []))
+        tags = parse_json_field(person_data.get("tags", []))
+        created_at = parse_datetime(person_data.get("created_at"))
+        updated_at = parse_datetime(person_data.get("updated_at"))
+
+        # Build recent episodes
+        recent_episodes = []
+        for ep in row.get("episodes", []):
+            if not ep:
+                continue
+            occurred_at = parse_datetime(ep.get("occurred_at"))
+            participant_names = parse_json_field(ep.get("participant_names", []))
+            recent_episodes.append(
+                EpisodeSummary(
+                    id=ep.get("id", ""),
+                    summary=ep.get("summary", ""),
+                    occurred_at=occurred_at,
+                    episode_type=ep.get("event_type", "other"),
+                    participant_count=len(participant_names),
+                    significance=ep.get("significance", "minor"),
+                )
+            )
+
+        await neo4j.close()
+
+        return PersonDetail(
+            id=person_id,
+            name=person_data.get("canonical_name", "Unknown"),
+            email=person_data.get("email"),
+            company=person_data.get("company"),
+            title=person_data.get("title"),
+            phone=person_data.get("phone"),
+            location=person_data.get("location"),
+            notes=person_data.get("notes"),
+            aliases=aliases if isinstance(aliases, list) else [],
+            tags=tags if isinstance(tags, list) else [],
+            relationship_type=row.get("relationship_type"),
+            last_interaction=recent_episodes[0].occurred_at if recent_episodes else None,
+            confidence=person_data.get("confidence", 0.5) or 0.5,
+            is_verified=person_data.get("is_verified", False) or False,
+            episode_count=row.get("episode_count", 0) or 0,
+            recent_episodes=recent_episodes,
+            created_at=created_at,
+            updated_at=updated_at,
+            version=person_data.get("version", 1) or 1,
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to get person details", error=str(e), person_id=person_id, user_id=user_id)
+        await neo4j.close()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve person details",
+        )
