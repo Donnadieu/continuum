@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Loader2, Check, LogOut } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import {
   useOnboarding,
@@ -15,12 +15,13 @@ import {
   useLinkedInImport,
   useManualNotes,
 } from "@/hooks/use-onboarding";
-import { GoogleSourceCard } from "@/components/onboarding/GoogleSourceCard";
-import { LinkedInSourceCard } from "@/components/onboarding/LinkedInSourceCard";
-import { ManualNotesCard } from "@/components/onboarding/ManualNotesCard";
 import { ProgressIndicator } from "@/components/onboarding/ProgressIndicator";
-import { OnboardingChat } from "@/components/onboarding/OnboardingChat";
-import { SyncProgressIndicator } from "@/components/onboarding/SyncProgressIndicator";
+import {
+  WelcomeStep,
+  SourcesStep,
+  PersonalizeStep,
+  CompleteStep,
+} from "@/components/onboarding/steps";
 import { useSyncProgress } from "@/hooks/use-sync-progress";
 import { useSyncCompleteToast } from "@/hooks/use-sync-complete-toast";
 
@@ -147,6 +148,10 @@ export default function OnboardingPage() {
     );
   };
 
+  // Get current step index for progress indicator
+  const stepIndex =
+    step === "welcome" ? 0 : step === "sources" ? 1 : step === "personalize" ? 2 : 3;
+
   return (
     <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
       {/* Background Gradients */}
@@ -179,159 +184,47 @@ export default function OnboardingPage() {
         {/* Progress indicator */}
         <ProgressIndicator
           steps={["Welcome", "Connect Sources", "Personalize", "Complete"]}
-          currentStep={
-            step === "welcome"
-              ? 0
-              : step === "sources"
-                ? 1
-                : step === "personalize"
-                  ? 2
-                  : 3
-          }
+          currentStep={stepIndex}
         />
 
-        {/* Welcome step */}
+        {/* Step content */}
         {step === "welcome" && (
-          <div className="bg-card border border-border rounded-2xl p-8 text-center">
-            <h1 className="text-3xl font-bold mb-4">Welcome to Continuum</h1>
-            <p className="text-muted-foreground mb-6">
-              Continuum is your personal knowledge assistant. It learns from
-              your data to help you recall important information about the
-              people and organizations in your life.
-            </p>
-            <p className="text-muted-foreground mb-8">
-              To get started, connect at least one data source so Continuum can
-              begin learning about your world.
-            </p>
-            <Button
-              size="lg"
-              className="rounded-full px-8"
-              onClick={() => setStep("sources")}
-            >
-              Get Started <ArrowRight className="ml-2 w-4 h-4" />
-            </Button>
-          </div>
+          <WelcomeStep onContinue={() => setStep("sources")} />
         )}
 
-        {/* Sources step */}
         {step === "sources" && (
-          <div className="space-y-4">
-            <div className="bg-card border border-border rounded-2xl p-6">
-              <h2 className="text-2xl font-bold mb-2">
-                Connect Your Data Sources
-              </h2>
-              <p className="text-muted-foreground mb-6">
-                Connect at least one source to continue. You can always add more
-                later.
-              </p>
-
-              {/* Google Source Card */}
-              <GoogleSourceCard
-                selectedServices={googleServices}
-                onServicesChange={setGoogleServices}
-                onConnect={handleGoogleConnect}
-                isConnecting={isRedirecting}
-                connectedServices={integrations
-                  .filter((i) => i.sourceType.startsWith("google_"))
-                  .map((i) => i.sourceType.replace("google_", ""))}
-              />
-
-              {/* LinkedIn Source Card */}
-              <LinkedInSourceCard
-                onImport={handleLinkedInImport}
-                isImporting={isImportingLinkedIn}
-                isConnected={isSourceConnected("linkedin_import")}
-                error={linkedInError?.message}
-              />
-
-              {/* Manual Notes Card */}
-              <ManualNotesCard
-                onAdd={handleAddNotes}
-                isAdding={isAddingNotes}
-                isConnected={isSourceConnected("manual_notes")}
-                error={notesError?.message}
-              />
-            </div>
-
-            {/* Continue button */}
-            <div className="flex justify-end">
-              <Button
-                size="lg"
-                className="rounded-full px-8"
-                onClick={handleContinueToPersonalize}
-                disabled={!hasConnectedSource}
-              >
-                Continue <ArrowRight className="ml-2 w-4 h-4" />
-              </Button>
-            </div>
-
-            {!hasConnectedSource && (
-              <p className="text-center text-yellow-500 text-sm">
-                Please connect at least one data source to continue.
-              </p>
-            )}
-          </div>
+          <SourcesStep
+            googleServices={googleServices}
+            setGoogleServices={setGoogleServices}
+            onGoogleConnect={handleGoogleConnect}
+            isRedirecting={isRedirecting}
+            integrations={integrations}
+            onLinkedInImport={handleLinkedInImport}
+            isImportingLinkedIn={isImportingLinkedIn}
+            linkedInError={linkedInError?.message}
+            isLinkedInConnected={isSourceConnected("linkedin_import")}
+            onAddNotes={handleAddNotes}
+            isAddingNotes={isAddingNotes}
+            notesError={notesError?.message}
+            isNotesConnected={isSourceConnected("manual_notes")}
+            hasConnectedSource={hasConnectedSource}
+            onContinue={handleContinueToPersonalize}
+          />
         )}
 
-        {/* Personalize step */}
         {step === "personalize" && (
-          <div className="space-y-4">
-            {/* Sync Progress Card */}
-            <div className="bg-card border border-border rounded-2xl p-6">
-              <h2 className="text-xl font-bold mb-4">Data Sync Status</h2>
-              <SyncProgressIndicator
-                isSyncing={isSyncing}
-                isComplete={isSyncComplete}
-                hasErrors={hasSyncErrors}
-                totalSources={totalSources}
-                sourcesCompleted={syncProgress?.sourcesCompleted ?? 0}
-                sourcesError={syncProgress?.sourcesError ?? 0}
-              />
-            </div>
-
-            {/* Onboarding Chat Card */}
-            <div className="bg-card border border-border rounded-2xl overflow-hidden h-[500px]">
-              <OnboardingChat onComplete={handleChatComplete} />
-            </div>
-
-            {/* Skip button */}
-            <div className="flex justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleChatComplete}
-                disabled={isCompleting}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                {isCompleting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Completing...
-                  </>
-                ) : (
-                  <>Skip for now</>
-                )}
-              </Button>
-            </div>
-          </div>
+          <PersonalizeStep
+            isSyncing={isSyncing}
+            isSyncComplete={isSyncComplete}
+            hasSyncErrors={hasSyncErrors}
+            totalSources={totalSources}
+            syncProgress={syncProgress}
+            onChatComplete={handleChatComplete}
+            isCompleting={isCompleting}
+          />
         )}
 
-        {/* Complete step */}
-        {step === "complete" && (
-          <div className="bg-card border border-border rounded-2xl p-8 text-center">
-            <div className="w-16 h-16 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Check className="w-8 h-8 text-green-500" />
-            </div>
-            <h2 className="text-2xl font-bold mb-2">You're All Set!</h2>
-            <p className="text-muted-foreground mb-4">
-              Continuum is now learning from your connected sources. This may
-              take a few minutes.
-            </p>
-            <p className="text-muted-foreground text-sm">
-              Redirecting to dashboard...
-            </p>
-          </div>
-        )}
+        {step === "complete" && <CompleteStep />}
       </div>
     </div>
   );
