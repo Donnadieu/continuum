@@ -69,11 +69,34 @@ class PromptResponse(PromptBase):
     updated_at: datetime = Field(..., description="Last update timestamp")
 
 
+class PromptPaginationMetadata(CamelCaseModel):
+    """Pagination metadata for prompt list response."""
+
+    page: int = Field(..., description="Current page number (1-indexed)")
+    page_size: int = Field(..., description="Number of items per page")
+    total: int = Field(..., ge=0, description="Total count of matching prompts")
+    total_pages: int = Field(..., description="Total number of pages")
+    has_more: bool = Field(..., description="Whether there are more pages")
+
+    @classmethod
+    def from_pagination(cls, total: int, page: int, page_size: int) -> "PromptPaginationMetadata":
+        """Create pagination metadata from total count and page parameters."""
+        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 0
+        has_more = page < total_pages
+        return cls(
+            page=page,
+            page_size=page_size,
+            total=total,
+            total_pages=total_pages,
+            has_more=has_more,
+        )
+
+
 class PromptListResponse(CamelCaseModel):
-    """Schema for listing prompts."""
+    """Schema for listing prompts with pagination."""
 
     items: List[PromptResponse] = Field(..., description="List of prompts")
-    total: int = Field(..., ge=0, description="Total count of matching prompts")
+    pagination: PromptPaginationMetadata = Field(..., description="Pagination metadata")
 
 
 class PromptRespondRequest(CamelCaseModel):

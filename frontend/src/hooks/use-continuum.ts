@@ -10,7 +10,8 @@ export function useFacts(filters?: { search?: string; category?: string }) {
   return useQuery({
     queryKey: ["facts", filters],
     queryFn: async () => {
-      return api.facts.list(filters?.search);
+      const response = await api.facts.list(filters?.search);
+      return response.items;
     },
   });
 }
@@ -117,7 +118,8 @@ export function useConversations() {
   return useQuery({
     queryKey: ["conversations"],
     queryFn: async () => {
-      return api.chat.listConversations();
+      const response = await api.chat.listConversations();
+      return response.items;
     },
   });
 }

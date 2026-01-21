@@ -47,7 +47,7 @@ export function PromptQueue({
     refetch: refetchPrompts,
   } = useQuery({
     queryKey: ["prompts", maxDisplay],
-    queryFn: () => promptsApi.list({ limit: maxDisplay }),
+    queryFn: () => promptsApi.list({ pageSize: maxDisplay }),
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 

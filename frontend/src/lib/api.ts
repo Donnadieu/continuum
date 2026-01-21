@@ -82,10 +82,15 @@ export const authApi = {
 
 // Facts API
 export const factsApi = {
-  list: (search?: string) =>
-    apiRequest<import('@/types').FactWithSource[]>(
-      `/facts${search ? `?search=${encodeURIComponent(search)}` : ''}`
-    ),
+  list: (search?: string, page = 1, pageSize = 100) => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    params.set('page', page.toString());
+    params.set('page_size', pageSize.toString());
+    return apiRequest<import('@/types').PaginatedResponse<import('@/types').FactWithSource>>(
+      `/facts?${params.toString()}`
+    );
+  },
   delete: (id: string) =>
     apiRequest<void>(`/facts/${id}`, { method: 'DELETE' }),
 };
@@ -121,15 +126,22 @@ export const ingestApi = {
     }),
 };
 
-// Chat API
+// Chat API - Conversation list response type
+interface ConversationListResponse {
+  items: import('@/types').Conversation[];
+  pagination: import('@/types').PaginationMetadata;
+}
+
 export const chatApi = {
   send: (data: import('@/types').ChatRequest) =>
     apiRequest<import('@/types').ChatResponse>('/chat', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  listConversations: () =>
-    apiRequest<import('@/types').Conversation[]>('/chat/conversations'),
+  listConversations: (page = 1, pageSize = 20) =>
+    apiRequest<ConversationListResponse>(
+      `/chat/conversations?page=${page}&page_size=${pageSize}`
+    ),
   getConversation: (id: string) =>
     apiRequest<import('@/types').Conversation & { messages: import('@/types').Message[] }>(
       `/chat/conversations/${id}`
@@ -189,10 +201,11 @@ export const syncApi = {
 
 // Prompts API
 export const promptsApi = {
-  list: (params?: { promptType?: string; limit?: number }) => {
+  list: (params?: { promptType?: string; page?: number; pageSize?: number }) => {
     const query = new URLSearchParams();
     if (params?.promptType) query.set('prompt_type', params.promptType);
-    if (params?.limit) query.set('limit', params.limit.toString());
+    query.set('page', (params?.page ?? 1).toString());
+    query.set('page_size', (params?.pageSize ?? 10).toString());
     const queryString = query.toString();
     return apiRequest<import('@/types').PromptListResponse>(
       `/prompts${queryString ? `?${queryString}` : ''}`

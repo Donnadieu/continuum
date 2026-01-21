@@ -21,6 +21,7 @@ from backend.api.v1.memory_helpers import (
     parse_datetime,
     parse_json_field,
 )
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.memory import (
     EpisodeSummary,
     PersonDetail,
@@ -39,8 +40,8 @@ router = APIRouter()
 async def list_people(
     current_user: Annotated[User, Depends(get_current_user)],
     neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
-    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of results"),
-    offset: int = Query(default=0, ge=0, description="Offset for pagination"),
+    page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(default=50, ge=1, le=200, description="Number of items per page"),
     search: Optional[str] = Query(default=None, description="Search by name or email"),
 ) -> PersonListResponse:
     """
@@ -51,15 +52,21 @@ async def list_people(
     """
     user_id = str(current_user.id)
 
+    # Convert page-based pagination to offset-based for the query
+    offset = (page - 1) * page_size
+
     try:
         await neo4j.connect()
 
         if not neo4j.is_connected:
             logger.warning("Neo4j not connected, returning empty list")
-            return PersonListResponse(items=[], total=0, limit=limit, offset=offset)
+            return PersonListResponse(
+                items=[],
+                pagination=PaginationMetadata.from_pagination(total=0, page=page, page_size=page_size),
+            )
 
         # Build query parameters
-        params = {"user_id": user_id, "offset": offset, "limit": limit}
+        params = {"user_id": user_id, "offset": offset, "limit": page_size}
         count_params = {"user_id": user_id}
 
         if search:
@@ -95,12 +102,18 @@ async def list_people(
             )
 
         await neo4j.close()
-        return PersonListResponse(items=items, total=total, limit=limit, offset=offset)
+        return PersonListResponse(
+            items=items,
+            pagination=PaginationMetadata.from_pagination(total=total, page=page, page_size=page_size),
+        )
 
     except Exception as e:
         logger.error("Failed to list people", error=str(e), user_id=user_id)
         await neo4j.close()
-        return PersonListResponse(items=[], total=0, limit=limit, offset=offset)
+        return PersonListResponse(
+            items=[],
+            pagination=PaginationMetadata.from_pagination(total=0, page=page, page_size=page_size),
+        )
 
 
 @router.get("/people/{person_id}", response_model=PersonDetail)

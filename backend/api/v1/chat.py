@@ -337,12 +337,14 @@ Response:"""
 async def list_conversations(
     current_user: Annotated[User, Depends(get_current_user)],
     conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(20, ge=1, le=100, description="Number of items per page"),
 ) -> ConversationListResponse:
     """
     List all conversations for the current user.
     """
+    from backend.api.v1.schemas.common import PaginationMetadata
+
     # Get total count
     total = await conversation_repo.count_by_user(current_user.id)
 
@@ -368,9 +370,7 @@ async def list_conversations(
 
     return ConversationListResponse(
         items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
+        pagination=PaginationMetadata.from_pagination(total=total, page=page, page_size=page_size),
     )
 
 

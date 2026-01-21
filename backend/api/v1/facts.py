@@ -7,13 +7,14 @@ Facts will be implemented using MemoryService and ClaimRecords from Storage.
 For now, this returns an empty list until the new implementation is complete.
 """
 
-from typing import Annotated, Optional, List
+from typing import Annotated, List, Optional
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
 
@@ -23,6 +24,7 @@ router = APIRouter()
 
 class FactResponse(BaseModel):
     """Response model for a fact."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str  # UUID as string for JSON serialization
@@ -32,14 +34,21 @@ class FactResponse(BaseModel):
     createdAt: str
 
 
-@router.get("", response_model=List[FactResponse])
+class FactListResponse(BaseModel):
+    """Paginated list of facts."""
+
+    items: List[FactResponse] = Field(..., description="List of facts")
+    pagination: PaginationMetadata = Field(..., description="Pagination metadata")
+
+
+@router.get("", response_model=FactListResponse)
 async def list_facts(
     current_user: Annotated[User, Depends(get_current_user)],
     search: Optional[str] = Query(default=None, description="Search in fact content"),
     category: Optional[str] = Query(default=None, description="Filter by category"),
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-) -> List[FactResponse]:
+    page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(default=100, ge=1, le=500, description="Number of items per page"),
+) -> FactListResponse:
     """
     List facts extracted from user's data sources.
 
@@ -53,7 +62,10 @@ async def list_facts(
         search=search,
         category=category,
     )
-    return []
+    return FactListResponse(
+        items=[],
+        pagination=PaginationMetadata.from_pagination(total=0, page=page, page_size=page_size),
+    )
 
 
 @router.delete("/{fact_id}")
