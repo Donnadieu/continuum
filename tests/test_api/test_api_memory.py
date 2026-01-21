@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
 from backend.main import app
-from backend.api.v1.memory import get_neo4j_service
+from backend.api.v1.memory_helpers import get_neo4j_service
 
 
 def create_mock_user() -> User:
