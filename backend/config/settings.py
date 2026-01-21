@@ -91,20 +91,20 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5000"
 
     # CORS Configuration
-    # WARNING: The default cors_origins includes wildcard patterns (*.replit.dev, *.repl.co)
-    # which are suitable for development only. In production, set CORS_ORIGINS to your
-    # specific frontend domain(s) to prevent unauthorized cross-origin requests.
-    # Example: CORS_ORIGINS='["https://your-domain.com"]'
+    # Default cors_origins are restrictive (localhost only).
+    # For Replit development, add wildcard patterns via environment variable:
+    #   CORS_ORIGINS='["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]'
+    # For production, set CORS_ORIGINS_PRODUCTION to your specific frontend domain(s).
     cors_origins: List[str] = [
         "http://localhost:5000",
         "http://localhost:8000",
-        "https://*.replit.dev",
-        "https://*.repl.co",
     ]
-    # Production CORS origins (takes precedence when app_env == "production")
+    # Production CORS origins (REQUIRED for production deployment)
+    # Takes precedence when app_env == "production"
+    # Example: CORS_ORIGINS_PRODUCTION='["https://your-domain.com"]'
     cors_origins_production: List[str] = Field(
         default=[],
-        description="Explicit CORS origins for production. Set via CORS_ORIGINS_PRODUCTION env var."
+        description="Explicit CORS origins for production. REQUIRED for production deployment. Set via CORS_ORIGINS_PRODUCTION env var."
     )
 
     # Storage
