@@ -17,6 +17,7 @@ from backend.api.v1.schemas.entities import (
     EntityMergeRequest,
     EntityMergeResponse,
     EntityResponse,
+    EntityUpdateRequest,
     RelationshipListResponse,
     RelationshipResponse,
 )
@@ -537,17 +538,87 @@ async def merge_entities(
 @router.patch("/{entity_id}", response_model=EntityResponse)
 async def update_entity(
     entity_id: UUID,
+    update_request: EntityUpdateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    canonical_name: str | None = None,
-    entity_type: str | None = None,
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
 ) -> EntityResponse:
     """
     Manually update an entity.
 
     Use this to correct automatically extracted information.
+    Only updates fields that are explicitly provided in the request body.
+
+    Args:
+        entity_id: The entity ID to update
+        update_request: Partial update with optional name, type, and attributes
+
+    Returns:
+        The updated entity
     """
-    # TODO: Implement entity update with MemoryService
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Entity update not yet implemented",
+    logger.info(
+        "update_entity",
+        user_id=str(current_user.id),
+        entity_id=str(entity_id),
+        fields=list(update_request.model_dump(exclude_unset=True).keys()),
     )
+
+    # Get the entity to verify user owns it
+    person_urn = create_urn("person", str(current_user.id), str(entity_id))
+    person = await memory_service.get_person(current_user.id, person_urn)
+
+    if person is None:
+        # Also try with raw UUID
+        person = await memory_service.get_person(current_user.id, str(entity_id))
+
+    if person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Entity not found",
+        )
+
+    # Apply partial updates - only update fields that were explicitly set
+    updates = update_request.model_dump(exclude_unset=True)
+
+    if "canonical_name" in updates and updates["canonical_name"]:
+        # Add old canonical name as alias if different
+        old_name = person.canonical_name
+        if old_name != updates["canonical_name"]:
+            # Update canonical name first
+            person.canonical_name = updates["canonical_name"]
+            # Then add old name as alias (add_alias checks against new canonical_name)
+            person.add_alias(old_name)
+
+    if "attributes" in updates and updates["attributes"]:
+        attrs = updates["attributes"]
+        # Map supported attributes to person fields
+        if "current_company" in attrs:
+            person.current_company = attrs["current_company"]
+        if "current_title" in attrs:
+            person.current_title = attrs["current_title"]
+
+    # entity_type updates are not supported for person records (they are always "person")
+    if "entity_type" in updates and updates["entity_type"]:
+        if updates["entity_type"] != "person":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot change entity type. Only 'person' entities are supported.",
+            )
+
+    # Mark as verified since user manually edited
+    person.is_verified = True
+
+    # Save the updated entity
+    await memory_service.save_person(current_user.id, person)
+
+    # Get relationships for response
+    relationships = await memory_service.get_relationships_for_person(
+        current_user.id, person.id
+    )
+
+    logger.info(
+        "entity_updated",
+        user_id=str(current_user.id),
+        entity_id=str(entity_id),
+    )
+
+    return _person_to_entity_response(person, relationships)
