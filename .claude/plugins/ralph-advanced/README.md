@@ -213,11 +213,47 @@ On successful completion:
 │   └── progress.txt.template # Progress log template
 ├── state/
 │   └── orchestration.json    # Workflow state (generated)
+├── tests/
+│   ├── run-tests.sh          # End-to-end test runner
+│   └── fixtures/             # Test fixtures
+│       ├── sample-input.md   # Sample feature request
+│       └── sample-prd.json   # Example PRD format
 ├── ralph-advanced.sh          # Main orchestration script
 ├── AGENTS.md                  # Agent architecture docs
 ├── README.md                  # This file
 └── prd.json.example           # Example PRD format
 ```
+
+## Testing
+
+Run the end-to-end test suite to verify all components work correctly:
+
+```bash
+# Run all tests
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh
+
+# Run specific test suite
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh state-management
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh cli-flags
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh phase-prompts
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh resume
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh prerequisites
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh skip-flags
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh remediation-loop
+bash .claude/plugins/ralph-advanced/tests/run-tests.sh plugin-structure
+```
+
+### Test Coverage
+
+The test suite verifies:
+- **Plugin structure**: Manifest, scripts, commands, skills, documentation
+- **State management**: Initialization, updates, validation, corrupted state handling
+- **CLI flags**: All options work correctly (`--help`, `--skip-simplify`, `--skip-qa`, `--resume`)
+- **Phase prompts**: All prompt files exist and contain required content
+- **Resume functionality**: Resume from completed, running, failed, needs_remediation states
+- **Prerequisites**: git, python3 availability and state directory access
+- **Skip flags**: `--skip-simplify` and `--skip-qa` behavior
+- **Remediation loop**: Review cycle increment, max cycles detection, remediation flow
 
 ## Troubleshooting
 

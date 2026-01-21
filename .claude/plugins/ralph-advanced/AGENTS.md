@@ -169,3 +169,42 @@ STATUS=PASSED|FAILED|SKIPPED
 Format: `feat: [Story ID] - [Story Title]`
 - No co-author attribution
 - Auto-push to ralph/* branches
+
+## Testing
+
+### Test Suite Location
+- `tests/run-tests.sh` - Main test runner
+
+### Running Tests
+
+```bash
+# Run all tests
+./tests/run-tests.sh
+
+# Run specific test suite
+./tests/run-tests.sh state-management
+./tests/run-tests.sh cli-flags
+./tests/run-tests.sh phase-prompts
+./tests/run-tests.sh resume
+./tests/run-tests.sh prerequisites
+./tests/run-tests.sh skip-flags
+./tests/run-tests.sh remediation-loop
+./tests/run-tests.sh plugin-structure
+```
+
+### Test Coverage
+
+| Test Suite | Description |
+|------------|-------------|
+| `plugin-structure` | Verifies plugin manifest, scripts, commands, skills, documentation |
+| `state-management` | Tests state initialization, updates, validation, corrupted state handling |
+| `cli-flags` | Tests --help, --max-iterations, --skip-simplify, --skip-qa, --resume flags |
+| `phase-prompts` | Verifies all phase prompt files exist and contain required content |
+| `resume` | Tests resume from completed, running, failed, needs_remediation states |
+| `prerequisites` | Tests git, python3 availability and state directory access |
+| `skip-flags` | Tests --skip-simplify and --skip-qa behavior |
+| `remediation-loop` | Tests review cycle increment, max cycles, and remediation flow |
+
+### Test Fixtures
+- `tests/fixtures/sample-input.md` - Sample feature request input
+- `tests/fixtures/sample-prd.json` - Example PRD format
