@@ -199,6 +199,21 @@ Task:
     - `backend/app/validators/**/*.rb` - Custom validators
     Also read the diff at `{diff_file}` to understand what changed.
 
+    ## Utility Agents Available
+    You can delegate to specialized agents using the Task tool when needed:
+
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large files (>500 lines) or verbose output. It will summarize and extract key information to reduce context.
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep bug hunting, tracing logic flow across multiple files, or investigating suspicious patterns. Returns structured findings with severity levels.
+    - **test-runner** (`subagent_type: "test-runner"`): Use to run relevant tests and verify changes don't break functionality. Provide the test file path.
+
+    Example delegation:
+    ```
+    Task:
+      description: "Summarize large controller file"
+      subagent_type: "file-analyzer"
+      prompt: "Analyze backend/app/controllers/orders_controller.rb and summarize the key methods and potential issues"
+    ```
+
     ## Review Criteria
     For each file, analyze:
 
@@ -260,6 +275,22 @@ Task:
 
     Also read the diff at `{diff_file}` to understand what changed.
 
+    ## Utility Agents Available
+    You can delegate to specialized agents using the Task tool when needed:
+
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large files (>500 lines) or verbose output. It will summarize and extract key information.
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep bug hunting, tracing logic flow across jobs/models/actors, or investigating race conditions.
+    - **test-runner** (`subagent_type: "test-runner"`): Use to run model/job specs and verify changes don't break functionality.
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many models or jobs in parallel.
+
+    Example delegation:
+    ```
+    Task:
+      description: "Deep analysis of job retry logic"
+      subagent_type: "code-analyzer"
+      prompt: "Trace the retry and error handling flow in backend/app/jobs/sync_job.rb - identify potential failure modes and race conditions"
+    ```
+
     ## Review Criteria
 
     1. **Background Jobs**: Error handling, retries, idempotency, failure handling, queue configuration
@@ -300,6 +331,22 @@ Task:
 
     Also read the diff at `{diff_file}` to understand what changed.
 
+    ## Utility Agents Available
+    You can delegate to specialized agents using the Task tool when needed:
+
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large components (>500 lines) or complex type files. It will summarize structure and key concerns.
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of hook dependencies, state management issues, or tracing data flow through components.
+    - **test-runner** (`subagent_type: "test-runner"`): Use to run Vitest/React Testing Library tests and verify UI changes don't break functionality.
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many components in parallel.
+
+    Example delegation:
+    ```
+    Task:
+      description: "Analyze hook dependencies"
+      subagent_type: "code-analyzer"
+      prompt: "Analyze frontend/src/hooks/useAuth.ts for stale closure issues, missing useEffect dependencies, and potential memory leaks"
+    ```
+
     ## Review Criteria
 
     1. **React Patterns**: Hook usage, useEffect dependencies, state management, context usage
@@ -326,6 +373,33 @@ Task:
     You are a principal software architect doing an architectural review.
 
     Read the diff at `{diff_file}` to understand the full scope of changes.
+
+    ## Utility Agents Available
+    You can delegate to specialized agents using the Task tool when needed:
+
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use to summarize large files or complex modules before analyzing their architectural role.
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of specific concerns - race conditions, security vulnerabilities, data flow tracing across files. This agent excels at hunting bugs and tracing logic.
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze multiple architectural layers simultaneously (e.g., analyze backend API, frontend services, and database schema in parallel).
+
+    Example delegation:
+    ```
+    Task:
+      description: "Trace authentication flow"
+      subagent_type: "code-analyzer"
+      prompt: "Trace the complete authentication flow from frontend login to backend token validation. Identify security gaps, race conditions, and error handling issues."
+    ```
+
+    ```
+    Task:
+      description: "Parallel layer analysis"
+      subagent_type: "parallel-worker"
+      prompt: |
+        Analyze these architectural layers in parallel:
+        - Stream A: Backend API contracts (backend/app/api/**)
+        - Stream B: Frontend API services (frontend/src/services/**)
+        - Stream C: Database schema and migrations (backend/db/**)
+        Return: Contract mismatches, missing error handling, schema issues
+    ```
 
     ## Your Focus
     Review the ARCHITECTURE and DESIGN, not line-by-line code:
@@ -511,6 +585,15 @@ Next steps:
 │ - Error     │ - CI/CD     │ - Types     │ - Scalability    │
 │   handling  │ - Tests     │ - Services  │ - API contracts  │
 │             │ - Mailers   │ - Utils     │                  │
+├─────────────┴─────────────┴─────────────┴──────────────────┤
+│                    Utility Agents (Delegatable)             │
+├─────────────┬─────────────┬─────────────┬──────────────────┤
+│   file-     │   code-     │   test-     │   parallel-      │
+│   analyzer  │   analyzer  │   runner    │   worker         │
+│  (summarize │  (deep bug  │  (run tests │  (parallelize    │
+│   large     │   hunting,  │   & analyze │   multi-file     │
+│   files)    │   trace     │   results)  │   analysis)      │
+│             │   logic)    │             │                  │
 └─────────────┴─────────────┴─────────────┴──────────────────┘
                               │
                               ▼
@@ -520,12 +603,25 @@ Next steps:
                     └─────────────────┘
 ```
 
+### Utility Agents
+
+The 4 review agents can delegate to these specialized utility agents when needed:
+
+| Agent | When to Use | How to Invoke |
+|-------|-------------|---------------|
+| `file-analyzer` | Large files (>500 lines), verbose logs, need summary first | `Task` with `subagent_type: "file-analyzer"` |
+| `code-analyzer` | Deep bug hunting, trace logic across files, security analysis | `Task` with `subagent_type: "code-analyzer"` |
+| `test-runner` | Verify changes don't break tests, run specific test files | `Task` with `subagent_type: "test-runner"` |
+| `parallel-worker` | Analyze many files in parallel, coordinate sub-tasks | `Task` with `subagent_type: "parallel-worker"` |
+
 ## Note on Review Quality
 
 This command provides a principal engineer-level review using:
 
 - **Parallel specialized agents**: 4 agents with domain expertise run
   simultaneously
+- **Composable agent architecture**: Review agents can delegate to utility agents
+  (file-analyzer, code-analyzer, test-runner, parallel-worker) for specialized tasks
 - **Deep analysis**: Each agent thoroughly reviews its domain (not surface-level
   scanning)
 - **Architecture review**: Dedicated agent for systemic issues, race conditions,
@@ -537,3 +633,17 @@ This command provides a principal engineer-level review using:
 
 The parallel approach catches significantly more issues than single-pass review,
 especially architectural and cross-cutting concerns.
+
+### Composable Agent Benefits
+
+The review agents can dynamically delegate to utility agents when they encounter:
+
+| Scenario | Utility Agent | Benefit |
+|----------|---------------|---------|
+| Large file (>500 lines) | `file-analyzer` | Summarizes first, reducing context |
+| Suspicious code pattern | `code-analyzer` | Deep bug hunting with structured output |
+| Need to verify tests pass | `test-runner` | Runs tests and analyzes results |
+| Many files to analyze | `parallel-worker` | Parallelizes sub-analysis |
+
+This composability allows review agents to handle complex scenarios without
+bloating the main review with excessive detail.
