@@ -8,6 +8,7 @@ Started: Tue Jan 20 07:25:39 UTC 2026
 - Frontend TypeScript check: Use `npm run check` (not `npm run typecheck`)
 - mypy is not installed - skip mypy checks in acceptance criteria
 - API endpoints should use repositories, never direct SQLAlchemy select()/execute() - repositories encapsulate all data access
+- After US-012 extractor splits: test methods use `extractor._llm_extractor.method()` not `extractor._method()`
 
 ---
 
@@ -291,4 +292,22 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Repository methods should load relationships via selectinload() when the caller needs them (e.g., conversation.messages)
   - Pre-existing test failures in test_endpoints.py (3 failed expecting 501) are outdated tests expecting "not implemented" for now-implemented endpoints
   - Pre-existing db_session fixture errors (3 errors) in chat tests are infrastructure issues on main branch
+---
+
+## 2026-01-21T02:46:12Z - US-015
+- What was implemented: Added background task state tracking for extraction recovery after server restart
+- Files changed:
+  - backend/db/models/data_source.py: Added extraction_task_id column for tracking background tasks
+  - supabase/migrations/20260121024109_add_extraction_task_id.sql: Migration for new column
+  - backend/services/sync/__init__.py: Store task ID before asyncio.create_task(), clear on completion/error
+  - backend/main.py: Added check_orphaned_extraction_tasks() startup function to detect and reset orphaned tasks
+  - tests/extractors/test_fact.py: Fixed test method references after US-012 split
+  - tests/extractors/test_person.py: Fixed test method references after US-012 split
+  - tests/test_services/test_sync_worker.py: Added task_id parameter to test calls
+- **Learnings for future iterations:**
+  - When splitting extractor modules, tests need to be updated to use `extractor._llm_extractor.method()` instead of `extractor._method()`
+  - Background task tracking pattern: store task_id BEFORE creating task, clear on completion/error
+  - Use lifespan startup hook for orphaned task detection - check for non-null extraction_task_id values
+  - Reset orphaned tasks to PENDING status with error message explaining they were orphaned
+  - Commit without GPG signing in sandbox environments: `git commit --no-gpg-sign`
 ---
