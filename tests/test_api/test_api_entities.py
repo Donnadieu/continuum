@@ -184,10 +184,10 @@ class TestEntityEndpoints:
             assert response.status_code == 200
             data = response.json()
             assert data["pagination"]["page"] == 2
-            assert data["pagination"]["page_size"] == 10
+            assert data["pagination"]["pageSize"] == 10
             assert data["pagination"]["total"] == 25
-            assert data["pagination"]["total_pages"] == 3
-            assert data["pagination"]["has_more"] is True
+            assert data["pagination"]["totalPages"] == 3
+            assert data["pagination"]["hasMore"] is True
             assert len(data["items"]) == 10
         finally:
             app.dependency_overrides.clear()
@@ -397,8 +397,10 @@ class TestEntityEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 0
+            assert "items" in data
+            assert "pagination" in data
+            assert len(data["items"]) == 0
+            assert data["pagination"]["total"] == 0
         finally:
             app.dependency_overrides.clear()
 
@@ -463,8 +465,10 @@ class TestEntityEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 0
+            assert "items" in data
+            assert "pagination" in data
+            assert len(data["items"]) == 0
+            assert data["pagination"]["total"] == 0
         finally:
             app.dependency_overrides.clear()
 
@@ -485,10 +489,10 @@ class TestEntityEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert len(data) == 1
-            assert data[0]["relationship_type"] == "colleague"
-            assert data[0]["strength"] == 0.6
-            assert data[0]["confidence_score"] == 0.7
+            assert len(data["items"]) == 1
+            assert data["items"][0]["relationship_type"] == "colleague"
+            assert data["items"][0]["strength"] == 0.6
+            assert data["items"][0]["confidence_score"] == 0.7
         finally:
             app.dependency_overrides.clear()
 
@@ -530,8 +534,8 @@ class TestEntityEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert len(data) == 1
-            assert data[0]["relationship_type"] == "colleague"
+            assert len(data["items"]) == 1
+            assert data["items"][0]["relationship_type"] == "colleague"
         finally:
             app.dependency_overrides.clear()
 
@@ -558,8 +562,8 @@ class TestEntityEndpoints:
             assert response.status_code == 200
             data = response.json()
             # Only verified relationships should be returned
-            assert len(data) == 1
-            assert data[0]["is_inferred"] is False
+            assert len(data["items"]) == 1
+            assert data["items"][0]["is_inferred"] is False
         finally:
             app.dependency_overrides.clear()
 

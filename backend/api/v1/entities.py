@@ -15,9 +15,10 @@ from backend.api.v1.schemas.entities import (
     EntityAliasResponse,
     EntityListResponse,
     EntityResponse,
+    RelationshipListResponse,
     RelationshipResponse,
 )
-from backend.api.v1.schemas.evidence import EvidenceLinkResponse
+from backend.api.v1.schemas.evidence import EvidenceLinkResponse, EvidenceListResponse
 from backend.db.models.user import User
 from backend.dependencies import get_current_user, get_memory_service
 from backend.memory.schemas.base import create_urn, extract_id_from_urn
@@ -229,13 +230,15 @@ async def get_entity(
     return _person_to_entity_response(person, relationships)
 
 
-@router.get("/{entity_id}/evidence", response_model=list[EvidenceLinkResponse])
+@router.get("/{entity_id}/evidence", response_model=EvidenceListResponse)
 async def get_entity_evidence(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     memory_service: Annotated[MemoryService, Depends(get_memory_service)],
     claim_field: str | None = Query(None, description="Filter by specific field"),
-) -> list[EvidenceLinkResponse]:
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, alias="page_size", description="Items per page"),
+) -> EvidenceListResponse:
     """
     Get all evidence supporting claims about an entity.
 
@@ -258,7 +261,7 @@ async def get_entity_evidence(
         )
 
     # Get evidence records from person's evidence_refs
-    evidence_responses = []
+    all_evidence_responses = []
     for evidence_ref in person.evidence_refs:
         evidence = await memory_service.get_evidence(current_user.id, evidence_ref.id)
         if evidence:
@@ -266,7 +269,7 @@ async def get_entity_evidence(
             # Create a simplified evidence link response
             # Note: EvidenceRecord doesn't have extraction_method field,
             # so we use default and the ref's confidence if available
-            evidence_responses.append(
+            all_evidence_responses.append(
                 EvidenceLinkResponse(
                     id=evidence_uuid,
                     claim_type="entity_attribute",
@@ -283,17 +286,38 @@ async def get_entity_evidence(
                 )
             )
 
-    return evidence_responses
+    # Calculate pagination
+    total = len(all_evidence_responses)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
+    # Apply pagination
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    items = all_evidence_responses[start_idx:end_idx]
+
+    return EvidenceListResponse(
+        items=items,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
+    )
 
 
-@router.get("/{entity_id}/relationships", response_model=list[RelationshipResponse])
+@router.get("/{entity_id}/relationships", response_model=RelationshipListResponse)
 async def get_entity_relationships(
     entity_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     memory_service: Annotated[MemoryService, Depends(get_memory_service)],
     relationship_type: str | None = Query(None, description="Filter by type"),
     include_inferred: bool = Query(True, description="Include inferred relationships"),
-) -> list[RelationshipResponse]:
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, alias="page_size", description="Items per page"),
+) -> RelationshipListResponse:
     """
     Get all relationships for an entity.
 
@@ -332,11 +356,11 @@ async def get_entity_relationships(
         relationships = [r for r in relationships if r.is_verified]
 
     # Convert to response format
-    responses = []
+    all_responses = []
     for rel in relationships:
         rel_uuid = _extract_uuid_from_id(rel.id)
         person_ref_uuid = _extract_uuid_from_id(rel.person_ref.id)
-        responses.append(
+        all_responses.append(
             RelationshipResponse(
                 id=rel_uuid,
                 from_entity_id=entity_id,
@@ -355,7 +379,26 @@ async def get_entity_relationships(
             )
         )
 
-    return responses
+    # Calculate pagination
+    total = len(all_responses)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
+    # Apply pagination
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    items = all_responses[start_idx:end_idx]
+
+    return RelationshipListResponse(
+        items=items,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
+    )
 
 
 @router.post("/{entity_id}/merges")

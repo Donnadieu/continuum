@@ -247,8 +247,10 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 0
+            assert "items" in data
+            assert "pagination" in data
+            assert len(data["items"]) == 0
+            assert data["pagination"]["total"] == 0
         finally:
             app.dependency_overrides.clear()
 
@@ -268,10 +270,11 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 2
-            assert data[0]["claim_type"] == "entity_attribute"
-            assert data[1]["claim_type"] == "entity_attribute"
+            assert "items" in data
+            assert "pagination" in data
+            assert len(data["items"]) == 2
+            assert data["items"][0]["claim_type"] == "entity_attribute"
+            assert data["items"][1]["claim_type"] == "entity_attribute"
         finally:
             app.dependency_overrides.clear()
 
@@ -324,8 +327,8 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert len(data) == 2
-            source_types = {item["source_artifact_type"] for item in data}
+            assert len(data["items"]) == 2
+            source_types = {item["source_artifact_type"] for item in data["items"]}
             assert "email" in source_types
             assert "calendar" in source_types
         finally:
@@ -346,9 +349,9 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 200
             data = response.json()
-            assert len(data) == 1
+            assert len(data["items"]) == 1
             # claim_id should match the artifact_id
-            assert data[0]["claim_id"] == str(artifact_id)
+            assert data["items"][0]["claim_id"] == str(artifact_id)
         finally:
             app.dependency_overrides.clear()
 

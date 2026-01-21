@@ -71,3 +71,10 @@ class EntityListResponse(BaseModel):
 
     items: List[EntityResponse]
     pagination: PaginationMetadata
+
+
+class RelationshipListResponse(BaseModel):
+    """Paginated list of relationships."""
+
+    items: List[RelationshipResponse]
+    pagination: PaginationMetadata

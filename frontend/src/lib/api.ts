@@ -108,13 +108,35 @@ export const entitiesApi = {
   },
   get: (id: string) =>
     apiRequest<import('@/types').Entity>(`/entities/${id}`),
-  getEvidence: (id: string) =>
-    apiRequest<import('@/types').EvidenceLink[]>(`/entities/${id}/evidence`),
+  getEvidence: (id: string, page = 1, pageSize = 20) =>
+    apiRequest<import('@/types').EvidenceListResponse>(
+      `/entities/${id}/evidence?page=${page}&page_size=${pageSize}`
+    ),
+  getRelationships: (id: string, page = 1, pageSize = 20, relationshipType?: string, includeInferred = true) => {
+    const params = new URLSearchParams();
+    params.set('page', page.toString());
+    params.set('page_size', pageSize.toString());
+    if (relationshipType) params.set('relationship_type', relationshipType);
+    params.set('include_inferred', includeInferred.toString());
+    return apiRequest<import('@/types').RelationshipListResponse>(
+      `/entities/${id}/relationships?${params.toString()}`
+    );
+  },
 };
 
 // Sources API (uses integrations endpoint)
 export const sourcesApi = {
   list: () => apiRequest<{ items: import('@/types').DataSource[] }>('/integrations').then(r => r.items),
+};
+
+// Evidence API
+export const evidenceApi = {
+  get: (id: string) =>
+    apiRequest<import('@/types').EvidenceLink>(`/evidence/${id}`),
+  getByArtifact: (artifactId: string, page = 1, pageSize = 20) =>
+    apiRequest<import('@/types').EvidenceListResponse>(
+      `/evidence/artifact/${artifactId}?page=${page}&page_size=${pageSize}`
+    ),
 };
 
 // Ingest API
@@ -247,6 +269,7 @@ export const api = {
   facts: factsApi,
   entities: entitiesApi,
   sources: sourcesApi,
+  evidence: evidenceApi,
   ingest: ingestApi,
   chat: chatApi,
   onboarding: onboardingApi,

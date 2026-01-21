@@ -8,10 +8,12 @@ from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.evidence import (
     EvidenceLinkResponse,
+    EvidenceListResponse,
     EvidenceVerifyRequest,
     EvidenceVerifyResponse,
 )
@@ -90,12 +92,14 @@ async def get_evidence(
     return _evidence_to_response(evidence)
 
 
-@router.get("/artifact/{artifact_id}", response_model=list[EvidenceLinkResponse])
+@router.get("/artifact/{artifact_id}", response_model=EvidenceListResponse)
 async def get_evidence_from_artifact(
     artifact_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     memory_service: Annotated[MemoryService, Depends(get_memory_service)],
-) -> list[EvidenceLinkResponse]:
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, alias="page_size", description="Items per page"),
+) -> EvidenceListResponse:
     """
     Get all evidence derived from a specific artifact (email, event, etc.).
 
@@ -109,11 +113,32 @@ async def get_evidence_from_artifact(
         str(artifact_id),
     )
 
+    # Calculate pagination
+    total = len(evidence_list)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_more = page < total_pages
+
+    # Apply pagination
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    paginated_evidence = evidence_list[start_idx:end_idx]
+
     # Convert to response format
-    return [
+    items = [
         _evidence_to_response(ev, claim_id=artifact_id)
-        for ev in evidence_list
+        for ev in paginated_evidence
     ]
+
+    return EvidenceListResponse(
+        items=items,
+        pagination=PaginationMetadata(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+            has_more=has_more,
+        ),
+    )
 
 
 @router.post("/verifications", response_model=EvidenceVerifyResponse)
