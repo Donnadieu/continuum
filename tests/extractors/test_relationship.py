@@ -394,7 +394,7 @@ class TestRelationshipExtractorGraphOperations:
             {"person": {"id": "person-123", "canonical_name": "John Smith"}}
         ]
 
-        result = await extractor._lookup_person_node(
+        result = await extractor._graph_ops.lookup_person_node(
             user_id=test_user_id,
             person_name="John Smith",
         )
@@ -410,7 +410,7 @@ class TestRelationshipExtractorGraphOperations:
         """Test person node not found."""
         mock_graph.query.return_value = []
 
-        result = await extractor._lookup_person_node(
+        result = await extractor._graph_ops.lookup_person_node(
             user_id=test_user_id,
             person_name="Unknown Person",
         )
@@ -425,7 +425,7 @@ class TestRelationshipExtractorGraphOperations:
         mock_graph.is_connected = False
         mock_graph.connect = AsyncMock()  # Connect fails silently
 
-        result = await extractor._lookup_person_node(
+        result = await extractor._graph_ops.lookup_person_node(
             user_id=test_user_id,
             person_name="John Smith",
         )
@@ -446,7 +446,7 @@ class TestRelationshipExtractorGraphOperations:
             "confidence": 0.9,
         }
 
-        result = await extractor._create_knows_edge(
+        result = await extractor._graph_ops.create_knows_edge(
             user_id=test_user_id,
             user_entity_id="user-entity-123",
             person_entity_id="person-entity-456",
@@ -477,7 +477,7 @@ class TestRelationshipExtractorGraphOperations:
             "confidence": 0.7,
         }
 
-        result = await extractor._create_knows_edge(
+        result = await extractor._graph_ops.create_knows_edge(
             user_id=test_user_id,
             user_entity_id="user-123",
             person_entity_id="person-456",
@@ -496,7 +496,7 @@ class TestRelationshipExtractorGraphOperations:
             {"id": "person-2", "name": "Jane Doe"},
         ]
 
-        result = await extractor._get_known_people_from_graph(test_user_id)
+        result = await extractor._graph_ops.get_known_people(test_user_id)
 
         assert len(result) == 2
         assert result[0]["name"] == "John Smith"
@@ -507,7 +507,7 @@ class TestRelationshipExtractorGraphOperations:
         """Test getting user's entity ID."""
         mock_graph.query.return_value = [{"id": "user-entity-123"}]
 
-        result = await extractor._get_user_entity_id(test_user_id)
+        result = await extractor._graph_ops.get_user_entity_id(test_user_id)
 
         assert result == "user-entity-123"
 
@@ -568,7 +568,7 @@ class TestRelationshipEdgeUpdate:
             "confidence": 0.95,
         }
 
-        result = await extractor._create_knows_edge(
+        result = await extractor._graph_ops.create_knows_edge(
             user_id=test_user_id,
             user_entity_id="user-entity-1",
             person_entity_id="person-entity-2",
@@ -604,7 +604,7 @@ class TestRelationshipEdgeUpdate:
             "confidence": 0.7,
         }
 
-        await extractor._create_knows_edge(
+        await extractor._graph_ops.create_knows_edge(
             user_id=test_user_id,
             user_entity_id="user-entity-1",
             person_entity_id="person-entity-2",
@@ -620,7 +620,7 @@ class TestRelationshipEdgeUpdate:
             "confidence": 0.9,  # Higher confidence
         }
 
-        result = await extractor._create_knows_edge(
+        result = await extractor._graph_ops.create_knows_edge(
             user_id=test_user_id,
             user_entity_id="user-entity-1",
             person_entity_id="person-entity-2",

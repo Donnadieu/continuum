@@ -5,6 +5,9 @@ creating RelationshipRecords with provenance tracking and graph edges.
 
 Uses MemoryService as the primary interface for storing RelationshipRecords,
 which handles both Storage writes and Neo4j indexing automatically.
+
+Graph operations (Neo4j queries, edge creation) are delegated to
+RelationshipGraphOps in relationship_graph.py.
 """
 
 import json
@@ -15,6 +18,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from backend.agents.llm_provider import LLMProvider, get_llm_provider
+from backend.extractors.relationship_graph import RelationshipGraphOps
 from backend.graph.service import Neo4jService
 from backend.memory.schemas import (
     ClaimRecord,
@@ -78,6 +82,8 @@ class RelationshipExtractor:
     the user and people mentioned in the content. Creates RelationshipRecords
     with proper provenance tracking via MemoryService, which handles both
     Storage writes and Neo4j indexing automatically.
+
+    Graph operations are delegated to RelationshipGraphOps.
     """
 
     def __init__(
@@ -100,6 +106,7 @@ class RelationshipExtractor:
         self._storage = storage
         self._graph = graph
         self._memory_service = memory_service
+        self._graph_ops = RelationshipGraphOps(graph)
 
     @property
     def llm(self) -> LLMProvider:
@@ -119,6 +126,11 @@ class RelationshipExtractor:
     def graph(self) -> Neo4jService | None:
         """Get Neo4j service (may be None if not configured)."""
         return self._graph
+
+    @property
+    def graph_ops(self) -> RelationshipGraphOps:
+        """Get graph operations handler."""
+        return self._graph_ops
 
     @property
     def memory_service(self) -> MemoryService:
@@ -221,26 +233,6 @@ class RelationshipExtractor:
             "mixed": EmotionalValence.MIXED,
         }
         return valence_mapping.get(valence_str.lower(), EmotionalValence.NEUTRAL)
-
-    async def _ensure_graph_connected(self) -> bool:
-        """Ensure graph service is connected.
-
-        Attempts to connect if not already connected.
-
-        Returns:
-            True if graph is connected, False otherwise.
-        """
-        if self._graph is None:
-            return False
-
-        if not self._graph.is_connected:
-            try:
-                await self._graph.connect()
-            except Exception as e:
-                logger.warning(f"Failed to connect to Neo4j: {e}")
-                return False
-
-        return self._graph.is_connected
 
     async def extract_from_raw(
         self,
@@ -527,148 +519,6 @@ class RelationshipExtractor:
             logger.error(f"Failed to create relationship with provenance: {e}")
             return None, None
 
-    async def _lookup_person_node(
-        self,
-        user_id: str,
-        person_name: str,
-    ) -> dict[str, Any] | None:
-        """Look up existing Person node in Neo4j by name.
-
-        Args:
-            user_id: Owner user ID.
-            person_name: Name of person to look up.
-
-        Returns:
-            Person node data if found, None otherwise.
-        """
-        if not await self._ensure_graph_connected():
-            logger.warning("Neo4j not connected, skipping person lookup")
-            return None
-
-        # Search for person by canonical_name (case-insensitive)
-        query = """
-        MATCH (p:Entity {entity_type: 'person', user_id: $user_id})
-        WHERE toLower(p.canonical_name) = toLower($name)
-        RETURN p {.*} as person
-        LIMIT 1
-        """
-
-        try:
-            results = await self._graph.query(
-                query,
-                {"user_id": user_id, "name": person_name},
-            )
-            if results:
-                return results[0].get("person")
-            return None
-        except Exception as e:
-            logger.error(f"Failed to lookup person node: {e}")
-            return None
-
-    async def _create_knows_edge(
-        self,
-        user_id: str,
-        user_entity_id: str,
-        person_entity_id: str,
-        relationship: dict[str, Any],
-    ) -> bool:
-        """Create KNOWS edge between user and person in Neo4j.
-
-        Args:
-            user_id: Owner user ID for filtering.
-            user_entity_id: User's Entity node ID.
-            person_entity_id: Person's Entity node ID.
-            relationship: Relationship data with properties.
-
-        Returns:
-            True if edge created, False otherwise.
-        """
-        if not await self._ensure_graph_connected():
-            logger.warning("Neo4j not connected, skipping edge creation")
-            return False
-
-        try:
-            await self._graph.create_relationship(
-                from_id=user_entity_id,
-                from_type="Entity",
-                to_id=person_entity_id,
-                to_type="Entity",
-                relationship_type="KNOWS",
-                properties={
-                    "relationship_type": relationship["relationship_type"],
-                    "relationship_subtype": relationship.get("relationship_subtype"),
-                    "trust_level": relationship["trust_level"],
-                    "emotional_valence": relationship["emotional_valence"],
-                    "how_met": relationship.get("how_met"),
-                    "confidence": relationship["confidence"],
-                    "updated_at": datetime.utcnow().isoformat(),
-                },
-            )
-            logger.debug(
-                f"Created KNOWS edge: {user_entity_id} -> {person_entity_id}"
-            )
-            return True
-
-        except Exception as e:
-            logger.error(f"Failed to create KNOWS edge: {e}")
-            return False
-
-    async def _get_known_people_from_graph(
-        self,
-        user_id: str,
-    ) -> list[dict[str, Any]]:
-        """Get all known people from user's knowledge graph.
-
-        Args:
-            user_id: Owner user ID.
-
-        Returns:
-            List of person entities with id and name.
-        """
-        if not await self._ensure_graph_connected():
-            logger.warning("Neo4j not connected, returning empty known people list")
-            return []
-
-        query = """
-        MATCH (p:Entity {entity_type: 'person', user_id: $user_id})
-        RETURN p.id as id, p.canonical_name as name
-        ORDER BY p.canonical_name
-        """
-
-        try:
-            results = await self._graph.query(query, {"user_id": user_id})
-            return [{"id": r["id"], "name": r["name"]} for r in results]
-        except Exception as e:
-            logger.error(f"Failed to get known people: {e}")
-            return []
-
-    async def _get_user_entity_id(self, user_id: str) -> str | None:
-        """Get the user's Entity node ID (representing 'self').
-
-        Args:
-            user_id: Owner user ID.
-
-        Returns:
-            User's Entity node ID if exists, None otherwise.
-        """
-        if not await self._ensure_graph_connected():
-            return None
-
-        query = """
-        MATCH (u:Entity {entity_type: 'self', user_id: $user_id})
-        RETURN u.id as id
-        LIMIT 1
-        """
-
-        try:
-            results = await self._graph.query(query, {"user_id": user_id})
-            if results:
-                return results[0].get("id")
-            return None
-        except Exception as e:
-            logger.error(f"Failed to get user entity: {e}")
-            return None
-
     async def process_for_user(
         self,
         user_id: str,
@@ -715,8 +565,8 @@ class RelationshipExtractor:
         if source_artifact_id is None:
             source_artifact_id = str(uuid4())
 
-        # Get known people for context
-        known_people = await self._get_known_people_from_graph(user_id)
+        # Get known people for context (via graph ops)
+        known_people = await self._graph_ops.get_known_people(user_id)
         logger.info(f"Found {len(known_people)} known people for context")
 
         # Extract relationships
@@ -733,13 +583,13 @@ class RelationshipExtractor:
             logger.info("No relationships extracted from content")
             return result
 
-        # Get user's entity ID for graph edges
-        user_entity_id = await self._get_user_entity_id(user_id)
+        # Get user's entity ID for graph edges (via graph ops)
+        user_entity_id = await self._graph_ops.get_user_entity_id(user_id)
 
         # Process each relationship
         for rel in relationships:
-            # Look up person node first to get their ID
-            person_node = await self._lookup_person_node(
+            # Look up person node first to get their ID (via graph ops)
+            person_node = await self._graph_ops.lookup_person_node(
                 user_id=user_id,
                 person_name=rel["person_name"],
             )
@@ -759,11 +609,11 @@ class RelationshipExtractor:
             if rel_record and evidence:
                 result["created_count"] += 1
 
-                # Try to create graph edge if person exists
+                # Try to create graph edge if person exists (via graph ops)
                 # (Note: MemoryService.save_relationship already creates relationships in Neo4j,
                 # but this creates the legacy KNOWS edge for backwards compatibility)
                 if user_entity_id and person_id:
-                    edge_created = await self._create_knows_edge(
+                    edge_created = await self._graph_ops.create_knows_edge(
                         user_id=user_id,
                         user_entity_id=user_entity_id,
                         person_entity_id=person_id,
