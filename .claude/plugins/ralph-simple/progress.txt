@@ -872,3 +872,27 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - TaskScheduler supports both periodic (interval-based) and deferred (one-time delayed) tasks
   - Task namespacing pattern: "namespace.task_name" (e.g., "sync.gmail", "cleanup.expire_prompts", "graph.rebuild_user")
 ---
+
+## 2026-01-21T05:05:33Z - US-043
+- What was implemented: Documented all missing environment variables in CLAUDE.md
+- Files changed:
+  - CLAUDE.md: Expanded Environment Variables section from 20 lines to 110+ lines with comprehensive documentation organized by category:
+    - Application Settings (APP_NAME, APP_ENV, DEBUG, LOG_LEVEL, ENABLE_BACKGROUND_WORKERS)
+    - Server Settings (HOST, PORT)
+    - Supabase Configuration (SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL)
+    - LLM Provider Configuration (LLM_PROVIDER: openai or ollama)
+    - OpenAI Settings (OPENAI_API_KEY, OPENAI_MODEL, OPENAI_EMBEDDING_MODEL)
+    - Ollama Settings (OLLAMA_HOST, OLLAMA_MODEL, OLLAMA_EMBEDDING_MODEL)
+    - Google OAuth Configuration (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI)
+    - Security Settings (ENCRYPTION_KEY with generation command, JWT_SECRET, JWT_ALGORITHM)
+    - CORS Configuration (CORS_ORIGINS, CORS_ORIGINS_PRODUCTION with production requirements note)
+    - Storage Configuration (STORAGE_PROVIDER, STORAGE_BUCKET)
+    - Neo4j Graph Database (NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD with optional note)
+    - Frontend URL (FRONTEND_URL)
+- **Learnings for future iterations:**
+  - Use markdown tables for environment variable documentation (Variable | Default | Description format)
+  - Group related settings with subheadings (e.g., separate OpenAI and Ollama under LLM Provider)
+  - Always note which variables are required vs optional and mark required ones with **Yes** in tables
+  - Include generation commands for security keys (e.g., Fernet key generation)
+  - Document conditional requirements (e.g., "CORS_ORIGINS_PRODUCTION required for production")
+---
