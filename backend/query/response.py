@@ -1,0 +1,288 @@
+"""Response generation module for creating evidence-backed responses.
+
+Provides response generation functionality:
+- Formatting evidence for LLM prompts
+- Generating responses with proper citations
+- Building citation objects from evidence
+"""
+
+import json
+import structlog
+from dataclasses import dataclass, field
+from typing import Any, Dict, List
+
+from backend.agents.llm_provider import LLMProvider
+
+logger = structlog.get_logger(__name__)
+
+
+# ==============================================================================
+# Data Classes
+# ==============================================================================
+
+
+@dataclass
+class Citation:
+    """A citation to a source that supports part of the response.
+
+    Attributes:
+        source_type: Type of source (email, calendar, note, entity, episode)
+        source_id: Unique identifier of the source (URN or ID)
+        excerpt: Relevant excerpt from the source
+        confidence: Confidence score (0.0 to 1.0) for this citation
+    """
+
+    source_type: str
+    source_id: str
+    excerpt: str
+    confidence: float = 0.0
+
+
+@dataclass
+class QueryResult:
+    """Result of a query with answer and citations.
+
+    Attributes:
+        answer: The generated response text
+        citations: List of citations supporting the answer
+        entities_mentioned: List of entity IDs mentioned in the response
+        confidence: Overall confidence score (0.0 to 1.0)
+    """
+
+    answer: str
+    citations: List[Citation] = field(default_factory=list)
+    entities_mentioned: List[str] = field(default_factory=list)
+    confidence: float = 0.0
+
+
+# ==============================================================================
+# Prompts
+# ==============================================================================
+
+
+RESPONSE_GENERATION_PROMPT = """You are a helpful assistant with access to a personal knowledge graph.
+Generate a response to the user's query based on the retrieved evidence.
+
+IMPORTANT RULES:
+1. Only include information that is supported by the evidence provided
+2. If you don't have enough evidence, say so clearly
+3. Reference specific evidence when making claims
+4. Be concise and helpful
+5. Never make up information not in the evidence
+
+Retrieved Evidence:
+{evidence}
+
+User Query: {query}
+
+Generate a helpful response with references to the evidence. If evidence is insufficient,
+explain what information is available and what is missing."""
+
+
+# ==============================================================================
+# Response Generator
+# ==============================================================================
+
+
+class ResponseGenerator:
+    """Generates evidence-backed responses to queries.
+
+    Uses LLM to generate responses based on retrieved evidence,
+    with proper citation building and confidence scoring.
+    """
+
+    def __init__(self, llm: LLMProvider):
+        """Initialize the response generator.
+
+        Args:
+            llm: LLM provider for response generation.
+        """
+        self._llm = llm
+
+    async def generate(
+        self,
+        query: str,
+        evidence: List[Dict[str, Any]],
+    ) -> QueryResult:
+        """Generate a response based on retrieved evidence.
+
+        Args:
+            query: The original user query
+            evidence: List of evidence items
+
+        Returns:
+            QueryResult with answer and citations
+        """
+        if not evidence:
+            return QueryResult(
+                answer="I don't have enough information to answer that question. "
+                       "Could you provide more details or ask about something else?",
+                citations=[],
+                entities_mentioned=[],
+                confidence=0.0,
+            )
+
+        # Format evidence for the prompt
+        formatted_evidence = self._format_evidence_for_prompt(evidence)
+
+        # Generate response using LLM
+        prompt = RESPONSE_GENERATION_PROMPT.format(
+            evidence=formatted_evidence,
+            query=query,
+        )
+
+        try:
+            response = await self._llm.generate(
+                prompt=prompt,
+                temperature=0.3,  # Moderate temperature for helpful but factual responses
+                max_tokens=1500,
+            )
+
+            # Build citations from evidence
+            citations = self._build_citations(evidence)
+
+            # Extract mentioned entity IDs
+            entities_mentioned = [
+                item.get("source_id", item.get("entity_id", ""))
+                for item in evidence
+                if item.get("type") in ("entity", "person")
+            ]
+
+            # Calculate overall confidence
+            confidences = [item.get("confidence", 0.5) for item in evidence]
+            avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+
+            return QueryResult(
+                answer=response,
+                citations=citations,
+                entities_mentioned=entities_mentioned,
+                confidence=avg_confidence,
+            )
+
+        except Exception as e:
+            logger.error("response_generation_failed", error=str(e))
+            return QueryResult(
+                answer="I encountered an error while generating a response. Please try again.",
+                citations=[],
+                entities_mentioned=[],
+                confidence=0.0,
+            )
+
+    def _format_evidence_for_prompt(
+        self,
+        evidence: List[Dict[str, Any]],
+    ) -> str:
+        """Format evidence items for inclusion in the LLM prompt.
+
+        Args:
+            evidence: List of evidence items
+
+        Returns:
+            Formatted string representation of evidence
+        """
+        formatted_parts = []
+
+        for i, item in enumerate(evidence, 1):
+            source_type = item.get("type", item.get("source_type", "unknown"))
+            source_id = item.get("source_id", item.get("entity_id", ""))
+
+            if source_type in ("entity", "person"):
+                name = item.get("name", "Unknown")
+                entity_type = item.get("entity_type", "unknown")
+                episodes = item.get("data", {}).get("episodes", [])
+                episode_info = ""
+                if episodes:
+                    episode_summaries = [
+                        ep.get("summary", "") for ep in episodes if ep.get("summary")
+                    ]
+                    if episode_summaries:
+                        episode_info = f"\n   Related events: {'; '.join(episode_summaries[:3])}"
+                formatted_parts.append(
+                    f"[{i}] Entity: {name} (type: {entity_type}){episode_info}\n"
+                    f"   Source ID: {source_id}"
+                )
+
+            elif source_type == "relationship":
+                from_entity = item.get("from_name", "?")
+                to_entity = item.get("to_name", "?")
+                rel_type = item.get("relationship_type", "RELATES_TO")
+                formatted_parts.append(
+                    f"[{i}] Relationship: {from_entity} --[{rel_type}]--> {to_entity}"
+                )
+
+            elif source_type == "episode":
+                summary = item.get("summary", "No summary")
+                timestamp = item.get("timestamp", "Unknown time")
+                episode_type = item.get("episode_type", "event")
+                formatted_parts.append(
+                    f"[{i}] Event ({episode_type}): {summary}\n"
+                    f"   When: {timestamp}\n"
+                    f"   Source ID: {source_id}"
+                )
+
+            elif source_type == "claim":
+                claim_text = item.get("claim_text", "No claim text")
+                confidence = item.get("confidence", 0.0)
+                formatted_parts.append(
+                    f"[{i}] Claim: {claim_text}\n"
+                    f"   Confidence: {confidence:.2f}\n"
+                    f"   Source ID: {source_id}"
+                )
+
+            elif source_type == "semantic_match":
+                name = item.get("name", "Unknown")
+                score = item.get("score", 0.0)
+                formatted_parts.append(
+                    f"[{i}] Semantic Match: {name} (similarity: {score:.2f})\n"
+                    f"   Source ID: {source_id}"
+                )
+
+            else:
+                # Generic fallback
+                formatted_parts.append(
+                    f"[{i}] {source_type}: {json.dumps(item.get('data', item), default=str)[:200]}"
+                )
+
+        return "\n\n".join(formatted_parts)
+
+    def _build_citations(
+        self,
+        evidence: List[Dict[str, Any]],
+    ) -> List[Citation]:
+        """Build Citation objects from evidence items.
+
+        Args:
+            evidence: List of evidence items
+
+        Returns:
+            List of Citation objects
+        """
+        citations = []
+
+        for item in evidence:
+            source_type = item.get("type", item.get("source_type", "unknown"))
+            source_id = item.get("source_id", item.get("entity_id", ""))
+            confidence = item.get("confidence", 0.5)
+
+            # Build excerpt based on source type
+            if source_type in ("entity", "person"):
+                excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
+            elif source_type == "relationship":
+                excerpt = f"{item.get('from_name', '?')} --[{item.get('relationship_type', 'RELATES_TO')}]--> {item.get('to_name', '?')}"
+            elif source_type == "episode":
+                excerpt = item.get("summary", "Event")
+            elif source_type == "claim":
+                excerpt = item.get("claim_text", "Claim")
+            elif source_type == "semantic_match":
+                excerpt = f"Similar: {item.get('name', 'Match')}"
+            else:
+                excerpt = str(item.get("data", item))[:200]
+
+            citations.append(Citation(
+                source_type=source_type,
+                source_id=source_id,
+                excerpt=excerpt,
+                confidence=confidence,
+            ))
+
+        return citations

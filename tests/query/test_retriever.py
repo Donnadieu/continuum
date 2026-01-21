@@ -1,9 +1,10 @@
-"""Tests for the RetrievalOrchestrator.
+"""Tests for the RetrievalOrchestrator and query module components.
 
 Tests cover:
-- Query analysis
-- Evidence retrieval (with MemoryService integration)
-- Response generation
+- Query analysis (QueryAnalyzer)
+- Evidence retrieval (EvidenceRetriever)
+- Response generation (ResponseGenerator)
+- Orchestrator integration (RetrievalOrchestrator)
 - who_is specialized query
 - Empty results handling
 - Graceful degradation when Neo4j unavailable
@@ -20,6 +21,9 @@ from backend.query.retriever import (
     QueryResult,
     RetrievalOrchestrator,
 )
+from backend.query.analysis import QueryAnalyzer
+from backend.query.evidence import EvidenceRetriever
+from backend.query.response import ResponseGenerator
 
 # ==============================================================================
 # Fixtures
@@ -80,6 +84,28 @@ def orchestrator(mock_llm, mock_graph, mock_storage, mock_memory_service):
         storage=mock_storage,
         memory_service=mock_memory_service,
     )
+
+
+@pytest.fixture
+def query_analyzer(mock_llm):
+    """Create a QueryAnalyzer with mocked LLM."""
+    return QueryAnalyzer(mock_llm)
+
+
+@pytest.fixture
+def evidence_retriever(mock_graph, mock_memory_service, mock_llm):
+    """Create an EvidenceRetriever with mocked dependencies."""
+    return EvidenceRetriever(
+        graph=mock_graph,
+        memory_service=mock_memory_service,
+        llm=mock_llm,
+    )
+
+
+@pytest.fixture
+def response_generator(mock_llm):
+    """Create a ResponseGenerator with mocked LLM."""
+    return ResponseGenerator(mock_llm)
 
 
 # ==============================================================================
@@ -231,7 +257,7 @@ class TestQueryAnalysis:
     """Tests for query analysis functionality."""
 
     @pytest.mark.asyncio
-    async def test_analyze_query_success(self, orchestrator, mock_llm):
+    async def test_analyze_query_success(self, query_analyzer, mock_llm):
         """Test successful query analysis."""
         mock_llm.generate.return_value = json.dumps({
             "query_type": "who_is",
@@ -241,14 +267,14 @@ class TestQueryAnalysis:
             "needs_semantic_search": False,
         })
 
-        analysis = await orchestrator._analyze_query("Who is John Doe?")
+        analysis = await query_analyzer.analyze("Who is John Doe?")
 
         assert analysis["query_type"] == "who_is"
         assert "John Doe" in analysis["entities"]
         assert analysis["needs_semantic_search"] is False
 
     @pytest.mark.asyncio
-    async def test_analyze_query_with_markdown_code_block(self, orchestrator, mock_llm):
+    async def test_analyze_query_with_markdown_code_block(self, query_analyzer, mock_llm):
         """Test query analysis with markdown code blocks in response."""
         mock_llm.generate.return_value = """```json
 {
@@ -260,18 +286,18 @@ class TestQueryAnalysis:
 }
 ```"""
 
-        analysis = await orchestrator._analyze_query("How do Alice and Bob know each other?")
+        analysis = await query_analyzer.analyze("How do Alice and Bob know each other?")
 
         assert analysis["query_type"] == "relationship"
         assert "Alice" in analysis["entities"]
         assert "Bob" in analysis["entities"]
 
     @pytest.mark.asyncio
-    async def test_analyze_query_invalid_json(self, orchestrator, mock_llm):
+    async def test_analyze_query_invalid_json(self, query_analyzer, mock_llm):
         """Test query analysis with invalid JSON response."""
         mock_llm.generate.return_value = "This is not valid JSON"
 
-        analysis = await orchestrator._analyze_query("Random query")
+        analysis = await query_analyzer.analyze("Random query")
 
         # Should return default analysis
         assert analysis["query_type"] == "general"
@@ -279,11 +305,11 @@ class TestQueryAnalysis:
         assert analysis["needs_semantic_search"] is True
 
     @pytest.mark.asyncio
-    async def test_analyze_query_exception(self, orchestrator, mock_llm):
+    async def test_analyze_query_exception(self, query_analyzer, mock_llm):
         """Test query analysis when LLM raises exception."""
         mock_llm.generate.side_effect = Exception("LLM error")
 
-        analysis = await orchestrator._analyze_query("Query")
+        analysis = await query_analyzer.analyze("Query")
 
         # Should return default analysis
         assert analysis["query_type"] == "general"
@@ -299,7 +325,7 @@ class TestEvidenceRetrieval:
     """Tests for evidence retrieval functionality."""
 
     @pytest.mark.asyncio
-    async def test_retrieve_evidence_entity_lookup(self, orchestrator, mock_graph, user_id):
+    async def test_retrieve_evidence_entity_lookup(self, evidence_retriever, mock_graph, user_id):
         """Test entity lookup during evidence retrieval."""
         mock_graph.query.return_value = [
             {
@@ -320,7 +346,7 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": False,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "Who is John Doe?"
         )
 
@@ -330,7 +356,7 @@ class TestEvidenceRetrieval:
         assert entity_evidence[0]["name"] == "John Doe"
 
     @pytest.mark.asyncio
-    async def test_retrieve_evidence_relationship_query(self, orchestrator, mock_graph, user_id):
+    async def test_retrieve_evidence_relationship_query(self, evidence_retriever, mock_graph, user_id):
         """Test relationship query during evidence retrieval."""
         # First call returns entity, second returns relationships
         mock_graph.query.side_effect = [
@@ -357,7 +383,7 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": False,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "Who does John work with?"
         )
 
@@ -365,13 +391,8 @@ class TestEvidenceRetrieval:
         assert len(rel_evidence) >= 1
 
     @pytest.mark.asyncio
-    async def test_retrieve_evidence_episode_query(self, orchestrator, mock_graph, user_id):
+    async def test_retrieve_evidence_episode_query(self, evidence_retriever, mock_graph, user_id):
         """Test episode query during evidence retrieval."""
-        # For event query type without entities, the flow is:
-        # 1. Entity lookup skipped (no entities)
-        # 2. Relationship query skipped (no query_type == relationship)
-        # 3. Episode query (query_type == event)
-        # 4. No semantic search (needs_semantic_search = False)
         mock_graph.query.return_value = [
             {
                 "episode": {
@@ -391,7 +412,7 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": False,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "What meetings did I have?"
         )
 
@@ -401,7 +422,7 @@ class TestEvidenceRetrieval:
 
     @pytest.mark.asyncio
     async def test_retrieve_evidence_semantic_search_fallback(
-        self, orchestrator, mock_graph, mock_llm, mock_memory_service, user_id
+        self, evidence_retriever, mock_graph, mock_llm, mock_memory_service, user_id
     ):
         """Test semantic search fallback when no direct matches."""
         mock_graph.query.return_value = []
@@ -422,7 +443,7 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": True,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "Something vague"
         )
 
@@ -432,10 +453,17 @@ class TestEvidenceRetrieval:
         mock_memory_service.semantic_search.assert_called()
 
     @pytest.mark.asyncio
-    async def test_retrieve_evidence_graph_not_connected(self, orchestrator, mock_graph, user_id):
+    async def test_retrieve_evidence_graph_not_connected(self, mock_memory_service, mock_llm, user_id):
         """Test evidence retrieval when graph is not connected."""
+        mock_graph = MagicMock()
         mock_graph.is_connected = False
         mock_graph.connect.side_effect = Exception("Connection failed")
+
+        evidence_retriever = EvidenceRetriever(
+            graph=mock_graph,
+            memory_service=mock_memory_service,
+            llm=mock_llm,
+        )
 
         query_analysis = {
             "query_type": "who_is",
@@ -445,14 +473,14 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": True,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "Who is John?"
         )
 
         assert evidence == []
 
     @pytest.mark.asyncio
-    async def test_retrieve_evidence_deduplication(self, orchestrator, mock_graph, user_id):
+    async def test_retrieve_evidence_deduplication(self, evidence_retriever, mock_graph, user_id):
         """Test that duplicate evidence is removed."""
         # Return the same entity twice
         mock_graph.query.return_value = [
@@ -480,7 +508,7 @@ class TestEvidenceRetrieval:
             "needs_semantic_search": False,
         }
 
-        evidence = await orchestrator._retrieve_evidence(
+        evidence = await evidence_retriever.retrieve(
             user_id, query_analysis, "Who is John?"
         )
 
@@ -498,7 +526,7 @@ class TestResponseGeneration:
     """Tests for response generation functionality."""
 
     @pytest.mark.asyncio
-    async def test_generate_response_with_evidence(self, orchestrator, mock_llm):
+    async def test_generate_response_with_evidence(self, response_generator, mock_llm):
         """Test response generation with evidence."""
         mock_llm.generate.return_value = "John Doe is a software engineer at Acme Corp."
 
@@ -513,7 +541,7 @@ class TestResponseGeneration:
             }
         ]
 
-        result = await orchestrator._generate_response("Who is John Doe?", evidence)
+        result = await response_generator.generate("Who is John Doe?", evidence)
 
         assert result.answer == "John Doe is a software engineer at Acme Corp."
         assert len(result.citations) == 1
@@ -521,16 +549,16 @@ class TestResponseGeneration:
         assert result.confidence == 0.9
 
     @pytest.mark.asyncio
-    async def test_generate_response_no_evidence(self, orchestrator):
+    async def test_generate_response_no_evidence(self, response_generator):
         """Test response generation with no evidence."""
-        result = await orchestrator._generate_response("Who is Jane?", [])
+        result = await response_generator.generate("Who is Jane?", [])
 
         assert "don't have enough information" in result.answer
         assert result.citations == []
         assert result.confidence == 0.0
 
     @pytest.mark.asyncio
-    async def test_generate_response_llm_error(self, orchestrator, mock_llm):
+    async def test_generate_response_llm_error(self, response_generator, mock_llm):
         """Test response generation when LLM fails."""
         mock_llm.generate.side_effect = Exception("LLM error")
 
@@ -543,13 +571,13 @@ class TestResponseGeneration:
             }
         ]
 
-        result = await orchestrator._generate_response("Who is John?", evidence)
+        result = await response_generator.generate("Who is John?", evidence)
 
         assert "error" in result.answer.lower()
         assert result.confidence == 0.0
 
     @pytest.mark.asyncio
-    async def test_generate_response_extracts_entities_mentioned(self, orchestrator, mock_llm):
+    async def test_generate_response_extracts_entities_mentioned(self, response_generator, mock_llm):
         """Test that entities_mentioned is populated correctly."""
         mock_llm.generate.return_value = "Response about John and the meeting"
 
@@ -569,7 +597,7 @@ class TestResponseGeneration:
             },
         ]
 
-        result = await orchestrator._generate_response("Tell me about John", evidence)
+        result = await response_generator.generate("Tell me about John", evidence)
 
         # Should only include entity type, not episode
         assert "entity-john" in result.entities_mentioned
@@ -584,7 +612,7 @@ class TestResponseGeneration:
 class TestFormatEvidence:
     """Tests for evidence formatting."""
 
-    def test_format_entity_evidence(self, orchestrator):
+    def test_format_entity_evidence(self, response_generator):
         """Test formatting entity evidence."""
         evidence = [
             {
@@ -601,13 +629,13 @@ class TestFormatEvidence:
             }
         ]
 
-        formatted = orchestrator._format_evidence_for_prompt(evidence)
+        formatted = response_generator._format_evidence_for_prompt(evidence)
 
         assert "John Doe" in formatted
         assert "person" in formatted
         assert "Team meeting" in formatted
 
-    def test_format_relationship_evidence(self, orchestrator):
+    def test_format_relationship_evidence(self, response_generator):
         """Test formatting relationship evidence."""
         evidence = [
             {
@@ -618,13 +646,13 @@ class TestFormatEvidence:
             }
         ]
 
-        formatted = orchestrator._format_evidence_for_prompt(evidence)
+        formatted = response_generator._format_evidence_for_prompt(evidence)
 
         assert "John" in formatted
         assert "Jane" in formatted
         assert "WORKS_WITH" in formatted
 
-    def test_format_episode_evidence(self, orchestrator):
+    def test_format_episode_evidence(self, response_generator):
         """Test formatting episode evidence."""
         evidence = [
             {
@@ -636,13 +664,13 @@ class TestFormatEvidence:
             }
         ]
 
-        formatted = orchestrator._format_evidence_for_prompt(evidence)
+        formatted = response_generator._format_evidence_for_prompt(evidence)
 
         assert "Important meeting" in formatted
         assert "2024-01-15" in formatted
         assert "meeting" in formatted
 
-    def test_format_claim_evidence(self, orchestrator):
+    def test_format_claim_evidence(self, response_generator):
         """Test formatting claim evidence."""
         evidence = [
             {
@@ -653,12 +681,12 @@ class TestFormatEvidence:
             }
         ]
 
-        formatted = orchestrator._format_evidence_for_prompt(evidence)
+        formatted = response_generator._format_evidence_for_prompt(evidence)
 
         assert "John is the CTO" in formatted
         assert "0.85" in formatted
 
-    def test_format_semantic_match_evidence(self, orchestrator):
+    def test_format_semantic_match_evidence(self, response_generator):
         """Test formatting semantic match evidence."""
         evidence = [
             {
@@ -669,7 +697,7 @@ class TestFormatEvidence:
             }
         ]
 
-        formatted = orchestrator._format_evidence_for_prompt(evidence)
+        formatted = response_generator._format_evidence_for_prompt(evidence)
 
         assert "Similar Entity" in formatted
         assert "0.92" in formatted
@@ -683,7 +711,7 @@ class TestFormatEvidence:
 class TestBuildCitations:
     """Tests for citation building."""
 
-    def test_build_entity_citation(self, orchestrator):
+    def test_build_entity_citation(self, response_generator):
         """Test building citation from entity evidence."""
         evidence = [
             {
@@ -695,7 +723,7 @@ class TestBuildCitations:
             }
         ]
 
-        citations = orchestrator._build_citations(evidence)
+        citations = response_generator._build_citations(evidence)
 
         assert len(citations) == 1
         assert citations[0].source_type == "entity"
@@ -703,7 +731,7 @@ class TestBuildCitations:
         assert "John Doe" in citations[0].excerpt
         assert citations[0].confidence == 0.9
 
-    def test_build_relationship_citation(self, orchestrator):
+    def test_build_relationship_citation(self, response_generator):
         """Test building citation from relationship evidence."""
         evidence = [
             {
@@ -716,7 +744,7 @@ class TestBuildCitations:
             }
         ]
 
-        citations = orchestrator._build_citations(evidence)
+        citations = response_generator._build_citations(evidence)
 
         assert len(citations) == 1
         assert citations[0].source_type == "relationship"
@@ -931,8 +959,8 @@ class TestHelperMethods:
     """Tests for helper methods."""
 
     @pytest.mark.asyncio
-    async def test_lookup_entity_by_name(self, orchestrator, mock_graph, user_id):
-        """Test _lookup_entity_by_name method."""
+    async def test_lookup_entity_by_name(self, evidence_retriever, mock_graph, user_id):
+        """Test lookup_entity_by_name method."""
         mock_graph.query.return_value = [
             {
                 "entity": {
@@ -943,15 +971,15 @@ class TestHelperMethods:
             }
         ]
 
-        results = await orchestrator._lookup_entity_by_name(user_id, "John")
+        results = await evidence_retriever.lookup_entity_by_name(user_id, "John")
 
         assert len(results) == 1
         assert results[0]["name"] == "John"
         assert results[0]["type"] == "entity"
 
     @pytest.mark.asyncio
-    async def test_query_relationships(self, orchestrator, mock_graph, user_id):
-        """Test _query_relationships method."""
+    async def test_query_relationships(self, evidence_retriever, mock_graph, user_id):
+        """Test query_relationships method."""
         mock_graph.query.return_value = [
             {
                 "from_name": "John",
@@ -962,15 +990,15 @@ class TestHelperMethods:
             }
         ]
 
-        results = await orchestrator._query_relationships(user_id, ["John"], [])
+        results = await evidence_retriever.query_relationships(user_id, ["John"], [])
 
         assert len(results) == 1
         assert results[0]["from_name"] == "John"
         assert results[0]["to_name"] == "Jane"
 
     @pytest.mark.asyncio
-    async def test_query_episodes(self, orchestrator, mock_graph, user_id):
-        """Test _query_episodes method."""
+    async def test_query_episodes(self, evidence_retriever, mock_graph, user_id):
+        """Test query_episodes method."""
         mock_graph.query.return_value = [
             {
                 "episode": {
@@ -981,14 +1009,14 @@ class TestHelperMethods:
             }
         ]
 
-        results = await orchestrator._query_episodes(user_id, ["John"])
+        results = await evidence_retriever.query_episodes(user_id, ["John"])
 
         assert len(results) == 1
         assert results[0]["summary"] == "Team meeting"
 
     @pytest.mark.asyncio
-    async def test_query_semantic_knowledge(self, orchestrator, mock_graph, user_id):
-        """Test _query_semantic_knowledge method."""
+    async def test_query_semantic_knowledge(self, evidence_retriever, mock_graph, user_id):
+        """Test query_semantic_knowledge method."""
         mock_graph.query.return_value = [
             {
                 "claim": {
@@ -1000,14 +1028,14 @@ class TestHelperMethods:
             }
         ]
 
-        results = await orchestrator._query_semantic_knowledge(user_id, ["John"])
+        results = await evidence_retriever.query_semantic_knowledge(user_id, ["John"])
 
         assert len(results) == 1
         assert results[0]["claim_text"] == "John is the CTO"
 
     @pytest.mark.asyncio
-    async def test_semantic_search(self, orchestrator, mock_memory_service, mock_llm, user_id):
-        """Test _semantic_search method using MemoryService."""
+    async def test_semantic_search(self, evidence_retriever, mock_memory_service, mock_llm, user_id):
+        """Test semantic_search method using MemoryService."""
         mock_memory_service.semantic_search.return_value = [
             {
                 "id": "e1",
@@ -1016,7 +1044,7 @@ class TestHelperMethods:
             }
         ]
 
-        results = await orchestrator._semantic_search(user_id, "test query")
+        results = await evidence_retriever.semantic_search(user_id, "test query")
 
         assert len(results) == 1
         assert results[0]["name"] == "Similar Entity"
@@ -1025,11 +1053,11 @@ class TestHelperMethods:
         mock_memory_service.semantic_search.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_semantic_search_failure(self, orchestrator, mock_memory_service, mock_llm, user_id):
-        """Test _semantic_search handles failures gracefully."""
+    async def test_semantic_search_failure(self, evidence_retriever, mock_memory_service, mock_llm, user_id):
+        """Test semantic_search handles failures gracefully."""
         mock_llm.embed.side_effect = Exception("Embedding failed")
 
-        results = await orchestrator._semantic_search(user_id, "test query")
+        results = await evidence_retriever.semantic_search(user_id, "test query")
 
         assert results == []
 
@@ -1043,13 +1071,16 @@ class TestHelperMethods:
         mock_memory_no_graph.graph_available = False
         mock_memory_no_graph.semantic_search = AsyncMock(return_value=[])
 
-        orchestrator = RetrievalOrchestrator(
-            llm=mock_llm,
-            storage=mock_storage,
+        mock_graph = MagicMock()
+        mock_graph.is_connected = True
+
+        evidence_retriever = EvidenceRetriever(
+            graph=mock_graph,
             memory_service=mock_memory_no_graph,
+            llm=mock_llm,
         )
 
-        results = await orchestrator._semantic_search(user_id, "test query")
+        results = await evidence_retriever.semantic_search(user_id, "test query")
 
         # Should return empty results (graceful degradation)
         assert results == []
