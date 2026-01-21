@@ -8,9 +8,7 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from backend.api.v1.schemas.chat import (
     ChatRequest,
@@ -24,8 +22,8 @@ from backend.api.v1.schemas.chat import (
 from backend.api.v1.schemas.common import DeleteResponse
 from backend.api.v1.schemas.entities import EntityBrief
 from backend.config import get_settings
-from backend.db.models.conversation import Conversation, Message
 from backend.db.models.user import User
+from backend.db.repositories import ConversationRepository, MessageRepository
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
@@ -52,6 +50,20 @@ async def get_neo4j_service() -> Neo4jService:
     return service
 
 
+def get_conversation_repository(
+    db: Annotated[AsyncSession, Depends(get_db_session)]
+) -> ConversationRepository:
+    """Get a ConversationRepository instance."""
+    return ConversationRepository(db)
+
+
+def get_message_repository(
+    db: Annotated[AsyncSession, Depends(get_db_session)]
+) -> MessageRepository:
+    """Get a MessageRepository instance."""
+    return MessageRepository(db)
+
+
 @router.post("", response_model=ChatResponse)
 @limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
 async def send_message(
@@ -59,6 +71,8 @@ async def send_message(
     chat_request: ChatRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
 ) -> ChatResponse:
     """
     Send a message and get an evidence-backed response.
@@ -78,14 +92,11 @@ async def send_message(
     user_id = str(current_user.id)
 
     # Get or create conversation
-    conversation: Optional[Conversation] = None
     if chat_request.conversation_id:
-        result = await db.execute(
-            select(Conversation)
-            .where(Conversation.id == chat_request.conversation_id)
-            .where(Conversation.user_id == current_user.id)
+        conversation = await conversation_repo.get_by_id_for_user(
+            chat_request.conversation_id,
+            current_user.id,
         )
-        conversation = result.scalar_one_or_none()
         if not conversation:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -93,23 +104,17 @@ async def send_message(
             )
     else:
         # Create new conversation
-        conversation = Conversation(
-            id=uuid4(),
+        title = chat_request.message[:100] if len(chat_request.message) > 100 else chat_request.message
+        conversation = await conversation_repo.create_conversation(
             user_id=current_user.id,
-            title=chat_request.message[:100] if len(chat_request.message) > 100 else chat_request.message,
+            title=title,
         )
-        db.add(conversation)
-        await db.flush()
 
     # Store user message
-    user_message = Message(
-        id=uuid4(),
+    await message_repo.create_user_message(
         conversation_id=conversation.id,
-        role="user",
         content=chat_request.message,
     )
-    db.add(user_message)
-    await db.flush()
 
     # Initialize services
     graph = await get_neo4j_service()
@@ -163,18 +168,15 @@ async def send_message(
         evidence_ids = [e.id for e in evidence_items]
         entity_ids = [e.id for e in entities_mentioned]
 
-        assistant_message = Message(
-            id=uuid4(),
+        await message_repo.create_assistant_message(
             conversation_id=conversation.id,
-            role="assistant",
             content=result.answer,
             evidence_ids=evidence_ids if evidence_ids else None,
             entity_ids=entity_ids if entity_ids else None,
         )
-        db.add(assistant_message)
 
         # Update conversation timestamp
-        conversation.updated_at = datetime.now(timezone.utc)
+        await message_repo.update_conversation_timestamp(conversation.id)
 
         await db.commit()
 
@@ -198,6 +200,8 @@ async def stream_message(
     chat_request: ChatRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
 ) -> StreamingResponse:
     """
     Stream a response token by token.
@@ -208,37 +212,31 @@ async def stream_message(
     user_id = str(current_user.id)
 
     # Get or create conversation
-    conversation: Optional[Conversation] = None
     if chat_request.conversation_id:
-        result = await db.execute(
-            select(Conversation)
-            .where(Conversation.id == chat_request.conversation_id)
-            .where(Conversation.user_id == current_user.id)
+        conversation = await conversation_repo.get_by_id_for_user(
+            chat_request.conversation_id,
+            current_user.id,
         )
-        conversation = result.scalar_one_or_none()
         if not conversation:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversation not found",
             )
     else:
-        conversation = Conversation(
-            id=uuid4(),
+        conversation = await conversation_repo.create_conversation(
             user_id=current_user.id,
             title=chat_request.message[:100],
         )
-        db.add(conversation)
-        await db.flush()
 
     # Store user message
-    user_message = Message(
-        id=uuid4(),
+    await message_repo.create_user_message(
         conversation_id=conversation.id,
-        role="user",
         content=chat_request.message,
     )
-    db.add(user_message)
     await db.commit()
+
+    # Capture the conversation_id for use in the generator
+    conversation_id = conversation.id
 
     async def generate() -> AsyncGenerator[str, None]:
         graph = await get_neo4j_service()
@@ -308,15 +306,13 @@ Response:"""
             )
             yield json.dumps(final_chunk.model_dump()) + "\n"
 
-            # Store the complete response
+            # Store the complete response using a new session
             async with get_db_session() as session:
-                assistant_message = Message(
-                    id=uuid4(),
-                    conversation_id=conversation.id,
-                    role="assistant",
+                msg_repo = MessageRepository(session)
+                await msg_repo.create_assistant_message(
+                    conversation_id=conversation_id,
                     content=full_response,
                 )
-                session.add(assistant_message)
                 await session.commit()
 
         except Exception as e:
@@ -340,7 +336,7 @@ Response:"""
 @router.get("/conversations", response_model=ConversationListResponse)
 async def list_conversations(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> ConversationListResponse:
@@ -348,25 +344,14 @@ async def list_conversations(
     List all conversations for the current user.
     """
     # Get total count
-    from sqlalchemy import func
-
-    count_result = await db.execute(
-        select(func.count(Conversation.id)).where(
-            Conversation.user_id == current_user.id
-        )
-    )
-    total = count_result.scalar() or 0
+    total = await conversation_repo.count_by_user(current_user.id)
 
     # Get paginated conversations
-    offset = (page - 1) * page_size
-    result = await db.execute(
-        select(Conversation)
-        .where(Conversation.user_id == current_user.id)
-        .order_by(Conversation.updated_at.desc())
-        .offset(offset)
-        .limit(page_size)
+    conversations = await conversation_repo.list_by_user(
+        user_id=current_user.id,
+        page=page,
+        page_size=page_size,
     )
-    conversations = result.scalars().all()
 
     # Build response
     items = []
@@ -393,18 +378,15 @@ async def list_conversations(
 async def get_conversation(
     conversation_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
 ) -> ConversationResponse:
     """
     Get a specific conversation with full message history.
     """
-    result = await db.execute(
-        select(Conversation)
-        .options(selectinload(Conversation.messages))
-        .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == current_user.id)
+    conversation = await conversation_repo.get_with_messages(
+        conversation_id=conversation_id,
+        user_id=current_user.id,
     )
-    conversation = result.scalar_one_or_none()
 
     if not conversation:
         raise HTTPException(
@@ -440,24 +422,22 @@ async def delete_conversation(
     conversation_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
 ) -> DeleteResponse:
     """
     Delete a conversation and all its messages.
     """
-    result = await db.execute(
-        select(Conversation)
-        .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == current_user.id)
+    deleted = await conversation_repo.delete_conversation(
+        conversation_id=conversation_id,
+        user_id=current_user.id,
     )
-    conversation = result.scalar_one_or_none()
 
-    if not conversation:
+    if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
 
-    await db.delete(conversation)
     await db.commit()
 
     return DeleteResponse(

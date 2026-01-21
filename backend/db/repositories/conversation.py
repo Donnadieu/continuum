@@ -1,0 +1,154 @@
+"""ConversationRepository for database operations on chat conversations."""
+
+from typing import List, Optional
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.db.models.conversation import Conversation
+from backend.db.repositories.base import BaseRepository
+
+
+class ConversationRepository(BaseRepository[Conversation]):
+    """Repository for Conversation model operations."""
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(Conversation, session)
+
+    async def get_by_id_for_user(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> Optional[Conversation]:
+        """Get a conversation by ID for a specific user.
+
+        Args:
+            conversation_id: The conversation's UUID
+            user_id: The user's UUID
+
+        Returns:
+            The Conversation if found and belongs to user, None otherwise
+        """
+        result = await self.session.execute(
+            select(Conversation).where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def get_with_messages(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> Optional[Conversation]:
+        """Get a conversation with all its messages loaded.
+
+        Args:
+            conversation_id: The conversation's UUID
+            user_id: The user's UUID
+
+        Returns:
+            The Conversation with messages if found, None otherwise
+        """
+        result = await self.session.execute(
+            select(Conversation)
+            .options(selectinload(Conversation.messages))
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def list_by_user(
+        self,
+        user_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> List[Conversation]:
+        """List conversations for a user with pagination.
+
+        Args:
+            user_id: The user's UUID
+            page: Page number (1-indexed)
+            page_size: Number of items per page
+
+        Returns:
+            List of Conversation instances ordered by updated_at desc
+        """
+        offset = (page - 1) * page_size
+        result = await self.session.execute(
+            select(Conversation)
+            .where(Conversation.user_id == user_id)
+            .order_by(Conversation.updated_at.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        return list(result.scalars().all())
+
+    async def count_by_user(self, user_id: UUID) -> int:
+        """Count total conversations for a user.
+
+        Args:
+            user_id: The user's UUID
+
+        Returns:
+            Total count of conversations
+        """
+        result = await self.session.execute(
+            select(func.count(Conversation.id)).where(
+                Conversation.user_id == user_id
+            )
+        )
+        return result.scalar() or 0
+
+    async def create_conversation(
+        self,
+        user_id: UUID,
+        title: Optional[str] = None,
+        conversation_type: str = "general",
+    ) -> Conversation:
+        """Create a new conversation.
+
+        Args:
+            user_id: The user's UUID
+            title: Optional conversation title
+            conversation_type: Type of conversation (default: 'general')
+
+        Returns:
+            The created Conversation instance
+        """
+        conversation = Conversation(
+            user_id=user_id,
+            title=title,
+            conversation_type=conversation_type,
+        )
+        self.session.add(conversation)
+        await self.session.flush()
+        await self.session.refresh(conversation)
+        return conversation
+
+    async def delete_conversation(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> bool:
+        """Delete a conversation if it belongs to the user.
+
+        Args:
+            conversation_id: The conversation's UUID
+            user_id: The user's UUID
+
+        Returns:
+            True if deleted, False if not found
+        """
+        conversation = await self.get_by_id_for_user(conversation_id, user_id)
+        if not conversation:
+            return False
+
+        await self.session.delete(conversation)
+        await self.session.flush()
+        return True
