@@ -122,3 +122,22 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Both files under 400 lines: relationship.py (640), relationship_graph.py (196)
   - Run tests with ENCRYPTION_KEY env var: `ENCRYPTION_KEY="test-key-32-chars" uv run pytest tests/extractors/test_relationship.py`
 ---
+
+## 2026-01-21T02:03:49Z - US-008
+- What was implemented: Split api/v1/memory.py (722 lines) into smaller modules by resource type
+- Files changed:
+  - backend/api/v1/memory_stats.py (94 lines): Stats endpoint for dashboard statistics
+  - backend/api/v1/memory_people.py (200 lines): People list and details endpoints
+  - backend/api/v1/memory_people_verify.py (161 lines): Person verification endpoint
+  - backend/api/v1/memory_episodes.py (142 lines): Episodes listing endpoint
+  - backend/api/v1/memory_helpers.py (124 lines): Shared utilities (get_neo4j_service, parse_datetime, parse_json_field) and Cypher query constants
+  - backend/api/v1/memory.py (34 lines): Facade combining all sub-routers
+  - backend/api/v1/__init__.py: Updated exports with new modules
+  - tests/test_api/test_api_memory.py: Updated import from memory_helpers for get_neo4j_service
+- **Learnings for future iterations:**
+  - When splitting FastAPI routers, use router.include_router() to combine sub-routers in a facade
+  - Share dependency functions (like get_neo4j_service) via a helpers module to ensure test mocking works correctly
+  - Tests that override FastAPI dependencies need to override from the import location the endpoints use
+  - Extract Cypher queries as module-level constants to reduce code duplication across endpoints
+  - All memory module files now under 250 lines: memory_stats (94), memory_people (200), memory_people_verify (161), memory_episodes (142), memory_helpers (124), memory (34)
+---
