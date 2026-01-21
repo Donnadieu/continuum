@@ -39,6 +39,66 @@ structlog.configure(
 logger = structlog.get_logger()
 
 
+async def check_orphaned_extraction_tasks() -> None:
+    """Check for and log warnings about orphaned extraction tasks on startup.
+
+    Orphaned tasks are extraction tasks that were in progress when the server
+    was shut down or crashed. These tasks have a non-null extraction_task_id
+    but no corresponding running asyncio task.
+    """
+    from backend.db.session import get_session_factory
+    from backend.db.models.data_source import DataSource
+    from sqlalchemy import select, update
+    from backend.core.enums import ExtractionStatus
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            # Find data sources with non-null extraction_task_id (orphaned tasks)
+            result = await session.execute(
+                select(DataSource).where(DataSource.extraction_task_id.isnot(None))
+            )
+            orphaned_sources = result.scalars().all()
+
+            if orphaned_sources:
+                logger.warning(
+                    "Found orphaned extraction tasks from previous server run",
+                    orphaned_count=len(orphaned_sources),
+                    task_ids=[s.extraction_task_id for s in orphaned_sources],
+                    source_types=[s.source_type for s in orphaned_sources],
+                )
+
+                # Reset orphaned tasks to pending status so they can be retried
+                for source in orphaned_sources:
+                    logger.warning(
+                        "Resetting orphaned extraction task",
+                        task_id=source.extraction_task_id,
+                        source_type=source.source_type,
+                        user_id=str(source.user_id),
+                        previous_status=source.extraction_status,
+                    )
+
+                    await session.execute(
+                        update(DataSource)
+                        .where(DataSource.id == source.id)
+                        .values(
+                            extraction_task_id=None,
+                            extraction_status=ExtractionStatus.PENDING.value,
+                            extraction_error="Task was orphaned due to server restart",
+                        )
+                    )
+
+                await session.commit()
+                logger.info(
+                    "Reset orphaned extraction tasks",
+                    count=len(orphaned_sources),
+                )
+            else:
+                logger.debug("No orphaned extraction tasks found")
+    except Exception as e:
+        logger.error("Failed to check for orphaned extraction tasks", error=str(e))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan context manager for startup/shutdown events."""
@@ -49,6 +109,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         environment=settings.app_env,
         debug=settings.debug,
     )
+
+    # Check for orphaned extraction tasks from previous server run
+    await check_orphaned_extraction_tasks()
 
     # Initialize background workers and scheduler
     scheduler = None
