@@ -141,3 +141,44 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Extract Cypher queries as module-level constants to reduce code duplication across endpoints
   - All memory module files now under 250 lines: memory_stats (94), memory_people (200), memory_people_verify (161), memory_episodes (142), memory_helpers (124), memory (34)
 ---
+
+## 2026-01-21T02:08:41Z - US-009
+- What was implemented: Split extractors/event.py to separate LLM extraction logic from orchestration
+- Files changed:
+  - backend/extractors/event_llm.py (348 lines): New EventLLMExtractor class with LLM operations
+    - EVENT_EXTRACTION_PROMPT constant
+    - EventLLMExtractor class with extract_with_llm() method
+    - _parse_llm_response() for JSON extraction from LLM responses
+    - _create_episode_from_llm() for creating episodes from LLM output
+    - _build_content_string() for preparing content for LLM prompts
+    - Enum parsing helpers (_parse_event_type, _parse_location_type, etc.)
+    - ExtractionError exception class
+  - backend/extractors/event.py (285 lines): Refactored as orchestrator
+    - EventExtractor now delegates LLM work to EventLLMExtractor
+    - Calendar extraction logic remains (structured extraction)
+    - Graph operations (create_participant_edges) remain
+    - Re-exports for backward compatibility (ExtractionError, EVENT_EXTRACTION_PROMPT)
+- **Learnings for future iterations:**
+  - When splitting extractors, LLM-related code (prompts, parsing, response handling) should go together
+  - Keep backward compatibility by re-exporting key symbols from the original module
+  - Use composition (EventExtractor has EventLLMExtractor) rather than inheritance
+  - Tests import from event.py so backward compat re-exports are essential
+  - Both files under target: event.py (285 < 350), event_llm.py (348)
+---
+
+## 2026-01-21T02:14:42Z - US-010
+- What was implemented: Split api/v1/integrations.py by provider
+- Files changed:
+  - backend/api/v1/integrations_google.py (166 lines): Google OAuth auth-url and callback endpoints
+  - backend/api/v1/integrations_linkedin.py (85 lines): LinkedIn import endpoint
+  - backend/api/v1/integrations_manual.py (83 lines): Manual notes endpoint
+  - backend/api/v1/integrations.py (429 lines): Refactored as facade with list/sync/status/delete
+  - backend/api/v1/__init__.py: Added exports for new modules
+  - tests/test_api/test_api_integrations.py: Updated patches to use integrations_google module paths
+- **Learnings for future iterations:**
+  - When splitting API routers, use router.include_router() in the facade to combine sub-routers
+  - Tests that patch module imports need to be updated to patch the new module location where the function is actually imported
+  - For backward compatibility, re-export key functions in the facade (e.g., get_google_auth_service) so tests can still patch from original location if needed
+  - Test fixtures need to include all required fields - DataSource needs extraction_status and items_extracted
+  - New files under 200 lines: google (166), linkedin (85), manual (83); facade is 429 lines but contains core list/sync/status endpoints as required
+---
