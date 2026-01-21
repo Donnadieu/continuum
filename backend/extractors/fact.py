@@ -1,13 +1,13 @@
 """Fact/Semantic knowledge extractor from raw artifacts."""
 
-import json
 import logging
-import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from backend.agents.llm_provider import LLMProvider, get_llm_provider
+from backend.extractors.fact_graph import FactGraphOperations
+from backend.extractors.fact_llm import FactLLMExtractor, FACT_EXTRACTION_PROMPT
 from backend.graph.service import Neo4jService
 from backend.memory.schemas.base import RefLink, create_urn
 from backend.memory.schemas.evidence import EvidenceRecord
@@ -16,40 +16,8 @@ from backend.storage.interface import StorageService, get_storage_service
 
 logger = logging.getLogger(__name__)
 
-FACT_EXTRACTION_PROMPT = """
-Analyze the following content and extract factual knowledge about the user.
-
-Focus on:
-- Skills and expertise demonstrated
-- Projects being worked on
-- Topics discussed frequently
-- Preferences mentioned
-- Professional or personal facts
-
-Content:
-{content}
-
-For each fact, provide:
-- domain: technology, business, personal, health, finance, etc.
-- topic: Specific topic within domain
-- fact: The knowledge statement (about the user)
-- fact_type: skill, preference, project, relationship, experience
-- confidence: 0.0-1.0
-
-Return JSON array:
-[
-  {{
-    "domain": "technology",
-    "topic": "Python",
-    "fact": "User is proficient in Python and uses it for data analysis",
-    "fact_type": "skill",
-    "confidence": 0.85
-  }}
-]
-
-Only extract facts about the USER, not about other people.
-If no relevant facts, return empty array: []
-"""
+# Re-export for backward compatibility
+__all__ = ["FactExtractor", "FACT_EXTRACTION_PROMPT"]
 
 
 class FactExtractor:
@@ -76,6 +44,8 @@ class FactExtractor:
         self._llm = llm_provider
         self._storage = storage_service
         self._graph = graph_service
+        self._graph_ops = FactGraphOperations(graph_service)
+        self._llm_extractor = FactLLMExtractor()
 
     @property
     def llm(self) -> LLMProvider:
@@ -95,6 +65,11 @@ class FactExtractor:
     def graph(self) -> Optional[Neo4jService]:
         """Get the graph service (may be None)."""
         return self._graph
+
+    @property
+    def graph_ops(self) -> FactGraphOperations:
+        """Get the graph operations helper."""
+        return self._graph_ops
 
     async def extract_from_raw(
         self,
@@ -117,13 +92,13 @@ class FactExtractor:
             List of tuples containing (SemanticKnowledgeRecord, EvidenceRecord) pairs.
         """
         # Serialize raw data to text content for LLM analysis
-        content = self._serialize_content(raw_data)
+        content = self._llm_extractor.serialize_content(raw_data)
         if not content.strip():
             logger.debug(f"No content to extract facts from for source {source_id}")
             return []
 
         # Extract facts using LLM
-        prompt = FACT_EXTRACTION_PROMPT.format(content=content[:8000])  # Limit content size
+        prompt = self._llm_extractor.build_extraction_prompt(content)
         try:
             response = await self.llm.generate(
                 prompt=prompt,
@@ -136,7 +111,7 @@ class FactExtractor:
             return []
 
         # Parse LLM response
-        extracted_facts = self._parse_llm_response(response)
+        extracted_facts = self._llm_extractor.parse_llm_response(response)
         if not extracted_facts:
             logger.debug(f"No facts extracted from source {source_id}")
             return []
@@ -185,7 +160,7 @@ class FactExtractor:
         """
         # Find supporting excerpt from raw content
         fact_text = fact_data.get("fact", "")
-        excerpt = self._find_excerpt(raw_content, fact_text)
+        excerpt = self._llm_extractor.find_excerpt(raw_content, fact_text)
 
         # Create evidence record
         evidence_id = str(uuid4())
@@ -230,165 +205,6 @@ class FactExtractor:
 
         return knowledge, evidence
 
-    def _find_excerpt(
-        self,
-        content: str,
-        fact: str,
-        window_size: int = 200,
-    ) -> str:
-        """Find relevant excerpt that supports the fact using sliding window approach.
-
-        Searches for keywords from the fact in the content and returns
-        a window of text around the best match.
-
-        Args:
-            content: Full content to search in.
-            fact: The fact statement to find support for.
-            window_size: Size of the excerpt window in characters.
-
-        Returns:
-            Excerpt string from the content, or truncated content if no match found.
-        """
-        if not content or not fact:
-            return content[:window_size] if content else ""
-
-        # Extract keywords from fact (words longer than 3 chars)
-        keywords = [
-            word.lower()
-            for word in re.findall(r"\b\w+\b", fact)
-            if len(word) > 3 and word.lower() not in {"user", "the", "and", "for", "with", "from", "that", "this", "have", "has"}
-        ]
-
-        if not keywords:
-            return content[:window_size]
-
-        content_lower = content.lower()
-        best_score = 0
-        best_position = 0
-
-        # Sliding window to find best match
-        half_window = window_size // 2
-        for i in range(0, len(content), 50):  # Step by 50 chars for efficiency
-            window_start = max(0, i - half_window)
-            window_end = min(len(content), i + half_window)
-            window_text = content_lower[window_start:window_end]
-
-            # Score based on keyword matches
-            score = sum(1 for keyword in keywords if keyword in window_text)
-            if score > best_score:
-                best_score = score
-                best_position = i
-
-        if best_score == 0:
-            # No keyword matches, return beginning of content
-            return content[:window_size]
-
-        # Extract window around best position
-        start = max(0, best_position - half_window)
-        end = min(len(content), best_position + half_window)
-
-        # Adjust to word boundaries
-        if start > 0:
-            # Find next space after start
-            space_pos = content.find(" ", start)
-            if space_pos != -1 and space_pos < start + 20:
-                start = space_pos + 1
-
-        if end < len(content):
-            # Find last space before end
-            space_pos = content.rfind(" ", start, end)
-            if space_pos != -1 and space_pos > end - 20:
-                end = space_pos
-
-        excerpt = content[start:end].strip()
-
-        # Add ellipsis if truncated
-        if start > 0:
-            excerpt = "..." + excerpt
-        if end < len(content):
-            excerpt = excerpt + "..."
-
-        return excerpt
-
-    def _serialize_content(self, raw_data: Dict[str, Any]) -> str:
-        """Serialize raw data to text content for LLM analysis.
-
-        Args:
-            raw_data: Raw data dictionary to serialize.
-
-        Returns:
-            Text representation of the data.
-        """
-        # Try common text fields first
-        text_fields = ["content", "body", "text", "message", "description", "summary", "subject"]
-        parts = []
-
-        for field in text_fields:
-            if field in raw_data and raw_data[field]:
-                value = raw_data[field]
-                if isinstance(value, str) and value.strip():
-                    parts.append(f"{field}: {value}")
-                elif isinstance(value, dict):
-                    parts.append(f"{field}: {json.dumps(value)}")
-
-        if parts:
-            return "\n\n".join(parts)
-
-        # Fall back to JSON serialization, but filter out empty values
-        filtered_data = {
-            k: v for k, v in raw_data.items()
-            if v and (not isinstance(v, str) or v.strip())
-        }
-        if not filtered_data:
-            return ""
-
-        try:
-            return json.dumps(filtered_data, indent=2, default=str)
-        except Exception:
-            return str(filtered_data) if filtered_data else ""
-
-    def _parse_llm_response(self, response: str) -> List[Dict[str, Any]]:
-        """Parse LLM response to extract fact dictionaries.
-
-        Args:
-            response: Raw LLM response string.
-
-        Returns:
-            List of fact dictionaries.
-        """
-        if not response:
-            return []
-
-        # Try to find JSON array in response
-        response = response.strip()
-
-        # Handle markdown code blocks
-        if "```json" in response:
-            match = re.search(r"```json\s*(.*?)\s*```", response, re.DOTALL)
-            if match:
-                response = match.group(1)
-        elif "```" in response:
-            match = re.search(r"```\s*(.*?)\s*```", response, re.DOTALL)
-            if match:
-                response = match.group(1)
-
-        # Try to find array in response
-        array_match = re.search(r"\[.*\]", response, re.DOTALL)
-        if array_match:
-            response = array_match.group(0)
-
-        try:
-            data = json.loads(response)
-            if isinstance(data, list):
-                return [
-                    item for item in data
-                    if isinstance(item, dict) and "fact" in item
-                ]
-            return []
-        except json.JSONDecodeError:
-            logger.warning(f"Failed to parse LLM response as JSON: {response[:200]}...")
-            return []
-
     async def process_artifacts(
         self,
         artifacts: List[Dict[str, Any]],
@@ -422,16 +238,13 @@ class FactExtractor:
 
                 # Check for similar existing knowledge and reinforce
                 for knowledge, evidence in results:
-                    if self.graph and self.graph.is_connected:
-                        reinforced = await self._check_and_reinforce_knowledge(
+                    if self._graph_ops.is_available:
+                        reinforced = await self._graph_ops.process_knowledge_with_reinforcement(
                             knowledge=knowledge,
                             user_id=user_id,
                         )
                         if reinforced:
                             logger.debug(f"Reinforced existing knowledge for: {knowledge.fact[:50]}...")
-                        else:
-                            # Index new knowledge in graph (only if not reinforced)
-                            await self._index_knowledge_in_graph(knowledge, user_id)
 
                     # Always add to results, whether reinforced or new
                     all_results.append((knowledge, evidence))
@@ -442,112 +255,3 @@ class FactExtractor:
 
         logger.info(f"Processed {len(artifacts)} artifacts, extracted {len(all_results)} facts")
         return all_results
-
-    async def _check_and_reinforce_knowledge(
-        self,
-        knowledge: SemanticKnowledgeRecord,
-        user_id: str,
-    ) -> bool:
-        """Check for similar existing knowledge in Neo4j and reinforce if found.
-
-        Args:
-            knowledge: New knowledge record to check.
-            user_id: Owner user ID.
-
-        Returns:
-            True if existing knowledge was reinforced, False otherwise.
-        """
-        if not self.graph or not knowledge.embedding:
-            return False
-
-        try:
-            # Search for similar knowledge using vector similarity
-            similar = await self.graph.semantic_search(
-                embedding=knowledge.embedding,
-                user_id=user_id,
-                node_type="SemanticKnowledge",
-                limit=3,
-                score_threshold=0.85,  # High threshold for near-duplicates
-                index_name="semantic_knowledge_embeddings",
-            )
-
-            for result in similar:
-                # Check if domain and topic match
-                if (
-                    result.get("domain") == knowledge.domain
-                    and result.get("topic") == knowledge.topic
-                ):
-                    # Reinforce existing knowledge
-                    record_id = result.get("id")
-                    if record_id:
-                        # Increment access count and boost confidence
-                        current_count = result.get("access_count", 0)
-                        current_confidence = result.get("confidence", 0.5)
-
-                        new_count = current_count + 1
-                        # Boost confidence slightly with each reinforcement (max 0.99)
-                        new_confidence = min(
-                            current_confidence + (1 - current_confidence) * 0.1,
-                            0.99,
-                        )
-
-                        update_query = """
-                        MATCH (k:SemanticKnowledge {id: $id, user_id: $user_id})
-                        SET k.access_count = $new_count,
-                            k.confidence = $new_confidence,
-                            k.last_accessed_at = datetime()
-                        RETURN k
-                        """
-                        await self.graph.query(
-                            update_query,
-                            {
-                                "id": record_id,
-                                "user_id": user_id,
-                                "new_count": new_count,
-                                "new_confidence": new_confidence,
-                            },
-                        )
-                        return True
-
-        except Exception as e:
-            logger.warning(f"Failed to check/reinforce knowledge: {e}")
-
-        return False
-
-    async def _index_knowledge_in_graph(
-        self,
-        knowledge: SemanticKnowledgeRecord,
-        user_id: str,
-    ) -> None:
-        """Index new knowledge record in Neo4j graph.
-
-        Args:
-            knowledge: Knowledge record to index.
-            user_id: Owner user ID.
-        """
-        if not self.graph:
-            return
-
-        try:
-            properties = {
-                "domain": knowledge.domain,
-                "topic": knowledge.topic,
-                "fact": knowledge.fact,
-                "fact_type": knowledge.fact_type,
-                "confidence": knowledge.confidence,
-                "source_type": knowledge.source_type,
-                "is_verified": knowledge.is_verified,
-                "access_count": knowledge.access_count,
-                "created_at": knowledge.created_at.isoformat() if knowledge.created_at else None,
-            }
-
-            await self.graph.index_record(
-                record_id=knowledge.id,
-                record_type="SemanticKnowledge",
-                user_id=user_id,
-                properties=properties,
-                embedding=knowledge.embedding,
-            )
-
-        except Exception as e:
-            logger.warning(f"Failed to index knowledge in graph: {e}")
