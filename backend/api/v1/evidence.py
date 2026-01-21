@@ -4,14 +4,18 @@ Provides REST API for accessing evidence records that link claims to
 source data. Uses MemoryService backed by Supabase Storage.
 """
 
+from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.evidence import (
+    ClaimResponse,
+    ClaimVerificationRequest,
+    ClaimVerificationResponse,
     EvidenceLinkResponse,
     EvidenceListResponse,
     EvidenceVerifyRequest,
@@ -20,8 +24,10 @@ from backend.api.v1.schemas.evidence import (
 from backend.db.models.user import User
 from backend.dependencies import get_current_user, get_memory_service
 from backend.memory.schemas.base import create_urn, extract_id_from_urn
+from backend.memory.schemas.claim import ClaimRecord, VerificationStatus
 from backend.memory.schemas.evidence import EvidenceRecord
 from backend.memory.service import MemoryService
+from backend.storage.interface import StorageService, get_storage_service
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -141,22 +147,127 @@ async def get_evidence_from_artifact(
     )
 
 
-@router.post("/verifications", response_model=EvidenceVerifyResponse)
-async def verify_claim(
-    request: EvidenceVerifyRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
-) -> EvidenceVerifyResponse:
-    """
-    Create a verification for a claim to check if it is supported by evidence.
+def _get_storage_service() -> StorageService:
+    """Get storage service dependency."""
+    return get_storage_service()
 
-    This is the core of Continuum's no-hallucination guarantee.
-    Given a claim about an entity, this endpoint searches for supporting
-    or contradicting evidence.
+
+def _claim_to_response(claim: ClaimRecord) -> ClaimResponse:
+    """Convert ClaimRecord to ClaimResponse."""
+    claim_uuid = _extract_uuid_from_id(claim.id)
+    return ClaimResponse(
+        id=claim_uuid,
+        claim_type=claim.claim_type,
+        subject_type=claim.subject_type,
+        subject_id=claim.subject_id,
+        claim_text=claim.claim_text,
+        confidence=claim.confidence,
+        verification_status=claim.verification_status.value,
+        verified_at=claim.verified_at,
+        verified_by=claim.verified_by,
+        evidence_count=len(claim.evidence),
+    )
+
+
+@router.post("/verifications", response_model=ClaimVerificationResponse)
+async def verify_claim(
+    request: ClaimVerificationRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    storage_service: Annotated[StorageService, Depends(_get_storage_service)],
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+) -> ClaimVerificationResponse:
     """
-    # TODO: Implement full claim verification with NLP
-    # For now, return not implemented
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Claim verification not yet implemented",
+    Verify or reject a specific claim.
+
+    This endpoint allows users to confirm or reject extracted claims,
+    updating the claim's verification status and confidence.
+    A verification evidence record is created to track the verification.
+    """
+    logger.info(
+        "verify_claim",
+        user_id=str(current_user.id),
+        claim_id=str(request.claim_id),
+        verified=request.verified,
+    )
+
+    # Read the claim from storage
+    claim = await storage_service.read_memory(
+        user_id=current_user.id,
+        memory_type="claim",
+        memory_id=request.claim_id,
+        model_class=ClaimRecord,
+    )
+
+    if claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found",
+        )
+
+    # Verify user ownership
+    if claim.user_id != str(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to verify this claim",
+        )
+
+    # Update claim verification status and confidence
+    if request.verified:
+        claim.verify(verified_by="user")
+        # Boost confidence to at least 0.9 when user verifies
+        claim.confidence = max(claim.confidence, 0.9)
+        status_message = "verified"
+    else:
+        claim.contradict(verified_by="user")
+        # Lower confidence when user rejects
+        claim.confidence = min(claim.confidence, 0.3)
+        status_message = "rejected"
+
+    # Create verification evidence record
+    verification_evidence = EvidenceRecord(
+        id=create_urn("evidence", str(current_user.id)),
+        user_id=str(current_user.id),
+        source_type="user_verification",
+        source_integration="manual",
+        source_id=f"verification-{request.claim_id}",
+        raw_data_ref=None,
+        extracted_text=f"User {'verified' if request.verified else 'rejected'} claim: {claim.claim_text}"
+        + (f" Notes: {request.notes}" if request.notes else ""),
+        occurred_at=datetime.now(UTC),
+        metadata={
+            "claim_id": str(request.claim_id),
+            "verified": request.verified,
+            "notes": request.notes,
+        },
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    # Add verification evidence reference to claim
+    claim.add_evidence(verification_evidence.id, "EvidenceRecord")
+
+    # Save updated claim
+    await storage_service.write_memory(
+        user_id=current_user.id,
+        memory_type="claim",
+        memory_id=request.claim_id,
+        data=claim,
+    )
+
+    # Save verification evidence
+    verification_evidence_uuid = _extract_uuid_from_id(verification_evidence.id)
+    await memory_service.save_evidence(current_user.id, verification_evidence)
+
+    logger.info(
+        "claim_verified",
+        user_id=str(current_user.id),
+        claim_id=str(request.claim_id),
+        verification_status=status_message,
+        new_confidence=claim.confidence,
+    )
+
+    return ClaimVerificationResponse(
+        claim=_claim_to_response(claim),
+        verification_evidence_id=verification_evidence_uuid,
+        message=f"Claim has been {status_message} by user",
     )
