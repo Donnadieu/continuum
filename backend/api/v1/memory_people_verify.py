@@ -6,6 +6,7 @@ Provides endpoint for the memory dashboard UI to:
 
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -25,6 +26,7 @@ from backend.api.v1.schemas.memory import (
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -32,7 +34,7 @@ router = APIRouter()
 
 @router.put("/people/{person_id}/verify", response_model=PersonVerifyResponse)
 async def verify_person(
-    person_id: str,
+    person_id: UUID,
     request: PersonVerifyRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
@@ -42,8 +44,13 @@ async def verify_person(
 
     Updates the person's canonical record with corrected information,
     sets is_verified=True, and increments the version number.
+
+    Args:
+        person_id: UUID of the person (will be converted to URN internally)
     """
     user_id = str(current_user.id)
+    # Convert UUID to URN for internal storage lookup
+    person_urn = create_urn("person", user_id, str(person_id))
 
     try:
         await neo4j.connect()
@@ -57,7 +64,7 @@ async def verify_person(
         # First check the person exists and belongs to this user
         check_results = await neo4j.query(
             PERSON_CHECK_QUERY,
-            {"person_id": person_id, "user_id": user_id},
+            {"person_id": person_urn, "user_id": user_id},
         )
 
         if not check_results or not check_results[0].get("person"):
@@ -99,7 +106,7 @@ async def verify_person(
         update_results = await neo4j.query(
             PERSON_UPDATE_QUERY,
             {
-                "person_id": person_id,
+                "person_id": person_urn,
                 "user_id": user_id,
                 "update_props": update_props,
             },
@@ -123,7 +130,7 @@ async def verify_person(
         await neo4j.close()
 
         person_detail = PersonDetail(
-            id=person_id,
+            id=str(person_id),
             name=updated_person.get("canonical_name", "Unknown"),
             email=updated_person.get("email"),
             company=updated_person.get("company"),
@@ -153,7 +160,7 @@ async def verify_person(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to verify person", error=str(e), person_id=person_id, user_id=user_id)
+        logger.error("Failed to verify person", error=str(e), person_id=str(person_id), user_id=user_id)
         await neo4j.close()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
