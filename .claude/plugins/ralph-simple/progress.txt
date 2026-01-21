@@ -8,6 +8,7 @@ Started: Wed Jan 21 14:24:50 UTC 2026
 - Pre-existing test failures exist due to database connection issues - don't block commits on these
 - Run Claude sessions from bash: `claude --dangerously-skip-permissions -p "prompt"`
 - For bash orchestration state: use Python one-liners for JSON manipulation
+- In bash with `set -e`: avoid `((var++))` when var could be 0; use `var=$((var + 1))` instead
 
 ---
 
@@ -168,4 +169,196 @@ Started: Wed Jan 21 14:24:50 UTC 2026
   - Always assess QA-ability first: "Is this feature QAable via browser?" before attempting automation
   - Machine-parseable output blocks enable downstream phases to parse results programmatically
   - Skills can reference the same underlying infrastructure (dev-browser server) with different use-case focus
+---
+
+## 2026-01-21T14:45:56Z - US-009
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/ralph-simple/` directory with bundled files
+  - Created `ralph.sh` with --continue flag for re-entry after code review
+    - Supports --max-iterations and prd.json path arguments
+    - --continue mode switches to existing branch without trying to create it
+    - Passes environment variables (RALPH_PRD_FILE, RALPH_CONTINUE_MODE, RALPH_PROGRESS_FILE) to Claude session
+  - Created `prompt.md` with 2 key modifications:
+    - Uses `/commit` command instead of git commit (no prompt, no Co-Author)
+    - Includes compound-engineering methodology as MANDATORY
+    - Branch handling section explicitly says DO NOT create new branch
+  - Created `progress.txt.template` for initializing new progress logs
+- Files changed:
+  - .claude/plugins/ralph-advanced/ralph-simple/ralph.sh (new, 164 lines)
+  - .claude/plugins/ralph-advanced/ralph-simple/prompt.md (new, 149 lines)
+  - .claude/plugins/ralph-advanced/ralph-simple/progress.txt.template (new, 11 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-009 passes: true)
+- **Learnings for future iterations:**
+  - Environment variables can pass context from bash orchestrator to Claude session
+  - The --continue flag pattern is useful for re-entry scenarios (remediation loops)
+  - Bundled tools should reference the parent plugin's commands (e.g., /commit from ralph-advanced)
+  - progress.txt.template uses {PLACEHOLDER} syntax for easy find/replace initialization
+  - When bundling existing scripts, identify minimal modifications needed vs full rewrite
+---
+
+## 2026-01-21T14:48:28Z - US-010
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/prompts/phase1-prd.md`
+  - Phase 1 prompt for PRD generation with 5 clear steps:
+    1. Read input file/description
+    2. Load PRD skill (`/prd`) for unlimited questions
+    3. Ask clarifying questions one at a time using AskUserQuestion
+    4. Create feature branch `ralph/{feature-slug}`
+    5. Generate and save `state/prd.json` in Ralph Simple format
+  - User story structure documented with all required fields
+  - Branch naming convention: `ralph/{feature-slug}` using kebab-case
+  - Success criteria checklist for phase completion
+- Files changed:
+  - .claude/plugins/ralph-advanced/prompts/phase1-prd.md (new, 129 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-010 passes: true)
+- **Learnings for future iterations:**
+  - Phase prompts go in `prompts/` directory at plugin root, not in `.claude/` subdirectory
+  - The orchestrator appends context to prompts via: `$(cat "$prompt_file")\n\nInput file: $input_file`
+  - Phase prompts should reference skills with `/skill-name` syntax to load skill instructions
+  - Always include a "do NOT implement" note in PRD phases to prevent scope creep
+  - Success criteria checklists help Claude verify when a phase is truly complete
+---
+
+## 2026-01-21T14:50:00Z - US-011
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/prompts/phase3-simplify.md`
+  - Code-simplifier availability check with multiple path checks
+  - Graceful skip when plugin unavailable (logs warning, doesn't fail)
+  - Test verification step before committing simplifications
+  - Automatic revert when tests fail after simplification
+  - Machine-parseable output format (---PHASE3_RESULT_START--- block)
+  - Simplification guidelines for what to change and what not to
+- Files changed:
+  - .claude/plugins/ralph-advanced/prompts/phase3-simplify.md (new, 220 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-011 passes: true)
+- **Learnings for future iterations:**
+  - Phase prompts follow consistent structure: Task, Instructions (Steps), Machine-Parseable Output, Success Criteria, Important Notes
+  - Always include a "revert on failure" path for phases that modify code
+  - Machine-parseable output blocks use `---NAME_START---` and `---NAME_END---` format for easy grep parsing
+  - Code-simplifier can be installed at multiple paths: project-local, user home, or config directory
+---
+
+## 2026-01-21T14:52:42Z - US-012
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/prompts/phase4-review.md`
+  - Instructions to run `/code-review` command for 4-agent parallel analysis
+  - Parsing logic for severity levels: CRITICAL (blocks), HIGH (blocks), MEDIUM (blocks), LOW (advisory)
+  - Remediation PRD generation: converts findings to user stories with priority based on severity
+  - Review cycle tracking: reads from env or state/orchestration.json, default max 5
+  - Three output scenarios: PASSED, BLOCKING (needs remediation), MAX_CYCLES_REACHED (proceed with warning)
+  - Machine-parseable output block for orchestrator integration
+- Files changed:
+  - .claude/plugins/ralph-advanced/prompts/phase4-review.md (new, 259 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-012 passes: true)
+- **Learnings for future iterations:**
+  - Phase 4 creates remediation PRDs that get copied to state/prd.json for Phase 2 to pick up
+  - The orchestrator uses return code 2 to signal "needs remediation" which triggers loop back to Phase 2
+  - Severity to priority mapping: CRITICAL=1, HIGH=2, MEDIUM=3 for remediation stories
+  - Review cycle count can be passed via RALPH_REVIEW_CYCLE env var or read from state/orchestration.json
+  - Always output machine-parseable block even on success - orchestrator needs it to determine next action
+---
+
+## 2026-01-21T14:54:54Z - US-013
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/prompts/phase5-qa.md`
+  - QA-ability assessment: determines if feature is UI, API, Backend, Infrastructure, or Documentation
+  - Multiple verification methods: Browser (dev-browser), API (curl), Backend (pytest), Manual, or None
+  - Remediation PRD generation for QA failures with loop back to Phase 2
+  - QA cycle tracking: reads from env or state/orchestration.json, default max 3 cycles
+  - Four output scenarios: COMPLETE, FAILED (needs remediation), SKIPPED (not QAable), MAX_CYCLES_REACHED
+  - Verification checklist template for structured QA documentation
+  - Example flows for different feature types
+- Files changed:
+  - .claude/plugins/ralph-advanced/prompts/phase5-qa.md (new, 399 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-013 passes: true)
+- **Learnings for future iterations:**
+  - QA phase has fewer max cycles (3) than code review (5) because QA findings are more actionable
+  - Not all features are QAable - documentation-only and test-only changes skip browser verification
+  - QA saves to state/qa-remediation-prd.json before copying to state/prd.json
+  - Feature type assessment should happen BEFORE any verification attempts
+  - The output format uses QA_STATUS (not REVIEW_STATUS like Phase 4) for differentiation
+---
+
+## 2026-01-21T14:57:16Z - US-014
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/prompts/remediation-prd.md`
+  - Comprehensive prompt for converting code review/QA findings into user stories
+  - Supports both code review findings (CRITICAL/HIGH/MEDIUM from review file) and QA findings
+  - Severity to priority mapping: CRITICAL=1, HIGH=2, MEDIUM=3
+  - LOW severity findings excluded (advisory only, don't block workflow)
+  - Story ID prefixes: FIX- for code review, QA- for QA findings
+  - Complete example transformations for each severity level
+  - Output to state/remediation-prd.json or state/qa-remediation-prd.json, then copy to state/prd.json
+- Files changed:
+  - .claude/plugins/ralph-advanced/prompts/remediation-prd.md (new, 344 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-014 passes: true)
+- **Learnings for future iterations:**
+  - Remediation stories should be focused - one fix per finding, not combined
+  - Always include "Typecheck passes" as final acceptance criterion for consistency
+  - The notes field preserves traceability to original finding (source + detail)
+  - Sorting by priority ensures CRITICAL issues are addressed first
+  - This prompt can be used standalone or referenced by Phase 4 and Phase 5 prompts
+---
+
+## 2026-01-21T15:00:43Z - US-015
+- What was implemented:
+  - Created `.claude/plugins/ralph-advanced/AGENTS.md` with plugin architecture
+    - Workflow diagram (ASCII art)
+    - Agent definitions for all 5 phases plus remediation
+    - State machine documentation
+    - Key files and commands tables
+    - Environment variables reference
+    - Patterns section (return codes, machine-parseable output, branch naming)
+  - Created `.claude/plugins/ralph-advanced/README.md` with comprehensive docs
+    - Installation instructions
+    - Prerequisites (required: Claude Code, Git; optional: code-simplifier)
+    - Usage examples with all CLI options
+    - ASCII workflow diagram
+    - Phase-by-phase explanations
+    - State management documentation
+    - File structure reference
+    - Troubleshooting section
+  - Created `.claude/plugins/ralph-advanced/prd.json.example`
+    - Sample notification system feature
+    - 5 user stories with acceptance criteria
+    - Demonstrates proper format for branchName, priority, passes fields
+- Files changed:
+  - .claude/plugins/ralph-advanced/AGENTS.md (new, ~180 lines)
+  - .claude/plugins/ralph-advanced/README.md (new, ~270 lines)
+  - .claude/plugins/ralph-advanced/prd.json.example (new, ~55 lines)
+  - .claude/plugins/ralph-simple/prd.json (updated US-015 passes: true)
+- **Learnings for future iterations:**
+  - AGENTS.md should focus on architecture and agent definitions, not usage (that's README's job)
+  - ASCII diagrams work well for workflow visualization in plain text files
+  - The prd.json.example should be realistic but simple enough to serve as a template
+  - Always include a troubleshooting section in README for common issues
+---
+
+## 2026-01-21T15:15:00Z - US-016
+- What was implemented:
+  - Created `state/SCHEMA.md` with comprehensive JSON schema documentation
+  - Added `qa_cycle`, `max_qa_cycles`, and `feature_branch` fields to state
+  - Implemented proper `--resume` flag that:
+    - Validates JSON syntax and required fields
+    - Determines resume point based on current_phase and phase_status
+    - Restores configuration (skip flags, max cycles) from saved state
+    - Skips already completed phases
+    - Retries running/failed phases
+    - Returns to Phase 2 for needs_remediation status
+  - Implemented graceful corrupted state handling:
+    - Backs up corrupted file to `.corrupted`
+    - Logs clear warning with specific error
+    - Exits with instruction to restart without --resume
+  - Added `--max-qa-cycles` CLI option
+  - Fixed arithmetic warning increment to work with `set -e`
+- Files changed:
+  - .claude/plugins/ralph-advanced/state/SCHEMA.md (new, ~175 lines)
+  - .claude/plugins/ralph-advanced/ralph-advanced.sh (modified, ~100 lines added)
+  - .claude/plugins/ralph-simple/prd.json (updated US-016 passes: true)
+- **Learnings for future iterations:**
+  - `((var++))` returns 0 when var is 0, which causes `set -e` to exit; use `var=$((var + 1))` instead
+  - State validation should check both JSON syntax AND required fields/values
+  - Always backup corrupted state before deleting (user may want to manually inspect)
+  - Resume logic has 3 key decisions: retry (running/failed), remediate (needs_remediation), or advance (completed)
+  - Python one-liners are good for JSON validation since bash has no native JSON support
 ---

@@ -10,6 +10,7 @@
 # Options:
 #   --max-iterations N     Maximum iterations per phase (default: 50)
 #   --max-review-cycles N  Maximum code review cycles (default: 5)
+#   --max-qa-cycles N      Maximum QA cycles (default: 3)
 #   --skip-simplify        Skip Phase 3 (Code Simplifier)
 #   --skip-qa              Skip Phase 5 (QA Assessment)
 #   --resume               Resume from last saved state
@@ -27,13 +28,16 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts"
 # Default options
 MAX_ITERATIONS=50
 MAX_REVIEW_CYCLES=5
+MAX_QA_CYCLES=3
 SKIP_SIMPLIFY=false
 SKIP_QA=false
 RESUME=false
 INPUT_FILE=""
+RESUME_PHASE=""
 
-# Phases
+# Phases (ordered)
 PHASES=("prd" "implement" "simplify" "review" "qa")
+declare -A PHASE_INDEX=( ["prd"]=0 ["implement"]=1 ["simplify"]=2 ["review"]=3 ["qa"]=4 )
 
 # Colors for output
 RED='\033[0;31m'
@@ -71,6 +75,7 @@ Usage: $(basename "$0") [OPTIONS] <input-file>
 Options:
   --max-iterations N     Maximum iterations per phase (default: 50)
   --max-review-cycles N  Maximum code review cycles (default: 5)
+  --max-qa-cycles N      Maximum QA cycles (default: 3)
   --skip-simplify        Skip Phase 3 (Code Simplifier)
   --skip-qa              Skip Phase 5 (QA Assessment)
   --resume               Resume from last saved state
@@ -82,6 +87,13 @@ Phases:
   3. Simplify    - Run code-simplifier plugin (optional)
   4. Review      - Run 4-agent code review with remediation loop
   5. QA          - Run QA assessment and verification
+
+Resume:
+  When using --resume, the orchestrator:
+  - Loads the existing state from state/orchestration.json
+  - Determines the resume point based on phase status
+  - Continues from where it left off (or retries failed phases)
+  - Restores configuration (skip flags, max cycles) from saved state
 
 Example:
   $(basename "$0") feature-idea.md
@@ -137,7 +149,7 @@ check_prerequisites() {
             log_warn "code-simplifier plugin not found. Phase 3 will be skipped."
             log_warn "Install from: code-simplifier@claude-plugins-official"
             SKIP_SIMPLIFY=true
-            ((warnings++))
+            warnings=$((warnings + 1))
         fi
     fi
 
@@ -172,9 +184,12 @@ init_state() {
         "qa": "pending"
     },
     "review_cycle": 0,
+    "qa_cycle": 0,
     "max_review_cycles": $MAX_REVIEW_CYCLES,
+    "max_qa_cycles": $MAX_QA_CYCLES,
     "skip_simplify": $SKIP_SIMPLIFY,
     "skip_qa": $SKIP_QA,
+    "feature_branch": null,
     "started_at": "$timestamp",
     "updated_at": "$timestamp",
     "completed_at": null,
@@ -191,14 +206,160 @@ load_state() {
         exit 1
     fi
 
-    # Validate JSON
-    if ! python3 -c "import json; json.load(open('$STATE_FILE'))" 2>/dev/null; then
-        log_error "State file is corrupted. Resetting..."
+    # Validate JSON syntax and required fields
+    local validation_result
+    validation_result=$(python3 << 'PYEOF'
+import json
+import sys
+
+try:
+    with open('STATE_FILE_PLACEHOLDER', 'r') as f:
+        state = json.load(f)
+
+    # Check required fields
+    required_fields = [
+        'input_file', 'current_phase', 'phase_status',
+        'review_cycle', 'started_at', 'updated_at'
+    ]
+    missing = [f for f in required_fields if f not in state]
+    if missing:
+        print(f"INVALID:Missing fields: {', '.join(missing)}")
+        sys.exit(0)
+
+    # Check phase_status has all phases
+    required_phases = ['prd', 'implement', 'simplify', 'review', 'qa']
+    if 'phase_status' in state:
+        missing_phases = [p for p in required_phases if p not in state['phase_status']]
+        if missing_phases:
+            print(f"INVALID:Missing phase statuses: {', '.join(missing_phases)}")
+            sys.exit(0)
+
+    # Check current_phase is valid
+    valid_phases = required_phases + ['completed']
+    if state.get('current_phase') not in valid_phases:
+        print(f"INVALID:Invalid current_phase: {state.get('current_phase')}")
+        sys.exit(0)
+
+    print("VALID")
+except json.JSONDecodeError as e:
+    print(f"INVALID:JSON parse error: {e}")
+except Exception as e:
+    print(f"INVALID:Unexpected error: {e}")
+PYEOF
+)
+    validation_result="${validation_result//STATE_FILE_PLACEHOLDER/$STATE_FILE}"
+
+    # Re-run with the actual path
+    validation_result=$(python3 << EOF
+import json
+import sys
+
+try:
+    with open('$STATE_FILE', 'r') as f:
+        state = json.load(f)
+
+    # Check required fields
+    required_fields = [
+        'input_file', 'current_phase', 'phase_status',
+        'review_cycle', 'started_at', 'updated_at'
+    ]
+    missing = [f for f in required_fields if f not in state]
+    if missing:
+        print(f"INVALID:Missing fields: {', '.join(missing)}")
+        sys.exit(0)
+
+    # Check phase_status has all phases
+    required_phases = ['prd', 'implement', 'simplify', 'review', 'qa']
+    if 'phase_status' in state:
+        missing_phases = [p for p in required_phases if p not in state['phase_status']]
+        if missing_phases:
+            print(f"INVALID:Missing phase statuses: {', '.join(missing_phases)}")
+            sys.exit(0)
+
+    # Check current_phase is valid
+    valid_phases = required_phases + ['completed']
+    if state.get('current_phase') not in valid_phases:
+        print(f"INVALID:Invalid current_phase: {state.get('current_phase')}")
+        sys.exit(0)
+
+    print("VALID")
+except json.JSONDecodeError as e:
+    print(f"INVALID:JSON parse error: {e}")
+except Exception as e:
+    print(f"INVALID:Unexpected error: {e}")
+EOF
+)
+
+    if [[ "$validation_result" != "VALID" ]]; then
+        local error_msg="${validation_result#INVALID:}"
+        log_warn "State file is corrupted: $error_msg"
+        log_warn "Backing up corrupted state to: $STATE_FILE.corrupted"
+        cp "$STATE_FILE" "$STATE_FILE.corrupted"
         rm -f "$STATE_FILE"
+        log_error "State has been reset. Please restart without --resume flag."
         exit 1
     fi
 
+    # Restore configuration from state
+    SKIP_SIMPLIFY=$(get_state "skip_simplify" 2>/dev/null || echo "false")
+    SKIP_QA=$(get_state "skip_qa" 2>/dev/null || echo "false")
+    MAX_REVIEW_CYCLES=$(get_state "max_review_cycles" 2>/dev/null || echo "5")
+    MAX_QA_CYCLES=$(get_state "max_qa_cycles" 2>/dev/null || echo "3")
+    INPUT_FILE=$(get_state "input_file")
+
     log_info "Loaded state from: $STATE_FILE"
+    log_info "  Input file: $INPUT_FILE"
+    log_info "  Current phase: $(get_state 'current_phase')"
+    log_info "  Review cycle: $(get_state 'review_cycle')"
+}
+
+determine_resume_point() {
+    local current_phase
+    current_phase=$(get_state "current_phase")
+
+    # Check if already completed
+    if [[ "$current_phase" == "completed" ]]; then
+        log_success "Orchestration already completed."
+        log_info "To start a new run, delete $STATE_FILE and run without --resume."
+        exit 0
+    fi
+
+    local phase_status
+    phase_status=$(get_state "phase_status.$current_phase")
+
+    case "$phase_status" in
+        "running"|"failed")
+            # Retry the current phase
+            RESUME_PHASE="$current_phase"
+            log_info "Resuming from phase '$current_phase' (status: $phase_status)"
+            ;;
+        "needs_remediation")
+            # Go back to implement phase
+            RESUME_PHASE="implement"
+            log_info "Phase '$current_phase' needs remediation, resuming from 'implement'"
+            ;;
+        "completed"|"completed_with_warnings"|"skipped")
+            # Move to next phase
+            local phase_idx=${PHASE_INDEX[$current_phase]}
+            local next_idx=$((phase_idx + 1))
+            if [[ $next_idx -ge ${#PHASES[@]} ]]; then
+                log_success "All phases completed."
+                update_state "current_phase" '"completed"'
+                exit 0
+            fi
+            RESUME_PHASE="${PHASES[$next_idx]}"
+            log_info "Phase '$current_phase' completed, resuming from '${PHASES[$next_idx]}'"
+            ;;
+        "pending")
+            # Start this phase
+            RESUME_PHASE="$current_phase"
+            log_info "Resuming from phase '$current_phase' (not yet started)"
+            ;;
+        *)
+            log_warn "Unknown phase status: $phase_status, restarting from '$current_phase'"
+            RESUME_PHASE="$current_phase"
+            ;;
+    esac
 }
 
 update_state() {
@@ -473,40 +634,73 @@ run_orchestration() {
     log_info "Starting Ralph Advanced orchestration..."
     log_info "Max iterations: $MAX_ITERATIONS"
     log_info "Max review cycles: $MAX_REVIEW_CYCLES"
+    log_info "Max QA cycles: $MAX_QA_CYCLES"
     log_info "Skip simplify: $SKIP_SIMPLIFY"
     log_info "Skip QA: $SKIP_QA"
 
-    # Phase 1: PRD
-    run_phase_1_prd || return 1
+    # Determine starting phase
+    local start_phase_idx=0
+    if [[ -n "$RESUME_PHASE" ]]; then
+        start_phase_idx=${PHASE_INDEX[$RESUME_PHASE]}
+        log_info "Resuming from phase: $RESUME_PHASE (index: $start_phase_idx)"
+    fi
+
+    # Phase 1: PRD (only if starting from beginning or resuming at prd)
+    if [[ $start_phase_idx -le 0 ]]; then
+        run_phase_1_prd || return 1
+    else
+        log_info "Skipping Phase 1 (PRD) - already completed"
+    fi
 
     # Main implementation/review loop
     local continue_loop=true
+    local loop_start_phase=$start_phase_idx
+    if [[ $loop_start_phase -lt 1 ]]; then
+        loop_start_phase=1  # Minimum is implement phase
+    fi
+
     while [[ "$continue_loop" == "true" ]]; do
-        # Phase 2: Implementation
-        run_phase_2_implement || return 1
+        # Phase 2: Implementation (if resuming at or before implement)
+        if [[ $loop_start_phase -le 1 ]]; then
+            run_phase_2_implement || return 1
+        else
+            log_info "Skipping Phase 2 (Implementation) - already completed"
+        fi
 
-        # Phase 3: Simplify (optional)
-        run_phase_3_simplify || return 1
+        # Phase 3: Simplify (optional, if resuming at or before simplify)
+        if [[ $loop_start_phase -le 2 ]]; then
+            run_phase_3_simplify || return 1
+        else
+            log_info "Skipping Phase 3 (Simplify) - already completed"
+        fi
 
-        # Phase 4: Review
+        # Phase 4: Review (if resuming at or before review)
         local review_result=0
-        run_phase_4_review || review_result=$?
+        if [[ $loop_start_phase -le 3 ]]; then
+            run_phase_4_review || review_result=$?
+        else
+            log_info "Skipping Phase 4 (Review) - already completed"
+        fi
 
         if [[ $review_result -eq 2 ]]; then
             # Remediation needed - loop back to Phase 2
             log_info "Looping back to Phase 2 for remediation..."
+            loop_start_phase=1  # Reset to implement phase for next iteration
             continue
         elif [[ $review_result -ne 0 ]]; then
             return 1
         fi
 
-        # Phase 5: QA (optional)
+        # Phase 5: QA (optional, if resuming at or before qa)
         local qa_result=0
-        run_phase_5_qa || qa_result=$?
+        if [[ $loop_start_phase -le 4 ]]; then
+            run_phase_5_qa || qa_result=$?
+        fi
 
         if [[ $qa_result -eq 2 ]]; then
             # QA issues found - loop back to Phase 2
             log_info "Looping back to Phase 2 for QA fixes..."
+            loop_start_phase=1  # Reset to implement phase for next iteration
             continue
         elif [[ $qa_result -ne 0 ]]; then
             return 1
@@ -518,6 +712,7 @@ run_orchestration() {
 
     # Mark completion
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    update_state "current_phase" '"completed"'
     update_state "completed_at" "\"$timestamp\""
 
     log_success "========================================"
@@ -539,6 +734,10 @@ parse_args() {
                 ;;
             --max-review-cycles)
                 MAX_REVIEW_CYCLES="$2"
+                shift 2
+                ;;
+            --max-qa-cycles)
+                MAX_QA_CYCLES="$2"
                 shift 2
                 ;;
             --skip-simplify)
@@ -595,6 +794,7 @@ main() {
     # Initialize or load state
     if [[ "$RESUME" == "true" ]]; then
         load_state
+        determine_resume_point
     else
         init_state "$INPUT_FILE"
     fi
