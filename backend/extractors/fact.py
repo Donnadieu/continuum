@@ -1,6 +1,6 @@
 """Fact/Semantic knowledge extractor from raw artifacts."""
 
-import logging
+import structlog
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -14,7 +14,7 @@ from backend.memory.schemas.evidence import EvidenceRecord
 from backend.memory.schemas.semantic import SemanticKnowledgeRecord
 from backend.storage.interface import StorageService, get_storage_service
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Re-export for backward compatibility
 __all__ = ["FactExtractor", "FACT_EXTRACTION_PROMPT"]
@@ -94,7 +94,7 @@ class FactExtractor:
         # Serialize raw data to text content for LLM analysis
         content = self._llm_extractor.serialize_content(raw_data)
         if not content.strip():
-            logger.debug(f"No content to extract facts from for source {source_id}")
+            logger.debug("No content to extract facts from", source_id=source_id)
             return []
 
         # Extract facts using LLM
@@ -107,13 +107,13 @@ class FactExtractor:
                 max_tokens=2000,
             )
         except Exception as e:
-            logger.error(f"LLM extraction failed for source {source_id}: {e}")
+            logger.error("LLM extraction failed", source_id=source_id, error=str(e))
             return []
 
         # Parse LLM response
         extracted_facts = self._llm_extractor.parse_llm_response(response)
         if not extracted_facts:
-            logger.debug(f"No facts extracted from source {source_id}")
+            logger.debug("No facts extracted", source_id=source_id)
             return []
 
         # Create knowledge records with provenance
@@ -130,10 +130,10 @@ class FactExtractor:
                 )
                 results.append((knowledge, evidence))
             except Exception as e:
-                logger.warning(f"Failed to create knowledge record: {e}")
+                logger.warning("Failed to create knowledge record", error=str(e))
                 continue
 
-        logger.info(f"Extracted {len(results)} facts from source {source_id}")
+        logger.info("Extracted facts from source", count=len(results), source_id=source_id)
         return results
 
     async def _create_knowledge_with_provenance(
@@ -185,7 +185,7 @@ class FactExtractor:
         try:
             embedding = await self.llm.embed(fact_text)
         except Exception as e:
-            logger.debug(f"Failed to generate embedding: {e}")
+            logger.debug("Failed to generate embedding", error=str(e))
 
         knowledge = SemanticKnowledgeRecord(
             id=knowledge_urn,
@@ -244,14 +244,14 @@ class FactExtractor:
                             user_id=user_id,
                         )
                         if reinforced:
-                            logger.debug(f"Reinforced existing knowledge for: {knowledge.fact[:50]}...")
+                            logger.debug("Reinforced existing knowledge", fact_preview=knowledge.fact[:50])
 
                     # Always add to results, whether reinforced or new
                     all_results.append((knowledge, evidence))
 
             except Exception as e:
-                logger.error(f"Failed to process artifact {source_id}: {e}")
+                logger.error("Failed to process artifact", source_id=source_id, error=str(e))
                 continue
 
-        logger.info(f"Processed {len(artifacts)} artifacts, extracted {len(all_results)} facts")
+        logger.info("Processed artifacts", artifacts_count=len(artifacts), facts_extracted=len(all_results))
         return all_results

@@ -8,7 +8,7 @@ This is the primary service class that should be used by API endpoints
 for person, episode, relationship, and evidence operations.
 """
 
-import logging
+import structlog
 from typing import Any
 from uuid import UUID
 
@@ -26,7 +26,7 @@ from backend.memory.episode_ops import EpisodeOperations, MEMORY_TYPE_EPISODE
 from backend.memory.relationship_ops import RelationshipOperations, MEMORY_TYPE_RELATIONSHIP
 from backend.memory.evidence_ops import EvidenceOperations, MEMORY_TYPE_EVIDENCE
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class MemoryService:
@@ -136,7 +136,7 @@ class MemoryService:
                 limit=limit, score_threshold=score_threshold,
             )
         except Exception as e:
-            logger.warning(f"Neo4j semantic search failed: {e}, returning empty results")
+            logger.warning("Neo4j semantic search failed, returning empty results", error=str(e))
             return []
 
     # Index Operations
@@ -164,7 +164,7 @@ class MemoryService:
             for evidence in await self.list_evidence(user_id):
                 await self._evidence_ops.index_evidence(user_id, evidence)
                 count += 1
-        logger.info(f"Rebuilt index for user {user_id}: {count} records")
+        logger.info("Rebuilt index for user", user_id=str(user_id), records=count)
         return count
 
     async def rebuild_graph(self, user_id: UUID, memory_types: list[str] | None = None) -> int:

@@ -4,13 +4,13 @@ Contains Neo4j graph operations for knowledge reinforcement
 and indexing. Split from fact.py to separate concerns.
 """
 
-import logging
+import structlog
 from typing import Any, Optional
 
 from backend.graph.service import Neo4jService
 from backend.memory.schemas.semantic import SemanticKnowledgeRecord
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class FactGraphOperations:
@@ -112,7 +112,7 @@ class FactGraphOperations:
                         return True
 
         except Exception as e:
-            logger.warning(f"Failed to check/reinforce knowledge: {e}")
+            logger.warning("Failed to check/reinforce knowledge", error=str(e))
 
         return False
 
@@ -152,7 +152,7 @@ class FactGraphOperations:
             )
 
         except Exception as e:
-            logger.warning(f"Failed to index knowledge in graph: {e}")
+            logger.warning("Failed to index knowledge in graph", error=str(e))
 
     async def process_knowledge_with_reinforcement(
         self,
@@ -174,7 +174,7 @@ class FactGraphOperations:
         # Try to reinforce existing knowledge first
         reinforced = await self.check_and_reinforce_knowledge(knowledge, user_id)
         if reinforced:
-            logger.debug(f"Reinforced existing knowledge for: {knowledge.fact[:50]}...")
+            logger.debug("Reinforced existing knowledge", fact_preview=knowledge.fact[:50])
             return True
 
         # Index as new knowledge

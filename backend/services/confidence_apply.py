@@ -3,13 +3,13 @@
 Applies user answers from prompts to the Neo4j graph.
 """
 
-import logging
+import structlog
 from typing import Optional
 from uuid import UUID
 
 from backend.graph.service import Neo4jService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class AnswerApplicator:
@@ -65,7 +65,7 @@ class AnswerApplicator:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to apply answer to graph: {e}")
+            logger.error("Failed to apply answer to graph", error=str(e))
             return False
 
     async def _apply_confirmation(

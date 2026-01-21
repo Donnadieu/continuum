@@ -7,7 +7,7 @@ to separate concerns. This module is deprecated along with MemoryCoordinator.
     This module is deprecated. Use MemoryService for memory operations.
 """
 
-import logging
+import structlog
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -15,7 +15,7 @@ from backend.graph.service import Neo4jService
 from backend.memory.schemas.base import CanonicalRecord
 from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class GraphSyncOperations:
@@ -102,7 +102,7 @@ class GraphSyncOperations:
                             "embedding": record_data.get("embedding"),
                         })
             except Exception as e:
-                logger.warning(f"Error reading {memory_type} memories: {e}")
+                logger.warning("Error reading memories", memory_type=memory_type, error=str(e))
                 continue
 
         # Rebuild graph
@@ -111,7 +111,7 @@ class GraphSyncOperations:
             user_id=str(user_id),
         )
 
-        logger.info(f"Rebuilt graph for user {user_id}: {count} records")
+        logger.info("Rebuilt graph for user", user_id=str(user_id), records=count)
         return count
 
     async def sync_record_to_graph(
@@ -192,5 +192,5 @@ class GraphSyncOperations:
                 return result.model_dump()
             return None
         except Exception as e:
-            logger.debug(f"Error reading raw memory: {e}")
+            logger.debug("Error reading raw memory", error=str(e))
             return None

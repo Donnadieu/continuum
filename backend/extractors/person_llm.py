@@ -5,11 +5,11 @@ used by PersonExtractor. Split from person.py to separate concerns.
 """
 
 import json
-import logging
+import structlog
 import re
 from typing import Any
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 # LLM prompt for person extraction
@@ -130,7 +130,7 @@ class PersonLLMExtractor:
                 return result
             return []
         except json.JSONDecodeError as e:
-            logger.warning(f"Failed to parse LLM response as JSON: {e}")
+            logger.warning("Failed to parse LLM response as JSON", error=str(e))
             return []
 
     def get_excerpt(

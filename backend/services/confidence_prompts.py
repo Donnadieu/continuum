@@ -4,7 +4,7 @@ Identifies low-confidence entities in Neo4j and generates
 appropriate prompts for user verification.
 """
 
-import logging
+import structlog
 from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.graph.service import Neo4jService
 from backend.services.prompt_queue import PromptQueueService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Default confidence thresholds
 DEFAULT_CONFIDENCE_THRESHOLD = 0.7
@@ -228,7 +228,7 @@ class PromptGenerator:
 
         except Exception as e:
             # APOC might not be installed - fall back to simpler matching
-            logger.warning(f"Duplicate detection query failed: {e}")
+            logger.warning("Duplicate detection query failed", error=str(e))
             return []
 
     async def generate_prompts_for_user(
@@ -379,5 +379,5 @@ class PromptGenerator:
                 )
                 prompts_created += 1
 
-        logger.info(f"Generated {prompts_created} prompts for user {user_id}")
+        logger.info("Generated prompts for user", prompts_created=prompts_created, user_id=str(user_id))
         return prompts_created

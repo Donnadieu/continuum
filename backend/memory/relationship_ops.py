@@ -3,7 +3,7 @@
 Contains all relationship-related CRUD operations and Neo4j indexing logic.
 """
 
-import logging
+import structlog
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from backend.graph.service import Neo4jService
     from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Memory type constant for storage paths
 MEMORY_TYPE_RELATIONSHIP = "relationship"
@@ -69,7 +69,7 @@ class RelationshipOperations:
             data=relationship,
         )
 
-        logger.info(f"Saved relationship: {relationship.id}")
+        logger.info("Saved relationship", relationship_id=relationship.id)
 
         if self.graph_available:
             await self._index_relationship_in_graph(user_id, relationship)

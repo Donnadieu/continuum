@@ -8,13 +8,13 @@ Handles query operations for Neo4j:
 """
 
 import json
-import logging
+import structlog
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from backend.graph.setup import Neo4jConnection
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class Neo4jQueryOperations:
@@ -209,7 +209,7 @@ class Neo4jQueryOperations:
         async with await self._connection.get_session() as session:
             await session.run(clear_query, user_id=str(user_id))
 
-        logger.info(f"Cleared existing graph data for user {user_id}")
+        logger.info("Cleared existing graph data for user", user_id=str(user_id))
 
         # Index all records
         count = 0
@@ -239,7 +239,7 @@ class Neo4jQueryOperations:
                     properties=rel.get("properties"),
                 )
 
-        logger.info(f"Rebuilt graph index: {count} records for user {user_id}")
+        logger.info("Rebuilt graph index", count=count, user_id=str(user_id))
         return count
 
 
@@ -312,7 +312,7 @@ class Neo4jIndexOperations:
                 properties=clean_props,
             )
 
-        logger.debug(f"Indexed {record_type} record: {record_id}")
+        logger.debug("Indexed record", record_type=record_type, record_id=record_id)
 
     async def create_relationship(
         self,
@@ -363,4 +363,4 @@ class Neo4jIndexOperations:
                 properties=rel_props,
             )
 
-        logger.debug(f"Created relationship: {from_id} -[{relationship_type}]-> {to_id}")
+        logger.debug("Created relationship", from_id=from_id, relationship_type=relationship_type, to_id=to_id)

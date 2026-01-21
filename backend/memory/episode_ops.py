@@ -3,7 +3,7 @@
 Contains all episode-related CRUD operations and Neo4j indexing logic.
 """
 
-import logging
+import structlog
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from backend.graph.service import Neo4jService
     from backend.storage.interface import StorageService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Memory type constant for storage paths
 MEMORY_TYPE_EPISODE = "episode"
@@ -69,7 +69,7 @@ class EpisodeOperations:
             data=episode,
         )
 
-        logger.info(f"Saved episode: {episode.id}")
+        logger.info("Saved episode", episode_id=episode.id)
 
         if self.graph_available:
             await self._index_episode_in_graph(user_id, episode)

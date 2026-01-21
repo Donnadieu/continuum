@@ -11,7 +11,7 @@ RelationshipGraphOps in relationship_graph.py.
 """
 
 import json
-import logging
+import structlog
 import re
 from datetime import datetime
 from typing import Any
@@ -36,7 +36,7 @@ from backend.memory.schemas.relationship import (
 from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 RELATIONSHIP_EXTRACTION_PROMPT = """
 Analyze the following content and identify relationships between the user and people mentioned.
@@ -283,11 +283,11 @@ class RelationshipExtractor:
 
             # Parse JSON response
             relationships = self._parse_llm_response(response)
-            logger.info(f"Extracted {len(relationships)} relationships from content")
+            logger.info("Extracted relationships from content", count=len(relationships))
             return relationships
 
         except Exception as e:
-            logger.error(f"Failed to extract relationships: {e}")
+            logger.error("Failed to extract relationships", error=str(e))
             return []
 
     def _parse_llm_response(self, response: str) -> list[dict[str, Any]]:
@@ -330,7 +330,7 @@ class RelationshipExtractor:
             except json.JSONDecodeError:
                 pass
 
-        logger.warning(f"Could not parse LLM response as JSON: {response[:200]}")
+        logger.warning("Could not parse LLM response as JSON", response_preview=response[:200])
         return []
 
     def _validate_relationships(
@@ -451,7 +451,7 @@ class RelationshipExtractor:
 
             # Save evidence via MemoryService
             await self.memory_service.save_evidence(user_uuid, evidence)
-            logger.info(f"Saved evidence {evidence.id} to Storage")
+            logger.info("Saved evidence to Storage", evidence_id=evidence.id)
 
             # Create claim record
             claim_text = (
@@ -483,7 +483,7 @@ class RelationshipExtractor:
                 memory_id=UUID(claim.id.split(":")[-1]),
                 data=claim,
             )
-            logger.info(f"Saved claim {claim.id} to Storage")
+            logger.info("Saved claim to Storage", claim_id=claim.id)
 
             # Create RelationshipRecord using MemoryService
             # Use person_id if provided, otherwise create a placeholder URN
@@ -509,14 +509,14 @@ class RelationshipExtractor:
             # Save relationship via MemoryService (handles both Storage and Neo4j)
             await self.memory_service.save_relationship(user_uuid, rel_record)
             logger.info(
-                f"Saved RelationshipRecord for {relationship['person_name']} "
-                f"to Storage via MemoryService"
+                "Saved RelationshipRecord to Storage via MemoryService",
+                person_name=relationship["person_name"],
             )
 
             return rel_record, evidence
 
         except Exception as e:
-            logger.error(f"Failed to create relationship with provenance: {e}")
+            logger.error("Failed to create relationship with provenance", error=str(e))
             return None, None
 
     async def process_for_user(
@@ -567,7 +567,7 @@ class RelationshipExtractor:
 
         # Get known people for context (via graph ops)
         known_people = await self._graph_ops.get_known_people(user_id)
-        logger.info(f"Found {len(known_people)} known people for context")
+        logger.info("Found known people for context", count=len(known_people))
 
         # Extract relationships
         relationships = await self.extract_from_raw(

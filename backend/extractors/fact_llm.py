@@ -5,11 +5,11 @@ used by FactExtractor. Split from fact.py to separate concerns.
 """
 
 import json
-import logging
+import structlog
 import re
 from typing import Any, Dict, List
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 FACT_EXTRACTION_PROMPT = """
@@ -93,7 +93,7 @@ class FactLLMExtractor:
         try:
             return json.dumps(filtered_data, indent=2, default=str)
         except (TypeError, ValueError) as e:
-            logger.debug(f"JSON serialization failed for filtered_data: {e}")
+            logger.debug("JSON serialization failed for filtered_data", error=str(e))
             return str(filtered_data) if filtered_data else ""
 
     def parse_llm_response(self, response: str) -> List[Dict[str, Any]]:
@@ -135,7 +135,7 @@ class FactLLMExtractor:
                 ]
             return []
         except json.JSONDecodeError:
-            logger.warning(f"Failed to parse LLM response as JSON: {response[:200]}...")
+            logger.warning("Failed to parse LLM response as JSON", response_preview=response[:200])
             return []
 
     def find_excerpt(

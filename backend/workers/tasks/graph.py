@@ -6,13 +6,13 @@ Handles:
 - Relationship inference
 """
 
-import logging
+import structlog
 from typing import List, Optional
 from uuid import UUID
 
 from backend.workers.base import task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def register_graph_tasks() -> None:
@@ -41,7 +41,7 @@ def register_graph_tasks() -> None:
             return {"user_id": user_id, "records_indexed": count}
 
         except Exception as e:
-            logger.error(f"Failed to rebuild graph for user {user_id}: {e}")
+            logger.error("Failed to rebuild graph for user", user_id=user_id, error=str(e))
             raise
         finally:
             await neo4j.close()
@@ -77,11 +77,11 @@ def register_graph_tasks() -> None:
                 properties=properties,
             )
 
-            logger.debug(f"Indexed record {record_id} in graph")
+            logger.debug("Indexed record in graph", record_id=record_id)
             return True
 
         except Exception as e:
-            logger.error(f"Failed to index record {record_id}: {e}")
+            logger.error("Failed to index record", record_id=record_id, error=str(e))
             return False
         finally:
             await neo4j.close()
@@ -123,11 +123,11 @@ def register_graph_tasks() -> None:
                 properties=properties,
             )
 
-            logger.debug(f"Created relationship {from_id} -> {to_id}")
+            logger.debug("Created relationship", from_id=from_id, to_id=to_id)
             return True
 
         except Exception as e:
-            logger.error(f"Failed to create relationship: {e}")
+            logger.error("Failed to create relationship", error=str(e))
             return False
         finally:
             await neo4j.close()
@@ -182,11 +182,11 @@ def register_graph_tasks() -> None:
                 )
                 count += 1
 
-            logger.info(f"Inferred {count} relationships for user {user_id}")
+            logger.info("Inferred relationships for user", count=count, user_id=user_id)
             return {"user_id": user_id, "relationships_created": count}
 
         except Exception as e:
-            logger.error(f"Failed to infer relationships: {e}")
+            logger.error("Failed to infer relationships", error=str(e))
             raise
         finally:
             await neo4j.close()
@@ -210,7 +210,7 @@ def register_graph_tasks() -> None:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to optimize indexes: {e}")
+            logger.error("Failed to optimize indexes", error=str(e))
             return False
         finally:
             await neo4j.close()

@@ -5,7 +5,7 @@ for deferred (delayed) task execution.
 """
 
 import asyncio
-import logging
+import structlog
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from backend.workers.base import BackgroundWorker, Task, task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 @dataclass
@@ -167,7 +167,7 @@ class TaskScheduler:
         )
 
         self._scheduled_tasks[scheduled.id] = scheduled
-        logger.info(f"Scheduled task {scheduled.id}: {task_name} every {interval_seconds}s")
+        logger.info("Scheduled task", task_id=scheduled.id, task_name=task_name, interval_seconds=interval_seconds)
         return scheduled.id
 
     def schedule_hourly(
@@ -236,7 +236,7 @@ class TaskScheduler:
         )
 
         self._deferred_tasks[deferred.id] = deferred
-        logger.debug(f"Deferred task {deferred.id}: {task_name} in {delay_seconds}s")
+        logger.debug("Deferred task", task_id=deferred.id, task_name=task_name, delay_seconds=delay_seconds)
         return deferred.id
 
     def cancel_scheduled(self, task_id: str) -> bool:
@@ -250,7 +250,7 @@ class TaskScheduler:
         """
         if task_id in self._scheduled_tasks:
             del self._scheduled_tasks[task_id]
-            logger.info(f"Cancelled scheduled task {task_id}")
+            logger.info("Cancelled scheduled task", task_id=task_id)
             return True
         return False
 
@@ -265,7 +265,7 @@ class TaskScheduler:
         """
         if task_id in self._deferred_tasks:
             del self._deferred_tasks[task_id]
-            logger.debug(f"Cancelled deferred task {task_id}")
+            logger.debug("Cancelled deferred task", task_id=task_id)
             return True
         return False
 
@@ -319,21 +319,21 @@ class TaskScheduler:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"Scheduler loop error: {e}")
+                logger.error("Scheduler loop error", error=str(e))
                 await asyncio.sleep(self._check_interval)
 
     async def _submit_scheduled_task(self, task: ScheduledTask) -> None:
         """Submit a scheduled task for execution."""
         try:
             await self.worker.submit(task.name, *task.args, **task.kwargs)
-            logger.debug(f"Submitted scheduled task: {task.name}")
+            logger.debug("Submitted scheduled task", task_name=task.name)
         except Exception as e:
-            logger.error(f"Failed to submit scheduled task {task.name}: {e}")
+            logger.error("Failed to submit scheduled task", task_name=task.name, error=str(e))
 
     async def _submit_deferred_task(self, task: DeferredTask) -> None:
         """Submit a deferred task for execution."""
         try:
             await self.worker.submit(task.name, *task.args, **task.kwargs)
-            logger.debug(f"Submitted deferred task: {task.name}")
+            logger.debug("Submitted deferred task", task_name=task.name)
         except Exception as e:
-            logger.error(f"Failed to submit deferred task {task.name}: {e}")
+            logger.error("Failed to submit deferred task", task_name=task.name, error=str(e))

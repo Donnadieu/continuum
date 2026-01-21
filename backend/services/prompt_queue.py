@@ -6,7 +6,7 @@ Manages the lifecycle of user prompts:
 - Processing user responses and applying corrections
 """
 
-import logging
+import structlog
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import UUID
@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.models.user_prompt import UserPrompt
 from backend.db.repositories.prompts import PromptRepository
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 # Prompt type definitions with default options
@@ -254,7 +254,7 @@ class PromptQueueService:
         await self.session.flush()
         await self.session.refresh(prompt)
 
-        logger.info(f"Created prompt {prompt.id} for user {user_id}: {prompt_type}")
+        logger.info("Created prompt", prompt_id=str(prompt.id), user_id=str(user_id), prompt_type=prompt_type)
         return prompt
 
     async def respond_to_prompt(
@@ -280,7 +280,7 @@ class PromptQueueService:
             return None
 
         if prompt.status != "pending":
-            logger.warning(f"Prompt {prompt_id} already has status {prompt.status}")
+            logger.warning("Prompt already has status", prompt_id=str(prompt_id), status=prompt.status)
             return prompt
 
         prompt.answer = answer
@@ -291,7 +291,7 @@ class PromptQueueService:
         await self.session.flush()
         await self.session.refresh(prompt)
 
-        logger.info(f"User {user_id} answered prompt {prompt_id}: {answer}")
+        logger.info("User answered prompt", user_id=str(user_id), prompt_id=str(prompt_id), answer=answer)
         return prompt
 
     async def skip_prompt(
@@ -315,7 +315,7 @@ class PromptQueueService:
             return None
 
         if prompt.status != "pending":
-            logger.warning(f"Prompt {prompt_id} already has status {prompt.status}")
+            logger.warning("Prompt already has status", prompt_id=str(prompt_id), status=prompt.status)
             return prompt
 
         prompt.status = "skipped"
@@ -327,7 +327,7 @@ class PromptQueueService:
         await self.session.flush()
         await self.session.refresh(prompt)
 
-        logger.info(f"User {user_id} skipped prompt {prompt_id} for {show_after_hours}h")
+        logger.info("User skipped prompt", user_id=str(user_id), prompt_id=str(prompt_id), show_after_hours=show_after_hours)
         return prompt
 
     async def dismiss_prompt(
@@ -354,7 +354,7 @@ class PromptQueueService:
         await self.session.flush()
         await self.session.refresh(prompt)
 
-        logger.info(f"User {user_id} dismissed prompt {prompt_id}")
+        logger.info("User dismissed prompt", user_id=str(user_id), prompt_id=str(prompt_id))
         return prompt
 
     async def get_prompt_stats(self, user_id: UUID) -> dict:
@@ -427,7 +427,7 @@ class PromptQueueService:
         count = result.rowcount
 
         if count > 0:
-            logger.info(f"Expired {count} prompts")
+            logger.info("Expired prompts", count=count)
 
         return count
 

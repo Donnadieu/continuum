@@ -9,7 +9,7 @@ Google-specific sync tasks are in sync_google.py.
 Extraction tasks are in sync_extraction.py.
 """
 
-import logging
+import structlog
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,7 +17,7 @@ from typing import Any
 from backend.config import get_extractors_for_source
 from backend.workers.base import BackgroundWorker, task_registry
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 @dataclass
@@ -89,7 +89,7 @@ async def run_extraction(
         # Check if extractors are configured for this source type
         extractors = get_extractors_for_source(source_type)
         if not extractors:
-            logger.debug(f"No extractors configured for source_type: {source_type}")
+            logger.debug("No extractors configured for source_type", source_type=source_type)
             continue
 
         try:
@@ -104,7 +104,9 @@ async def run_extraction(
                 )
                 queued_count += 1
                 logger.debug(
-                    f"Queued extraction for {source_type}/{artifact_id} via worker"
+                    "Queued extraction via worker",
+                    source_type=source_type,
+                    artifact_id=artifact_id,
                 )
             else:
                 # Direct execution without worker (for testing/immediate processing)
@@ -118,7 +120,9 @@ async def run_extraction(
                     )
                     queued_count += 1
                     logger.debug(
-                        f"Executed extraction for {source_type}/{artifact_id} directly"
+                        "Executed extraction directly",
+                        source_type=source_type,
+                        artifact_id=artifact_id,
                     )
                 else:
                     # In development/test environments, fail loudly for misconfiguration
@@ -132,19 +136,22 @@ async def run_extraction(
                         )
                     # In production, log warning and continue
                     logger.warning(
-                        "process_extraction task not registered, "
-                        f"skipping extraction for {artifact_id}"
+                        "process_extraction task not registered, skipping extraction",
+                        artifact_id=artifact_id,
                     )
         except AssertionError:
             # Re-raise assertion errors (for dev/test environment checks)
             raise
         except Exception as e:
             logger.warning(
-                f"Failed to queue extraction for {source_type}/{artifact_id}: {e}"
+                "Failed to queue extraction",
+                source_type=source_type,
+                artifact_id=artifact_id,
+                error=str(e),
             )
             # Continue with other items
 
-    logger.info(f"Extraction completed: {queued_count} items queued for user {user_id}")
+    logger.info("Extraction completed", queued_count=queued_count, user_id=user_id)
     return queued_count
 
 
@@ -212,7 +219,7 @@ def _register_periodic_sync_task() -> None:
             stale_user_ids = [row[0] for row in result.fetchall()]
 
             stats.users_checked = len(stale_user_ids)
-            logger.info(f"Found {stats.users_checked} users with stale sources")
+            logger.info("Found users with stale sources", count=stats.users_checked)
 
             if not stale_user_ids:
                 logger.info("No users need syncing")
@@ -227,7 +234,7 @@ def _register_periodic_sync_task() -> None:
                 user_had_error = False
 
                 try:
-                    logger.debug(f"Syncing user {user_id_str}")
+                    logger.debug("Syncing user", user_id=user_id_str)
 
                     # Sync user's sources
                     sync_results = await sync_worker.sync_user_sources(
@@ -256,17 +263,19 @@ def _register_periodic_sync_task() -> None:
                     # Catch all errors for individual users to prevent affecting others
                     stats.users_with_errors += 1
                     error_msg = f"User {user_id_str}: {str(e)}"
-                    logger.error(f"Failed to sync user {user_id_str}: {e}")
+                    logger.error("Failed to sync user", user_id=user_id_str, error=str(e))
 
                     if len(stats.errors) < 100:
                         stats.errors.append(error_msg)
 
         # Log final statistics
         logger.info(
-            f"Periodic sync completed: checked={stats.users_checked}, "
-            f"synced={stats.users_synced}, errors={stats.users_with_errors}, "
-            f"sources_synced={stats.total_sources_synced}, "
-            f"sources_failed={stats.total_sources_failed}"
+            "Periodic sync completed",
+            checked=stats.users_checked,
+            synced=stats.users_synced,
+            errors=stats.users_with_errors,
+            sources_synced=stats.total_sources_synced,
+            sources_failed=stats.total_sources_failed,
         )
 
         return stats.to_dict()
