@@ -837,35 +837,189 @@ class TestEntityEndpoints:
             app.dependency_overrides.clear()
 
     # PATCH /api/v1/entities/{entity_id}
-    def test_update_entity_not_implemented(self, client, mock_user, mock_memory_service, entity_id):
-        """Test entity update returns not implemented."""
+    def test_update_entity_name_success(self, client, mock_user, mock_memory_service, entity_id):
+        """Test successful entity name update."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
         try:
             response = client.patch(
                 f"/api/v1/entities/{entity_id}",
-                params={"canonical_name": "Updated Name"},
+                json={"canonical_name": "Jonathan Doe"},
                 headers={"Authorization": "Bearer test-token"},
             )
 
-            assert response.status_code == 501
+            assert response.status_code == 200
             data = response.json()
-            assert "not yet implemented" in data["detail"].lower()
+            assert data["canonical_name"] == "Jonathan Doe"
+            # Verify save was called
+            mock_memory_service.save_person.assert_called_once()
         finally:
             app.dependency_overrides.clear()
 
-    def test_update_entity_with_type(self, client, mock_user, mock_memory_service, entity_id):
-        """Test updating entity type."""
+    def test_update_entity_attributes_success(self, client, mock_user, mock_memory_service, entity_id):
+        """Test successful entity attributes update."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
         try:
             response = client.patch(
                 f"/api/v1/entities/{entity_id}",
-                params={"entity_type": "organization"},
+                json={"attributes": {"current_company": "New Corp", "current_title": "CTO"}},
                 headers={"Authorization": "Bearer test-token"},
             )
 
-            assert response.status_code == 501
+            assert response.status_code == 200
+            data = response.json()
+            assert data["attributes"]["current_company"] == "New Corp"
+            assert data["attributes"]["current_title"] == "CTO"
+            mock_memory_service.save_person.assert_called_once()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_not_found(self, client, mock_user, mock_memory_service, entity_id):
+        """Test updating non-existent entity."""
+        mock_memory_service.get_person = AsyncMock(return_value=None)
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={"canonical_name": "Updated Name"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 404
+            data = response.json()
+            assert "not found" in data["detail"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_change_type_rejected(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that changing entity type to non-person is rejected."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={"entity_type": "organization"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 400
+            data = response.json()
+            assert "cannot change entity type" in data["detail"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_keep_type_person(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that setting entity type to person is allowed."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={"entity_type": "person"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_old_name_becomes_alias(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that old canonical name is added as alias when name changes."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        original_aliases = list(person.aliases)
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={"canonical_name": "Jonathan Doe"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Old name should be in aliases
+            alias_values = [a["alias_value"] for a in data["aliases"]]
+            assert "John Doe" in alias_values
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_marks_as_verified(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that updating an entity marks it as verified."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        person.is_verified = False
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={"canonical_name": "Updated Name"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            # Verify the person was marked as verified
+            assert person.is_verified is True
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_empty_body(self, client, mock_user, mock_memory_service, entity_id):
+        """Test update with empty body still works (no changes)."""
+        person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                f"/api/v1/entities/{entity_id}",
+                json={},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["canonical_name"] == "John Doe"  # Unchanged
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_update_entity_invalid_uuid(self, client, mock_user, mock_memory_service):
+        """Test update with invalid entity UUID."""
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.patch(
+                "/api/v1/entities/not-a-uuid",
+                json={"canonical_name": "Test"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 422
         finally:
             app.dependency_overrides.clear()
 
@@ -875,7 +1029,7 @@ class TestEntityEndpoints:
         try:
             response = client.patch(
                 f"/api/v1/entities/{entity_id}",
-                params={"canonical_name": "Test"},
+                json={"canonical_name": "Test"},
             )
 
             assert response.status_code == 401
