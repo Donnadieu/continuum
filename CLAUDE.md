@@ -488,6 +488,72 @@ Key data classes:
 - `Citation` - Source reference with type, ID, excerpt, confidence
 - `QueryResult` - Complete response with answer, citations, entities, confidence
 
+### Services (`backend/services/`)
+
+Business logic services for background processing, progressive capture, and data synchronization.
+
+- **BackgroundSync** (`background_sync.py`)
+  - Trigger async sync jobs without blocking OAuth callbacks
+  - Retry logic with configurable max retries and delay
+  - Task tracking for monitoring running sync operations
+  - Graceful handling of OAuth re-authentication errors
+  - Key functions:
+    - `trigger_background_sync()` - Fire-and-forget sync trigger
+    - `is_sync_running_for_user()` - Check if sync in progress
+    - `cancel_sync_for_user()` - Cancel running sync task
+
+- **ConfidenceScoringService** (`confidence.py`)
+  - Facade for progressive capture confidence operations
+  - Delegates to specialized modules:
+    - `PromptGenerator` (`confidence_prompts.py`) - Find low-confidence entities and generate prompts
+    - `AnswerApplicator` (`confidence_apply.py`) - Apply user answers to Neo4j graph
+  - Key methods:
+    - `get_low_confidence_entities()` - Query entities below confidence threshold
+    - `get_untyped_relationships()` - Find relationships without proper type
+    - `find_potential_duplicates()` - Identify duplicate entities by name similarity
+    - `generate_prompts_for_user()` - Create prompts for all low-confidence areas
+    - `apply_answer_to_graph()` - Apply user's answer to update graph
+
+- **PromptQueueService** (`prompt_queue.py`)
+  - Manages the lifecycle of progressive capture prompts
+  - Prompt types: relationship, significance, confirmation, disambiguation, preference
+  - Each prompt type has predefined question templates and answer options
+  - Key methods:
+    - `get_pending_prompts()` - Paginated list of pending prompts
+    - `create_prompt()` / `create_prompt_from_template()` - Create new prompts
+    - `respond_to_prompt()` - Record user's answer
+    - `skip_prompt()` - Defer prompt for later (configurable delay)
+    - `dismiss_prompt()` - Permanently dismiss a prompt
+    - `expire_old_prompts()` - Clean up expired prompts
+    - `get_prompt_stats()` - Statistics by status and type
+
+- **Sync Module** (`sync/`)
+  - Orchestrates data synchronization from external sources
+  - **SyncWorker** (`__init__.py`) - Main sync orchestrator
+    - Sync all connected sources for a user
+    - Individual source type sync (gmail, calendar, contacts)
+    - Continuous background sync loop with configurable interval
+    - State tracking via PostgreSQL (data_sources table)
+    - Fire-and-forget extraction after successful sync
+  - **Gmail Sync** (`gmail_sync.py`) - Gmail message synchronization
+    - Incremental sync using Gmail history API
+    - Full sync fallback when history expires
+  - **Calendar Sync** (`calendar_sync.py`) - Google Calendar event sync
+  - **Contacts Sync** (`contacts_sync.py`) - Google Contacts sync
+  - **Models** (`models.py`) - Data models: SyncResult, GmailMessage, CalendarEvent, Contact
+
+#### Sync Flow: Data Source to Memory
+
+```
+1. OAuth callback or manual trigger initiates sync
+2. BackgroundSync.trigger_background_sync() creates async task
+3. SyncWorker.sync_user_sources() fetches data via Google APIs
+4. Raw data written to Storage (gmail_sync, calendar_sync, contacts_sync)
+5. Sync status updated in data_sources table
+6. Extraction task created for entity extraction pipeline
+7. Entities indexed in Neo4j for search/retrieval
+```
+
 ## Testing
 
 ### Backend Tests
