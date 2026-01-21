@@ -334,6 +334,51 @@ Neo4j integration for knowledge graph capabilities:
 
 Enables semantic search and relationship discovery beyond vector similarity.
 
+### Extractors (`backend/extractors/`)
+
+LLM-powered entity extraction pipeline that transforms raw artifacts (emails, calendar events, contacts) into canonical memory records with full provenance tracking.
+
+- **PersonExtractor** (`person.py`)
+  - Extract Person entities from contacts, emails, and calendar events
+  - Uses LLM analysis via `PersonLLMExtractor` (`person_llm.py`)
+  - Creates PersonRecord, EvidenceRecord, and ClaimRecord for each person
+  - Automatically indexes in Neo4j via MemoryService
+
+- **EventExtractor** (`event.py`)
+  - Extract Episode records from calendar and email data
+  - Structured extraction for calendar events (no LLM needed)
+  - LLM extraction for unstructured content via `EventLLMExtractor` (`event_llm.py`)
+  - Creates episodes with participants, locations, and time information
+
+- **FactExtractor** (`fact.py`)
+  - Extract semantic knowledge facts from user content
+  - Uses LLM analysis via `FactLLMExtractor` (`fact_llm.py`)
+  - Graph operations via `FactGraphOperations` (`fact_graph.py`)
+  - Creates SemanticKnowledgeRecord and EvidenceRecord pairs
+
+- **RelationshipExtractor** (`relationship.py`)
+  - Extract relationships between user and people (colleague, friend, family, etc.)
+  - Uses LLM to analyze content and identify relationship types
+  - Graph operations via `RelationshipGraphOps` (`relationship_graph.py`)
+  - Creates RelationshipRecord with trust level and emotional valence
+
+#### Extraction Pipeline Flow
+
+```
+1. Sync service fetches raw data from integration (Gmail, Calendar, etc.)
+2. Raw JSON stored in Storage: users/{user_id}/raw/{type}/{id}.json
+3. Extractor reads raw data and processes with LLM
+4. Canonical records created (Person, Episode, Fact, Relationship)
+5. Records saved via MemoryService (Storage + Neo4j indexing)
+6. Evidence records link canonical records back to source artifacts
+```
+
+Key methods per extractor:
+- `extract_from_raw()` - Main entry point for extraction
+- `process_for_user()` - Batch process multiple artifacts
+
+For detailed guidance, see `backend/extractors/AGENTS.md`.
+
 ### Storage Abstraction (`backend/storage/`)
 
 Provider-agnostic storage for canonical JSON files:
