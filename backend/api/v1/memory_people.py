@@ -7,6 +7,7 @@ Provides endpoints for the memory dashboard UI to access:
 
 from datetime import datetime
 from typing import Annotated, Optional
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -31,6 +32,7 @@ from backend.api.v1.schemas.memory import (
 from backend.db.models.user import User
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
+from backend.memory.schemas.base import create_urn
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -118,7 +120,7 @@ async def list_people(
 
 @router.get("/people/{person_id}", response_model=PersonDetail)
 async def get_person_details(
-    person_id: str,
+    person_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
 ) -> PersonDetail:
@@ -127,8 +129,13 @@ async def get_person_details(
 
     Fetches the canonical record from storage and enriches it with
     graph context (relationships, recent episodes).
+
+    Args:
+        person_id: UUID of the person (will be converted to URN internally)
     """
     user_id = str(current_user.id)
+    # Convert UUID to URN for internal storage lookup
+    person_urn = create_urn("person", user_id, str(person_id))
 
     try:
         await neo4j.connect()
@@ -141,7 +148,7 @@ async def get_person_details(
 
         results = await neo4j.query(
             PERSON_DETAILS_QUERY,
-            {"person_id": person_id, "user_id": user_id},
+            {"person_id": person_urn, "user_id": user_id},
         )
 
         if not results or not results[0].get("person"):
@@ -181,7 +188,7 @@ async def get_person_details(
         await neo4j.close()
 
         return PersonDetail(
-            id=person_id,
+            id=str(person_id),
             name=person_data.get("canonical_name", "Unknown"),
             email=person_data.get("email"),
             company=person_data.get("company"),
@@ -205,7 +212,7 @@ async def get_person_details(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to get person details", error=str(e), person_id=person_id, user_id=user_id)
+        logger.error("Failed to get person details", error=str(e), person_id=str(person_id), user_id=user_id)
         await neo4j.close()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

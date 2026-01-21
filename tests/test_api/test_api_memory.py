@@ -295,8 +295,8 @@ class TestPersonDetailsEndpoint:
 
     @pytest.fixture
     def person_id(self) -> str:
-        """Create a test person ID."""
-        return "urn:continuum:entity:user1:person1"
+        """Create a test person UUID."""
+        return "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 
     def test_get_person_success(self, client, mock_user, person_id):
         """Test successful person retrieval."""
@@ -306,10 +306,11 @@ class TestPersonDetailsEndpoint:
         mock_neo4j.is_connected = True
 
         async def mock_query(query: str, params=None):
+            # Note: query receives URN internally but we mock the response
             return [
                 {
                     "person": {
-                        "id": person_id,
+                        "id": f"urn:continuum:person:user1:{person_id}",
                         "canonical_name": "John Doe",
                         "email": "john@example.com",
                         "company": "Acme Inc",
@@ -547,8 +548,8 @@ class TestVerifyPersonEndpoint:
 
     @pytest.fixture
     def person_id(self) -> str:
-        """Create a test person ID."""
-        return "urn:continuum:entity:user1:person1"
+        """Create a test person UUID."""
+        return "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 
     def test_verify_person_success(self, client, mock_user, person_id):
         """Test successful person verification."""
@@ -561,12 +562,14 @@ class TestVerifyPersonEndpoint:
 
         async def mock_query(query: str, params=None):
             call_count[0] += 1
+            # Note: query receives URN internally but we mock the response
+            person_urn = f"urn:continuum:person:user1:{person_id}"
             # First call: check existence
             if call_count[0] == 1:
                 return [
                     {
                         "person": {
-                            "id": person_id,
+                            "id": person_urn,
                             "canonical_name": "John Doe",
                             "version": 1,
                         }
@@ -576,7 +579,7 @@ class TestVerifyPersonEndpoint:
             return [
                 {
                     "person": {
-                        "id": person_id,
+                        "id": person_urn,
                         "canonical_name": "John Smith",  # Updated name
                         "email": "john.smith@example.com",
                         "company": "NewCorp",
@@ -646,11 +649,12 @@ class TestVerifyPersonEndpoint:
 
         async def mock_query(query: str, params=None):
             call_count[0] += 1
+            person_urn = f"urn:continuum:person:user1:{person_id}"
             if call_count[0] == 1:
                 return [
                     {
                         "person": {
-                            "id": person_id,
+                            "id": person_urn,
                             "canonical_name": "John Doe",
                             "email": "john@example.com",
                             "version": 1,
@@ -660,7 +664,7 @@ class TestVerifyPersonEndpoint:
             return [
                 {
                     "person": {
-                        "id": person_id,
+                        "id": person_urn,
                         "canonical_name": "John Doe",  # Unchanged
                         "email": "newemail@example.com",  # Changed
                         "is_verified": True,
