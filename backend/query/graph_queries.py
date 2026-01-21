@@ -1,0 +1,252 @@
+"""Graph query functions for evidence retrieval.
+
+Provides specialized graph query functions:
+- Entity lookups by name
+- Relationship queries
+- Episode/event queries
+- Semantic knowledge queries
+"""
+
+import structlog
+from typing import Any, Dict, List, Optional
+
+from backend.graph.service import Neo4jService
+
+logger = structlog.get_logger(__name__)
+
+
+async def lookup_entity_by_name(
+    graph: Neo4jService,
+    user_id: str,
+    entity_name: str,
+) -> List[Dict[str, Any]]:
+    """Look up an entity by name.
+
+    Args:
+        graph: Neo4j service for graph queries
+        user_id: User ID for data isolation
+        entity_name: Name to search for
+
+    Returns:
+        List of matching entity evidence
+    """
+    if not graph or not graph.is_connected:
+        return []
+
+    # Case-insensitive name search across Entity and PersonRecord nodes
+    cypher = """
+    MATCH (e {user_id: $user_id})
+    WHERE (e:Entity OR e:PersonRecord)
+      AND (toLower(e.canonical_name) CONTAINS toLower($name)
+           OR toLower(e.name) CONTAINS toLower($name))
+    OPTIONAL MATCH (e)-[:PARTICIPATED_IN]->(ep:Episode)
+    WITH e, collect(DISTINCT ep {.id, .summary, .occurred_at})[0..5] as episodes
+    RETURN e {.*, episodes: episodes} as entity
+    LIMIT 10
+    """
+
+    results = await graph.query(
+        cypher,
+        {"user_id": user_id, "name": entity_name},
+    )
+
+    evidence = []
+    for result in results:
+        entity = result.get("entity", {})
+        if entity:
+            evidence.append({
+                "type": "entity",
+                "source_type": "entity",
+                "source_id": entity.get("id", ""),
+                "name": entity.get("canonical_name") or entity.get("name", ""),
+                "entity_type": entity.get("entity_type", "unknown"),
+                "entity_id": entity.get("id", ""),
+                "data": entity,
+                "confidence": entity.get("confidence", 0.9),
+            })
+
+    return evidence
+
+
+async def query_relationships(
+    graph: Neo4jService,
+    user_id: str,
+    entities: List[str],
+    relationship_types: List[str],
+) -> List[Dict[str, Any]]:
+    """Query relationships between entities.
+
+    Args:
+        graph: Neo4j service for graph queries
+        user_id: User ID for data isolation
+        entities: List of entity names to search
+        relationship_types: Types of relationships to find
+
+    Returns:
+        List of relationship evidence
+    """
+    if not entities or not graph or not graph.is_connected:
+        return []
+
+    # Query for relationships involving any of the named entities
+    cypher = """
+    MATCH (e1 {user_id: $user_id})-[r]->(e2 {user_id: $user_id})
+    WHERE (e1:Entity OR e1:PersonRecord)
+      AND (e2:Entity OR e2:PersonRecord)
+      AND ((toLower(e1.canonical_name) IN $names OR toLower(e1.name) IN $names)
+           OR (toLower(e2.canonical_name) IN $names OR toLower(e2.name) IN $names))
+    RETURN e1.canonical_name as from_name,
+           type(r) as relationship_type,
+           r as relationship,
+           e2.canonical_name as to_name,
+           e1.id as from_id,
+           e2.id as to_id
+    LIMIT 20
+    """
+
+    names_lower = [name.lower() for name in entities]
+    results = await graph.query(
+        cypher,
+        {"user_id": user_id, "names": names_lower},
+    )
+
+    evidence = []
+    for result in results:
+        from_name = result.get("from_name", "?")
+        to_name = result.get("to_name", "?")
+        rel_type = result.get("relationship_type", "RELATES_TO")
+        evidence.append({
+            "type": "relationship",
+            "source_type": "relationship",
+            "source_id": f"{result.get('from_id', '')}-{rel_type}-{result.get('to_id', '')}",
+            "from_name": from_name,
+            "to_name": to_name,
+            "relationship_type": rel_type,
+            "data": result.get("relationship", {}),
+            "confidence": 0.8,
+        })
+
+    return evidence
+
+
+async def query_episodes(
+    graph: Neo4jService,
+    user_id: str,
+    entities: List[str],
+    time_context: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Query episodes/events related to entities.
+
+    Args:
+        graph: Neo4j service for graph queries
+        user_id: User ID for data isolation
+        entities: List of entity names to search
+        time_context: Optional time filter context
+
+    Returns:
+        List of episode evidence
+    """
+    if not graph or not graph.is_connected:
+        return []
+
+    # Query for episodes involving named entities
+    if entities:
+        cypher = """
+        MATCH (e {user_id: $user_id})-[:PARTICIPATED_IN]->(ep:Episode)
+        WHERE (e:Entity OR e:PersonRecord)
+          AND (toLower(e.canonical_name) IN $names
+               OR toLower(e.name) IN $names)
+        RETURN ep {.*} as episode
+        ORDER BY ep.occurred_at DESC
+        LIMIT 10
+        """
+        names_lower = [name.lower() for name in entities]
+        results = await graph.query(
+            cypher,
+            {"user_id": user_id, "names": names_lower},
+        )
+    else:
+        # Get recent episodes without entity filter
+        cypher = """
+        MATCH (ep:Episode {user_id: $user_id})
+        RETURN ep {.*} as episode
+        ORDER BY ep.occurred_at DESC
+        LIMIT 10
+        """
+        results = await graph.query(cypher, {"user_id": user_id})
+
+    evidence = []
+    for result in results:
+        episode = result.get("episode", {})
+        if episode:
+            evidence.append({
+                "type": "episode",
+                "source_type": "episode",
+                "source_id": episode.get("id", ""),
+                "summary": episode.get("summary", ""),
+                "timestamp": episode.get("occurred_at") or episode.get("timestamp"),
+                "episode_type": episode.get("event_type") or episode.get("episode_type", "unknown"),
+                "data": episode,
+                "confidence": 0.85,
+            })
+
+    return evidence
+
+
+async def query_semantic_knowledge(
+    graph: Neo4jService,
+    user_id: str,
+    entities: List[str],
+) -> List[Dict[str, Any]]:
+    """Query semantic knowledge records (claims).
+
+    Args:
+        graph: Neo4j service for graph queries
+        user_id: User ID for data isolation
+        entities: List of entity names to search
+
+    Returns:
+        List of semantic knowledge evidence
+    """
+    if not graph or not graph.is_connected:
+        return []
+
+    # Query for claims related to entities
+    if entities:
+        cypher = """
+        MATCH (c:ClaimRecord {user_id: $user_id})
+        WHERE ANY(name IN $names WHERE toLower(c.claim_text) CONTAINS toLower(name))
+        RETURN c {.*} as claim
+        ORDER BY c.confidence DESC
+        LIMIT 10
+        """
+        results = await graph.query(
+            cypher,
+            {"user_id": user_id, "names": entities},
+        )
+    else:
+        # Get high-confidence claims without entity filter
+        cypher = """
+        MATCH (c:ClaimRecord {user_id: $user_id})
+        WHERE c.confidence > 0.7
+        RETURN c {.*} as claim
+        ORDER BY c.confidence DESC
+        LIMIT 10
+        """
+        results = await graph.query(cypher, {"user_id": user_id})
+
+    evidence = []
+    for result in results:
+        claim = result.get("claim", {})
+        if claim:
+            evidence.append({
+                "type": "claim",
+                "source_type": "claim",
+                "source_id": claim.get("id", ""),
+                "claim_text": claim.get("claim_text", ""),
+                "claim_type": claim.get("claim_type", "unknown"),
+                "confidence": claim.get("confidence", 0.5),
+                "data": claim,
+            })
+
+    return evidence
