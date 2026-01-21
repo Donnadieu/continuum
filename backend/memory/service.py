@@ -83,6 +83,9 @@ class MemoryService:
     async def query_persons_by_name(self, user_id: UUID, name: str) -> list[PersonRecord]:
         return await self._person_ops.query_persons_by_name(user_id, name, self.get_person)
 
+    async def delete_person(self, user_id: UUID, person_id: str) -> bool:
+        return await self._person_ops.delete_person(user_id, person_id, self._extract_memory_id)
+
     # Episode Operations
     async def save_episode(self, user_id: UUID, episode: EpisodeRecord) -> str:
         return await self._episode_ops.save_episode(user_id, episode, self._extract_memory_id)

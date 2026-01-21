@@ -224,3 +224,46 @@ class PersonOperations:
         Used during index rebuilding.
         """
         await self._index_person_in_graph(user_id, person)
+
+    async def delete_person(
+        self,
+        user_id: UUID,
+        person_id: str,
+        extract_memory_id: "callable",
+    ) -> bool:
+        """Delete a person record from Storage and remove from Neo4j.
+
+        Args:
+            user_id: Owner user ID
+            person_id: URN or UUID of the person to delete
+            extract_memory_id: Function to extract UUID from URN or string
+
+        Returns:
+            True if the person was deleted, False if not found
+        """
+        memory_id = extract_memory_id(person_id)
+
+        deleted = await self.storage.delete_memory(
+            user_id=user_id,
+            memory_type=MEMORY_TYPE_PERSON,
+            memory_id=memory_id,
+        )
+
+        if deleted and self.graph_available:
+            await self._remove_person_from_graph(person_id)
+
+        if deleted:
+            logger.info("Deleted person", person_id=person_id)
+
+        return deleted
+
+    async def _remove_person_from_graph(self, person_id: str) -> None:
+        """Remove a person record from Neo4j."""
+        if not self.graph:
+            return
+
+        try:
+            query = "MATCH (n {id: $id}) DETACH DELETE n"
+            await self.graph.query(query, {"id": person_id})
+        except Exception as e:
+            logger.warning("Failed to remove person from graph", person_id=person_id, error=str(e))

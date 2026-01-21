@@ -14,6 +14,8 @@ from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.entities import (
     EntityAliasResponse,
     EntityListResponse,
+    EntityMergeRequest,
+    EntityMergeResponse,
     EntityResponse,
     RelationshipListResponse,
     RelationshipResponse,
@@ -401,22 +403,134 @@ async def get_entity_relationships(
     )
 
 
-@router.post("/{entity_id}/merges")
+@router.post("/{entity_id}/merges", response_model=EntityMergeResponse)
 async def merge_entities(
     entity_id: UUID,
-    merge_with: UUID,
+    merge_request: EntityMergeRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> EntityResponse:
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+) -> EntityMergeResponse:
     """
-    Create a merge operation to combine two entities into one.
+    Merge multiple entities into one target entity.
 
-    Use this when two entities represent the same real-world person/org.
-    The entity specified by merge_with will be merged into entity_id.
+    Use this when multiple entities represent the same real-world person/org.
+    Evidence and relationships from source entities are merged into the target.
+    Source entities are deleted after the merge.
+
+    Args:
+        entity_id: Target entity to merge into
+        merge_request: Contains merge_from_ids - list of entity IDs to merge from
+
+    Returns:
+        EntityMergeResponse with merged entity, count, and deleted IDs
     """
-    # TODO: Implement entity merging with MemoryService
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Entity merging not yet implemented",
+    logger.info(
+        "merge_entities",
+        user_id=str(current_user.id),
+        target_id=str(entity_id),
+        source_ids=[str(id) for id in merge_request.merge_from_ids],
+    )
+
+    # Get target entity
+    target_urn = create_urn("person", str(current_user.id), str(entity_id))
+    target_person = await memory_service.get_person(current_user.id, target_urn)
+
+    if target_person is None:
+        target_person = await memory_service.get_person(current_user.id, str(entity_id))
+
+    if target_person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target entity not found",
+        )
+
+    deleted_ids: list[UUID] = []
+
+    # Process each source entity to merge
+    for source_id in merge_request.merge_from_ids:
+        # Don't allow merging an entity into itself
+        if source_id == entity_id:
+            continue
+
+        source_urn = create_urn("person", str(current_user.id), str(source_id))
+        source_person = await memory_service.get_person(current_user.id, source_urn)
+
+        if source_person is None:
+            source_person = await memory_service.get_person(current_user.id, str(source_id))
+
+        if source_person is None:
+            logger.warning("Source entity not found, skipping", source_id=str(source_id))
+            continue
+
+        # Merge data from source to target
+        # 1. Merge aliases (add canonical_name as alias if different)
+        if source_person.canonical_name != target_person.canonical_name:
+            target_person.add_alias(source_person.canonical_name)
+        for alias in source_person.aliases:
+            target_person.add_alias(alias)
+
+        # 2. Merge contact information
+        for email in source_person.emails:
+            target_person.add_email(email)
+        for phone in source_person.phones:
+            target_person.add_phone(phone)
+
+        # 3. Merge evidence references
+        for evidence_ref in source_person.evidence_refs:
+            target_person.add_evidence(evidence_ref.id)
+
+        # 4. Merge episode references
+        for episode_ref in source_person.episode_refs:
+            target_person.add_episode(episode_ref.id, episode_ref.role)
+
+        # 5. Update interaction count
+        target_person.interaction_count += source_person.interaction_count
+
+        # 6. Update temporal fields
+        if source_person.first_seen_at and (
+            target_person.first_seen_at is None
+            or source_person.first_seen_at < target_person.first_seen_at
+        ):
+            target_person.first_seen_at = source_person.first_seen_at
+
+        if source_person.last_seen_at and (
+            target_person.last_seen_at is None
+            or source_person.last_seen_at > target_person.last_seen_at
+        ):
+            target_person.last_seen_at = source_person.last_seen_at
+
+        # 7. Record merge provenance
+        target_person.merge_from(source_person.id)
+
+        # 8. Update relationships pointing to source entity
+        relationships = await memory_service.get_relationships_for_person(
+            current_user.id, source_person.id
+        )
+        for rel in relationships:
+            # Update relationship to point to target
+            rel.person_ref.id = target_person.id
+            await memory_service.save_relationship(current_user.id, rel)
+
+        # 9. Delete source entity
+        deleted = await memory_service.delete_person(current_user.id, source_person.id)
+        if deleted:
+            deleted_ids.append(source_id)
+            logger.info("Merged and deleted source entity", source_id=str(source_id))
+
+    # Save the updated target entity
+    await memory_service.save_person(current_user.id, target_person)
+
+    # Get updated relationships for response
+    relationships = await memory_service.get_relationships_for_person(
+        current_user.id, target_person.id
+    )
+
+    merged_entity = _person_to_entity_response(target_person, relationships)
+
+    return EntityMergeResponse(
+        merged_entity=merged_entity,
+        merged_count=len(deleted_ids),
+        deleted_ids=deleted_ids,
     )
 
 

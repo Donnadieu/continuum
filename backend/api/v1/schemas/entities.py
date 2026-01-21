@@ -78,3 +78,41 @@ class RelationshipListResponse(BaseModel):
 
     items: List[RelationshipResponse]
     pagination: PaginationMetadata
+
+
+class EntityMergeRequest(BaseModel):
+    """Request body for merging entities."""
+
+    merge_from_ids: List[UUID] = Field(
+        ...,
+        description="List of entity IDs to merge into the target entity",
+        min_length=1,
+    )
+
+
+class EntityMergeResponse(BaseModel):
+    """Response from entity merge operation."""
+
+    merged_entity: EntityResponse = Field(
+        ..., description="The resulting merged entity"
+    )
+    merged_count: int = Field(
+        ..., description="Number of entities merged into target"
+    )
+    deleted_ids: List[UUID] = Field(
+        ..., description="IDs of entities that were deleted"
+    )
+
+
+class EntityUpdateRequest(BaseModel):
+    """Request body for updating an entity."""
+
+    canonical_name: Optional[str] = Field(
+        None, description="Updated canonical name"
+    )
+    entity_type: Optional[str] = Field(
+        None, description="Updated entity type"
+    )
+    attributes: Optional[Dict[str, Any]] = Field(
+        None, description="Updated attributes"
+    )

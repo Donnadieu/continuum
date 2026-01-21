@@ -89,6 +89,9 @@ def create_mock_memory_service() -> MemoryService:
     mock_service.query_persons_by_name = AsyncMock(return_value=[])
     mock_service.get_relationships_for_person = AsyncMock(return_value=[])
     mock_service.get_evidence = AsyncMock(return_value=None)
+    mock_service.save_person = AsyncMock(return_value="urn:continuum:person:user:123")
+    mock_service.save_relationship = AsyncMock(return_value="urn:continuum:relationship:user:123")
+    mock_service.delete_person = AsyncMock(return_value=True)
     return mock_service
 
 
@@ -568,37 +571,210 @@ class TestEntityEndpoints:
             app.dependency_overrides.clear()
 
     # POST /api/v1/entities/{entity_id}/merges
-    def test_merge_entities_not_implemented(self, client, mock_user, mock_memory_service, entity_id):
-        """Test entity merging returns not implemented."""
-        merge_target = uuid4()
+    def test_merge_entities_success(self, client, mock_user, mock_memory_service, entity_id):
+        """Test successful entity merging."""
+        source_id = uuid4()
+
+        # Create target person with minimal data
+        target_person = create_mock_person(mock_user.id, "John Doe")
+        target_person.emails = ["john@example.com"]
+        target_person.phones = []
+
+        # Create source person with additional data
+        source_person = create_mock_person(mock_user.id, "Johnny Doe")
+        source_person.emails = ["johnny@example.com"]
+        source_person.phones = ["+1-555-0101"]
+        source_person.aliases = ["JD"]
+        source_person.interaction_count = 3
+
+        # Setup mock to return correct person based on call
+        call_count = [0]
+        def get_person_mock(user_id, person_id):
+            call_count[0] += 1
+            # First two calls are for target (URN and raw UUID)
+            if call_count[0] <= 2:
+                return target_person
+            # Third and fourth calls are for source
+            return source_person
+
+        mock_memory_service.get_person = AsyncMock(side_effect=get_person_mock)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
 
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
         try:
             response = client.post(
                 f"/api/v1/entities/{entity_id}/merges",
-                params={"merge_with": str(merge_target)},
+                json={"merge_from_ids": [str(source_id)]},
                 headers={"Authorization": "Bearer test-token"},
             )
 
-            assert response.status_code == 501
+            assert response.status_code == 200
             data = response.json()
-            assert "not yet implemented" in data["detail"].lower()
+
+            assert "merged_entity" in data
+            assert "merged_count" in data
+            assert "deleted_ids" in data
+            assert data["merged_count"] == 1
+            assert len(data["deleted_ids"]) == 1
+
+            # Verify delete was called
+            mock_memory_service.delete_person.assert_called_once()
+
+            # Verify save was called
+            mock_memory_service.save_person.assert_called_once()
         finally:
             app.dependency_overrides.clear()
 
-    def test_merge_entities_invalid_target_uuid(self, client, mock_user, mock_memory_service, entity_id):
-        """Test merging with invalid target UUID."""
+    def test_merge_entities_target_not_found(self, client, mock_user, mock_memory_service, entity_id):
+        """Test merging with non-existent target entity."""
+        source_id = uuid4()
+
+        mock_memory_service.get_person = AsyncMock(return_value=None)
+
         app.dependency_overrides[get_current_user] = lambda: mock_user
         app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
         try:
             response = client.post(
                 f"/api/v1/entities/{entity_id}/merges",
-                params={"merge_with": "not-a-uuid"},
+                json={"merge_from_ids": [str(source_id)]},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 404
+            data = response.json()
+            assert "target entity not found" in data["detail"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_source_not_found(self, client, mock_user, mock_memory_service, entity_id):
+        """Test merging when source entity not found - should skip."""
+        source_id = uuid4()
+
+        target_person = create_mock_person(mock_user.id, "John Doe")
+
+        # The endpoint first gets target (returns target_person on first call),
+        # then gets source (returns None meaning not found)
+        # The order is: get_target_urn, get_source_urn, get_source_raw
+        call_count = [0]
+        async def get_person_mock(user_id, person_id):
+            call_count[0] += 1
+            # First call is for target (by URN) - returns target
+            if call_count[0] == 1:
+                return target_person
+            # Remaining calls are for source - not found
+            return None
+
+        mock_memory_service.get_person = AsyncMock(side_effect=get_person_mock)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": [str(source_id)]},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Source not found, so nothing merged
+            assert data["merged_count"] == 0
+            assert len(data["deleted_ids"]) == 0
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_invalid_source_uuid(self, client, mock_user, mock_memory_service, entity_id):
+        """Test merging with invalid source UUID in request body."""
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": ["not-a-uuid"]},
                 headers={"Authorization": "Bearer test-token"},
             )
 
             assert response.status_code == 422
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_empty_source_list(self, client, mock_user, mock_memory_service, entity_id):
+        """Test merging with empty source list returns validation error."""
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": []},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 422
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_multiple_sources(self, client, mock_user, mock_memory_service, entity_id):
+        """Test merging multiple source entities."""
+        source_id1 = uuid4()
+        source_id2 = uuid4()
+
+        target_person = create_mock_person(mock_user.id, "John Doe")
+        source_person1 = create_mock_person(mock_user.id, "Johnny Doe")
+        source_person2 = create_mock_person(mock_user.id, "John D")
+
+        call_count = [0]
+        def get_person_mock(user_id, person_id):
+            call_count[0] += 1
+            # First two calls for target
+            if call_count[0] <= 2:
+                return target_person
+            # Next two for source1
+            elif call_count[0] <= 4:
+                return source_person1
+            # Next two for source2
+            return source_person2
+
+        mock_memory_service.get_person = AsyncMock(side_effect=get_person_mock)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": [str(source_id1), str(source_id2)]},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert data["merged_count"] == 2
+            assert len(data["deleted_ids"]) == 2
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_self_merge_ignored(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that merging an entity into itself is ignored."""
+        target_person = create_mock_person(mock_user.id, "John Doe")
+        mock_memory_service.get_person = AsyncMock(return_value=target_person)
+        mock_memory_service.get_relationships_for_person = AsyncMock(return_value=[])
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": [str(entity_id)]},  # Same as target
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Self-merge should be skipped
+            assert data["merged_count"] == 0
+            assert len(data["deleted_ids"]) == 0
         finally:
             app.dependency_overrides.clear()
 
@@ -608,10 +784,55 @@ class TestEntityEndpoints:
         try:
             response = client.post(
                 f"/api/v1/entities/{entity_id}/merges",
-                params={"merge_with": str(uuid4())},
+                json={"merge_from_ids": [str(uuid4())]},
             )
 
             assert response.status_code == 401
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_merge_entities_with_relationships(self, client, mock_user, mock_memory_service, entity_id):
+        """Test that relationships from source are updated to target."""
+        source_id = uuid4()
+
+        target_person = create_mock_person(mock_user.id, "John Doe")
+        source_person = create_mock_person(mock_user.id, "Johnny Doe")
+
+        # Source has a relationship that should be transferred
+        source_relationship = create_mock_relationship(mock_user.id, source_person.id)
+
+        call_count = [0]
+        def get_person_mock(user_id, person_id):
+            call_count[0] += 1
+            if call_count[0] <= 2:
+                return target_person
+            return source_person
+
+        rel_call_count = [0]
+        def get_relationships_mock(user_id, person_id):
+            rel_call_count[0] += 1
+            # First call is for source relationships
+            if rel_call_count[0] == 1:
+                return [source_relationship]
+            # Second call is for target relationships after merge
+            return []
+
+        mock_memory_service.get_person = AsyncMock(side_effect=get_person_mock)
+        mock_memory_service.get_relationships_for_person = AsyncMock(side_effect=get_relationships_mock)
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        app.dependency_overrides[get_memory_service] = lambda: mock_memory_service
+        try:
+            response = client.post(
+                f"/api/v1/entities/{entity_id}/merges",
+                json={"merge_from_ids": [str(source_id)]},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+            assert response.status_code == 200
+
+            # Verify save_relationship was called to update the relationship
+            mock_memory_service.save_relationship.assert_called()
         finally:
             app.dependency_overrides.clear()
 
