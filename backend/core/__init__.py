@@ -1,12 +1,18 @@
 """Core domain logic module."""
 
 from backend.core.exceptions import (
-    ContinuumError,
     AuthenticationError,
     AuthorizationError,
+    BadRequestError,
+    ConflictError,
+    ContinuumError,
+    IntegrationError,
     NotFoundError,
-    ValidationError,
+    OAuthReauthRequired,
     ProvenanceError,
+    RateLimitError,
+    SyncError,
+    ValidationError,
 )
 
 __all__ = [
@@ -16,4 +22,10 @@ __all__ = [
     "NotFoundError",
     "ValidationError",
     "ProvenanceError",
+    "IntegrationError",
+    "SyncError",
+    "OAuthReauthRequired",
+    "BadRequestError",
+    "ConflictError",
+    "RateLimitError",
 ]

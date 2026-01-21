@@ -65,8 +65,9 @@ class TestEvidenceEndpoints:
             # Currently returns 404 (not yet implemented)
             assert response.status_code == 404
             data = response.json()
-            assert "detail" in data
-            assert "not found" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "not_found"
+            assert "not found" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 
@@ -93,7 +94,7 @@ class TestEvidenceEndpoints:
 
     # GET /api/v1/evidence/artifact/{artifact_id}
     def test_get_evidence_from_artifact_success(self, client, mock_user, artifact_id):
-        """Test getting evidence from artifact returns empty list."""
+        """Test getting evidence from artifact returns empty list in paginated format."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.get(
@@ -102,8 +103,11 @@ class TestEvidenceEndpoints:
             )
             assert response.status_code == 200
             data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 0
+            # New paginated response format from US-019
+            assert "items" in data
+            assert "pagination" in data
+            assert isinstance(data["items"], list)
+            assert len(data["items"]) == 0
         finally:
             app.dependency_overrides.clear()
 
@@ -129,8 +133,9 @@ class TestEvidenceEndpoints:
             app.dependency_overrides.clear()
 
     # POST /api/v1/evidence/verifications
-    def test_verify_claim_not_implemented(self, client, mock_user):
-        """Test claim verification returns not implemented."""
+    # Note: Endpoint was implemented in US-031 with new schema: {claim_id: UUID, verified: bool, notes?: str}
+    def test_verify_claim_old_schema_rejected(self, client, mock_user):
+        """Test claim verification with old schema is rejected (422 validation error)."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
@@ -141,36 +146,44 @@ class TestEvidenceEndpoints:
                 },
                 headers={"Authorization": "Bearer test-token"},
             )
-            assert response.status_code == 501
+            # Old schema is rejected with validation error
+            assert response.status_code == 422
             data = response.json()
-            assert "not yet implemented" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "validation_error"
         finally:
             app.dependency_overrides.clear()
 
-    def test_verify_claim_empty_entities(self, client, mock_user):
-        """Test claim verification with empty entity list."""
+    def test_verify_claim_missing_required_fields(self, client, mock_user):
+        """Test claim verification with missing required fields."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
                 "/api/v1/evidence/verifications",
-                json={"claim": "Some claim about something"},
+                json={},
                 headers={"Authorization": "Bearer test-token"},
             )
-            # Should accept empty entity_ids (it has default_factory)
-            assert response.status_code == 501
+            # Missing claim_id and verified fields
+            assert response.status_code == 422
+            data = response.json()
+            # New standardized error format
+            assert data["error"] == "validation_error"
         finally:
             app.dependency_overrides.clear()
 
-    def test_verify_claim_missing_claim_field(self, client, mock_user):
-        """Test verification request without claim field."""
+    def test_verify_claim_missing_claim_id_field(self, client, mock_user):
+        """Test verification request without claim_id field."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
                 "/api/v1/evidence/verifications",
-                json={"entity_ids": [str(uuid4())]},
+                json={"verified": True},
                 headers={"Authorization": "Bearer test-token"},
             )
             assert response.status_code == 422
+            data = response.json()
+            # New standardized error format
+            assert data["error"] == "validation_error"
         finally:
             app.dependency_overrides.clear()
 
@@ -362,7 +375,9 @@ class TestOnboardingEndpoints:
 
             assert response.status_code == 400
             data = response.json()
-            assert "data source" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "bad_request"
+            assert "data source" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 

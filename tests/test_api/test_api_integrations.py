@@ -234,7 +234,9 @@ class TestIntegrationEndpoints:
 
             assert response.status_code == 503
             data = response.json()
-            assert "not configured" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "service_unavailable"
+            assert "not configured" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 

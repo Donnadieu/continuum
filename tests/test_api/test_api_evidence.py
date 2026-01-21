@@ -169,8 +169,9 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 404
             data = response.json()
-            assert "detail" in data
-            assert "Evidence not found" in data["detail"]
+            # New standardized error format
+            assert data["error"] == "not_found"
+            assert "Evidence not found" in data["message"]
         finally:
             app.dependency_overrides.clear()
 
@@ -506,7 +507,9 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 404
             data = response.json()
-            assert "Claim not found" in data["detail"]
+            # New standardized error format
+            assert data["error"] == "not_found"
+            assert "Claim not found" in data["message"]
         finally:
             app.dependency_overrides.clear()
 
@@ -531,7 +534,9 @@ class TestEvidenceEndpoints:
 
             assert response.status_code == 403
             data = response.json()
-            assert "permission" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "authorization_error"
+            assert "permission" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 
