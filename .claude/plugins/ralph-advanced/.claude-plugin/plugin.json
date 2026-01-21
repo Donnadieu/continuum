@@ -1,0 +1,5 @@
+{
+  "name": "ralph-advanced",
+  "version": "1.0.0",
+  "description": "Workflow orchestrator that chains existing tools (Ralph Simple, Code Simplifier, Code Review) into an automated development pipeline. Takes a feature idea as input and produces a fully implemented, reviewed, and QA-verified branch ready for PR."
+}
