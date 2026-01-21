@@ -1,0 +1,84 @@
+{
+    "project": "User Notification System",
+    "branchName": "ralph/user-notifications",
+    "description": "Add in-app notifications with bell icon, dropdown list, and read/unread state management.",
+    "userStories": [
+        {
+            "id": "US-001",
+            "title": "Notification Database Schema",
+            "description": "As a developer, I need a database schema to store notifications so they can be persisted and queried.",
+            "acceptanceCriteria": [
+                "Create notifications table with id, user_id, title, body, read, created_at",
+                "Add foreign key constraint to users table",
+                "Create index on user_id for efficient queries",
+                "Add migration file",
+                "Typecheck passes"
+            ],
+            "priority": 1,
+            "passes": false,
+            "notes": ""
+        },
+        {
+            "id": "US-002",
+            "title": "Notification API Endpoints",
+            "description": "As a frontend developer, I need REST API endpoints to fetch and update notifications.",
+            "acceptanceCriteria": [
+                "GET /api/v1/notifications - list user's notifications",
+                "GET /api/v1/notifications/unread-count - return count of unread",
+                "PATCH /api/v1/notifications/:id/read - mark single as read",
+                "POST /api/v1/notifications/mark-all-read - mark all as read",
+                "All endpoints require authentication",
+                "Typecheck passes"
+            ],
+            "priority": 2,
+            "passes": false,
+            "notes": ""
+        },
+        {
+            "id": "US-003",
+            "title": "Bell Icon Component",
+            "description": "As a user, I want to see a bell icon in the header that shows my unread notification count.",
+            "acceptanceCriteria": [
+                "Add bell icon to header component",
+                "Display unread count badge when count > 0",
+                "Hide badge when count is 0",
+                "Use existing icon library (lucide-react)",
+                "Typecheck passes"
+            ],
+            "priority": 3,
+            "passes": false,
+            "notes": ""
+        },
+        {
+            "id": "US-004",
+            "title": "Notification Dropdown",
+            "description": "As a user, I want to click the bell icon to see a dropdown list of my recent notifications.",
+            "acceptanceCriteria": [
+                "Clicking bell opens dropdown panel",
+                "Show last 10 notifications",
+                "Display title, body preview, and time ago",
+                "Visual distinction between read/unread",
+                "Click outside closes dropdown",
+                "Typecheck passes"
+            ],
+            "priority": 4,
+            "passes": false,
+            "notes": ""
+        },
+        {
+            "id": "US-005",
+            "title": "Mark as Read Functionality",
+            "description": "As a user, I want to mark notifications as read individually or all at once.",
+            "acceptanceCriteria": [
+                "Click notification marks it as read",
+                "'Mark all as read' button in dropdown header",
+                "Optimistic UI update with error rollback",
+                "Update unread count badge after marking read",
+                "Typecheck passes"
+            ],
+            "priority": 5,
+            "passes": false,
+            "notes": ""
+        }
+    ]
+}
