@@ -104,17 +104,20 @@ async def get_prompt_stats(
     return PromptStats(**stats)
 
 
-@router.post("/generate", response_model=GeneratePromptsResponse)
-async def generate_prompts(
+@router.post("/batch", response_model=GeneratePromptsResponse)
+async def batch_create_prompts(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
     request: GeneratePromptsRequest = GeneratePromptsRequest(),
 ) -> GeneratePromptsResponse:
     """
-    Trigger generation of new prompts for low-confidence entities.
+    Batch create prompts for low-confidence entities.
 
     Analyzes the user's knowledge graph to find entities that need
-    verification and creates appropriate prompts.
+    verification and creates appropriate prompts in batch.
+
+    This is a noun-based REST endpoint that replaces the old verb-based
+    /prompts/generate endpoint.
     """
     confidence_service = await get_confidence_service(db)
 

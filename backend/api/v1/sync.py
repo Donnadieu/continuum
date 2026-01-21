@@ -37,17 +37,42 @@ async def trigger_sync(
     Trigger a manual sync for the current user.
 
     This endpoint allows users to manually initiate synchronization of their
-    connected data sources. If source_types is not specified in the request,
-    all connected sources will be synced.
+    connected data sources.
+
+    Use `scope: "all"` to sync all connected sources (replaces the old
+    /integrations/sync-all endpoint).
+
+    Alternatively, specify `source_types` to sync specific sources.
+    If neither is provided, all connected sources will be synced.
 
     The sync runs synchronously and returns the results when complete.
     For large data sets, this may take several seconds.
     """
+    from backend.db.repositories import DataSourceRepository
+    from backend.services.background_sync import is_sync_running_for_user, cancel_sync_for_user
+
+    # Check if sync is already running (when using scope: all or force flag)
+    if request.scope == "all" or request.force:
+        if is_sync_running_for_user(current_user.id):
+            if request.force:
+                # Cancel the stuck sync
+                await cancel_sync_for_user(current_user.id)
+                logger.info("Force-cancelled stuck sync", user_id=str(current_user.id))
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A sync is already running for this user. Use force: true to override.",
+                )
+
     # Get the sync worker
     sync_worker = get_sync_worker()
 
     # Determine which source types to sync
     source_types = request.source_types
+
+    # If scope is "all", set source_types to None (sync all)
+    if request.scope == "all":
+        source_types = None
 
     # Validate requested source types if specified
     valid_source_types = {"google_gmail", "google_calendar", "google_contacts"}
@@ -60,10 +85,22 @@ async def trigger_sync(
                 f"Valid types are: {', '.join(valid_source_types)}",
             )
 
+    # For scope: all, verify user has at least one data source
+    if request.scope == "all":
+        repo = DataSourceRepository(db)
+        source_count = await repo.count(current_user.id)
+
+        if source_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No data sources connected. Connect a data source first.",
+            )
+
     logger.info(
         "Manual sync triggered",
         user_id=str(current_user.id),
         source_types=source_types,
+        scope=request.scope,
     )
 
     # Run the sync

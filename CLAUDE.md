@@ -140,7 +140,7 @@ POST   /api/v1/onboarding/completions  # Mark onboarding complete
 
 ### Sync
 ```
-POST   /api/v1/sync         # Trigger manual sync (request body required)
+POST   /api/v1/sync         # Trigger manual sync (request body: {scope: "all"} or {source_types: [...]})
 GET    /api/v1/sync/status  # Get sync status
 ```
 
@@ -149,7 +149,7 @@ GET    /api/v1/sync/status  # Get sync status
 GET    /api/v1/prompts                      # List pending prompts
 POST   /api/v1/prompts                      # Create manual prompt
 GET    /api/v1/prompts/stats                # Get prompt statistics
-POST   /api/v1/prompts/generate             # Generate prompts for low-confidence entities
+POST   /api/v1/prompts/batch                # Batch create prompts for low-confidence entities
 GET    /api/v1/prompts/{id}                 # Get specific prompt
 POST   /api/v1/prompts/{id}/respond         # Submit answer to prompt
 POST   /api/v1/prompts/{id}/skip            # Skip prompt for later
