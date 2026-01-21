@@ -4,10 +4,21 @@ Cognitive memory layer with JSON-LD canonical record schemas.
 
 ## Quick Reference
 
-- **Primary files**: `schemas/` (all record types)
-- **Depends on**: None (foundation module)
-- **Used by**: `extractors/`, `storage/`, `graph/`, `api/v1/`
-- **Test location**: `tests/test_memory/`
+- **Primary files**: `schemas/` (all record types), `service.py` (unified interface)
+- **Operations modules**: `person_ops.py`, `episode_ops.py`, `relationship_ops.py`, `evidence_ops.py`
+- **Depends on**: `storage/`, `graph/` (optional)
+- **Used by**: `extractors/`, `api/v1/`, `workers/`
+- **Test location**: `tests/test_memory/`, `tests/test_memory_service.py`
+
+## Module Structure
+
+- `service.py` - MemoryService facade (under 200 lines), delegates to operation modules
+- `person_ops.py` - Person CRUD and Neo4j indexing
+- `episode_ops.py` - Episode CRUD and Neo4j indexing
+- `relationship_ops.py` - Relationship CRUD and Neo4j indexing
+- `evidence_ops.py` - Evidence CRUD and Neo4j indexing
+- `coordinator.py` - DEPRECATED, use MemoryService instead
+- `schemas/` - Pydantic models for all record types
 
 ## Key Patterns
 
@@ -19,6 +30,8 @@ Cognitive memory layer with JSON-LD canonical record schemas.
 
 ## Entry Points
 
+- `MemoryService` - Primary interface for all memory operations
+- `get_memory_service()` - Factory function for MemoryService
 - `create_urn()` - Generate URN identifiers
 - `extract_id_from_urn()` - Parse URN components
 - `CanonicalRecord` - Base class for all memory records
@@ -45,6 +58,15 @@ from backend.memory import RefLink
 
 ref = RefLink(id="urn:continuum:evidence:user123:abc456")
 claim.evidence_refs.append(ref)
+```
+
+### Use MemoryService for CRUD
+```python
+from backend.memory import get_memory_service
+
+service = get_memory_service()
+await service.save_person(user_id, person)
+persons = await service.list_persons(user_id)
 ```
 
 ## Pitfalls
