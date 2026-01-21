@@ -65,3 +65,20 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Tests verify both success and partial failure scenarios (some records not found, some errors) - batch operations should be resilient
   - Pre-existing lint issues (UP035, F841) exist in storage files but were not introduced by this change
 ---
+## 2026-01-21T01:44:45Z - US-005
+- What was implemented: Split query/retriever.py (927 lines) into smaller, focused modules
+- Files changed:
+  - backend/query/analysis.py (129 lines): Query understanding with QueryAnalyzer class
+  - backend/query/evidence.py (221 lines): Evidence retrieval coordination with EvidenceRetriever class
+  - backend/query/graph_queries.py (252 lines): Neo4j graph query functions (lookup_entity_by_name, query_relationships, query_episodes, query_semantic_knowledge)
+  - backend/query/response.py (288 lines): Response generation with ResponseGenerator class, Citation and QueryResult dataclasses
+  - backend/query/retriever.py (299 lines): RetrievalOrchestrator as facade importing from new modules
+  - backend/query/__init__.py: Updated exports to include new classes
+  - tests/query/test_retriever.py: Refactored tests to use new module structure (QueryAnalyzer, EvidenceRetriever, ResponseGenerator fixtures)
+- **Learnings for future iterations:**
+  - When splitting a large module, keep backward compatibility by re-exporting key classes from the original module
+  - Tests should be updated to test sub-components directly for better isolation
+  - The graph query functions are pure functions that take Neo4jService as a parameter - this makes them easy to test and reuse
+  - All query module files now under 300 lines: analysis (129), evidence (221), graph_queries (252), response (288), retriever (299)
+  - The split creates clear separation: analysis -> evidence retrieval -> response generation
+---
