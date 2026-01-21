@@ -919,3 +919,15 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - For onboarding/wizard flows, extract each step as a separate component for maintainability
   - Import SyncProgress type from @/types, not from the hook (avoids circular dependencies)
 ---
+
+## 2026-01-21T05:16:53Z - US-045
+- What was implemented: Added missing environment variables to .env.example files
+- Files changed:
+  - .env.example: Added ENABLE_BACKGROUND_WORKERS=true (lines 12-13), uncommented CORS_ORIGINS_PRODUCTION=[] with production override comment (lines 68-72), added S3 storage settings placeholders with TODO comment (lines 93-98)
+  - frontend/.env.example: Documented VITE_API_URL as currently unused and commented it out (lines 17-19)
+- **Learnings for future iterations:**
+  - VITE_API_URL is defined but never used in the frontend - all API calls go through Supabase client
+  - CORS_ORIGINS_PRODUCTION was already documented but commented out - now uncommented as a proper default
+  - S3 settings (region, keys, endpoint URL) are optional and only needed when STORAGE_PROVIDER=s3
+  - TypeScript check (`npm run check`) and build (`npm run build`) are the key quality gates when Python deps unavailable
+---
