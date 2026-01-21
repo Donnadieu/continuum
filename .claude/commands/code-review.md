@@ -5,7 +5,8 @@ allowed-tools: Task, TaskOutput, Read, Write, Bash, Glob, TodoWrite
 # Code Review Command
 
 Perform comprehensive code review using parallel specialized agents for deep
-analysis across backend (Rails), frontend (React/TypeScript), and architecture.
+analysis. Language-agnostic - auto-detects project type and references skill
+files for language-specific patterns.
 
 ## Usage
 
@@ -169,9 +170,13 @@ fi
 echo "SUCCESS:$diff_file:$review_file"
 ```
 
-### 1. Load Project Standards
+### 1. Discover Project Context
 
-Read `CLAUDE.md` for project-wide code style and testing preferences.
+Before launching agents, gather project context:
+
+1. Read `CLAUDE.md` for project-wide standards
+2. Check for skill files in `.claude/skills/` that provide language-specific patterns
+3. Detect project type from config files (package.json, pyproject.toml, Gemfile, go.mod, Cargo.toml, etc.)
 
 ### 2. Launch Parallel Specialized Agents
 
@@ -181,68 +186,73 @@ calls. All agents run in the background simultaneously.
 **IMPORTANT**: You MUST launch all 4 agents in a SINGLE message with multiple
 Task tool calls to ensure they run in parallel.
 
-#### Agent 1: Backend API/Controllers Agent
+#### Agent 1: Application Code Agent
 
 ```yaml
 Task:
-  description: "Review backend API endpoints and controllers deep dive"
+  description: "Review application source code"
   subagent_type: "general-purpose"
   run_in_background: true
   prompt: |
-    You are a senior Ruby on Rails engineer doing a deep-dive code review of API endpoints and controllers.
+    You are a senior software engineer doing a deep-dive code review of application source code.
+
+    ## Project Discovery
+    First, understand the project:
+    1. Read `CLAUDE.md` if it exists for project standards
+    2. Check `.claude/skills/` for language-specific skill files (e.g., `backend/SKILL.md`, `frontend/SKILL.md`)
+    3. Detect project type from config files:
+       - `package.json` → Node.js/TypeScript
+       - `pyproject.toml` or `requirements.txt` → Python
+       - `Gemfile` → Ruby
+       - `go.mod` → Go
+       - `Cargo.toml` → Rust
+       - `pom.xml` or `build.gradle` → Java/Kotlin
+       - `composer.json` → PHP
 
     ## Your Focus
-    Review backend files in depth:
-    - `backend/app/api/**/*.rb` - Grape API endpoints
-    - `backend/app/controllers/**/*.rb` - Rails controllers
-    - `backend/app/entities/**/*.rb` - Grape entities (serializers)
-    - `backend/app/validators/**/*.rb` - Custom validators
-    Also read the diff at `{diff_file}` to understand what changed.
+    Review application source code (controllers, services, handlers, etc.):
+    - API endpoints and route handlers
+    - Business logic and services
+    - Data serialization/validation
+    - Request/response handling
+
+    Read the diff at `{diff_file}` to understand what changed.
 
     ## Utility Agents Available
     You can delegate to specialized agents using the Task tool when needed:
 
-    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large files (>500 lines) or verbose output. It will summarize and extract key information to reduce context.
-    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep bug hunting, tracing logic flow across multiple files, or investigating suspicious patterns. Returns structured findings with severity levels.
-    - **test-runner** (`subagent_type: "test-runner"`): Use to run relevant tests and verify changes don't break functionality. Provide the test file path.
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large files (>500 lines) or verbose output
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep bug hunting, tracing logic flow, or investigating suspicious patterns
+    - **test-runner** (`subagent_type: "test-runner"`): Use to run relevant tests and verify changes don't break functionality
 
-    Example delegation:
-    ```
-    Task:
-      description: "Summarize large controller file"
-      subagent_type: "file-analyzer"
-      prompt: "Analyze backend/app/controllers/orders_controller.rb and summarize the key methods and potential issues"
-    ```
+    ## Review Criteria (Language-Agnostic)
 
-    ## Review Criteria
-    For each file, analyze:
-
-    1. **Rails/Grape Patterns**
-       - Proper use of Grape DSL (params, helpers, etc.)
+    1. **Framework Patterns**
+       - Proper use of framework idioms and conventions
        - Correct HTTP status codes and response formats
-       - Proper use of entities for serialization
-       - Strong parameters and param validation
+       - Proper request validation and sanitization
+       - Follow patterns from skill files if available
 
     2. **Error Handling**
        - Are all failure modes covered?
        - Are errors logged with sufficient context?
        - Are user-facing error messages appropriate?
-       - Are exceptions rescued too broadly or too narrowly?
+       - Are exceptions handled at the right level?
 
     3. **Security**
        - Input validation and sanitization
-       - Authorization checks (Pundit policies if used)
+       - Authorization checks
        - Secure handling of credentials/tokens
-       - SQL injection prevention (parameterized queries)
+       - Injection prevention (SQL, command, etc.)
 
     4. **Edge Cases & Bugs**
-       - Nil safety
-       - N+1 query issues
+       - Null/nil/undefined safety
+       - Boundary conditions
        - What happens if external services fail?
 
     5. **Code Quality**
        - Single responsibility
-       - Method size and complexity
+       - Method/function size and complexity
        - DRY violations
        - Consistent code style per project config
 
@@ -250,113 +260,144 @@ Task:
     Return a structured report with severity levels (CRITICAL/HIGH/MEDIUM/LOW) for each file and a summary of issue counts.
 ```
 
-#### Agent 2: Backend Infrastructure Agent
+#### Agent 2: Infrastructure & Data Agent
 
 ```yaml
 Task:
-  description: "Review backend infrastructure"
+  description: "Review infrastructure and data layer"
   subagent_type: "general-purpose"
   run_in_background: true
   prompt: |
-    You are a senior Ruby on Rails infrastructure engineer doing a deep-dive code review.
+    You are a senior infrastructure engineer doing a deep-dive code review.
+
+    ## Project Discovery
+    First, understand the project:
+    1. Read `CLAUDE.md` if it exists for project standards
+    2. Check `.claude/skills/` for relevant skill files
+    3. Detect infrastructure patterns from files present
 
     ## Your Focus
-    Review these areas:
-    - `backend/app/jobs/**/*.rb` - ActiveJob/Sidekiq background jobs
-    - `backend/app/actors/**/*.rb` - Actor pattern implementations
-    - `backend/app/lib/**/*.rb` - Library/utility code
-    - `backend/app/models/**/*.rb` - ActiveRecord models
-    - `backend/app/mailers/**/*.rb` - ActionMailer classes
-    - `backend/app/channels/**/*.rb` - ActionCable channels
-    - `backend/db/migrate/*.rb` - Database migrations
-    - `backend/config/**/*.rb` - Configuration files
-    - `.github/workflows/*.yml` - CI/CD changes
-    - `backend/spec/**/*.rb` - RSpec test files
+    Review infrastructure, data layer, and DevOps:
+    - Database models/schemas/migrations
+    - Background jobs/workers/queues
+    - Configuration files
+    - CI/CD pipelines (`.github/workflows/`, `.gitlab-ci.yml`, etc.)
+    - Docker/container configuration
+    - Infrastructure as code (Terraform, CloudFormation, etc.)
+    - Environment configuration
 
-    Also read the diff at `{diff_file}` to understand what changed.
+    Read the diff at `{diff_file}` to understand what changed.
 
     ## Utility Agents Available
     You can delegate to specialized agents using the Task tool when needed:
 
-    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large files (>500 lines) or verbose output. It will summarize and extract key information.
-    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep bug hunting, tracing logic flow across jobs/models/actors, or investigating race conditions.
-    - **test-runner** (`subagent_type: "test-runner"`): Use to run model/job specs and verify changes don't break functionality.
-    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many models or jobs in parallel.
-
-    Example delegation:
-    ```
-    Task:
-      description: "Deep analysis of job retry logic"
-      subagent_type: "code-analyzer"
-      prompt: "Trace the retry and error handling flow in backend/app/jobs/sync_job.rb - identify potential failure modes and race conditions"
-    ```
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large config files or verbose output
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of job/worker logic, race conditions, or data flow
+    - **test-runner** (`subagent_type: "test-runner"`): Use to run infrastructure/integration tests
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many files in parallel
 
     ## Review Criteria
 
-    1. **Background Jobs**: Error handling, retries, idempotency, failure handling, queue configuration
-    2. **ActiveRecord Models**: Schema design, indexes, associations, validations, callbacks, scopes
-    3. **Database Migrations**: Migration safety, rollback capability (reversible), index needs, data migrations
-    4. **Actors**: Proper use of actor pattern, error handling, state management
-    5. **External Services**: Error handling, timeouts, rate limiting
-    6. **CI/CD**: Environment variables, secrets management, deployment configuration
-    7. **Tests**: Coverage, test quality, proper mocking, factory usage (FactoryBot)
+    1. **Database/Data Layer**
+       - Schema design and normalization
+       - Index usage and query performance (N+1 patterns)
+       - Migration safety and rollback capability
+       - Data validation at the persistence layer
+
+    2. **Background Jobs/Workers**
+       - Error handling and retries
+       - Idempotency
+       - Queue configuration
+       - Failure handling and dead letter queues
+
+    3. **Configuration**
+       - Secrets management (no hardcoded secrets)
+       - Environment-specific configuration
+       - Feature flags and toggles
+
+    4. **CI/CD**
+       - Pipeline security
+       - Test coverage requirements
+       - Deployment safety
+
+    5. **Infrastructure**
+       - Resource sizing and limits
+       - Health checks and monitoring
+       - Scaling configuration
 
     ## Output Format
     Return a structured report with severity levels for each area and a summary.
 ```
 
-#### Agent 3: Frontend Agent
+#### Agent 3: Tests & Quality Agent
 
 ```yaml
 Task:
-  description: "Review frontend components"
+  description: "Review tests and code quality"
   subagent_type: "general-purpose"
   run_in_background: true
   prompt: |
-    You are a senior frontend engineer doing a deep-dive code review.
+    You are a senior QA engineer and code quality specialist doing a deep-dive review.
+
+    ## Project Discovery
+    First, understand the project:
+    1. Read `CLAUDE.md` if it exists for testing standards
+    2. Check `.claude/skills/` for testing-related skill files
+    3. Detect test framework from config files:
+       - Jest/Vitest/Mocha (JavaScript/TypeScript)
+       - pytest/unittest (Python)
+       - RSpec/Minitest (Ruby)
+       - go test (Go)
+       - cargo test (Rust)
+       - JUnit/TestNG (Java)
 
     ## Your Focus
-    Review React + TypeScript frontend files:
+    Review test files and code quality tooling:
+    - Unit tests
+    - Integration tests
+    - E2E tests
+    - Test utilities and fixtures
+    - Linting/formatting configuration
+    - Type checking configuration
 
-    **React (frontend/src/):**
-    - `pages/**/*.tsx` - Page components
-    - `components/**/*.tsx` - Reusable components
-    - `hooks/**/*.ts` - Custom hooks
-    - `contexts/**/*.tsx` - React context providers
-    - `layouts/**/*.tsx` - Layout components
-    - `services/**/*.ts` - API service functions
-    - `utils/**/*.ts` - Utility functions
-    - `types/**/*.ts` - TypeScript type definitions
-    - `router.tsx` - React Router configuration
-
-    Also read the diff at `{diff_file}` to understand what changed.
+    Read the diff at `{diff_file}` to understand what changed.
 
     ## Utility Agents Available
     You can delegate to specialized agents using the Task tool when needed:
 
-    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large components (>500 lines) or complex type files. It will summarize structure and key concerns.
-    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of hook dependencies, state management issues, or tracing data flow through components.
-    - **test-runner** (`subagent_type: "test-runner"`): Use to run Vitest/React Testing Library tests and verify UI changes don't break functionality.
-    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many components in parallel.
-
-    Example delegation:
-    ```
-    Task:
-      description: "Analyze hook dependencies"
-      subagent_type: "code-analyzer"
-      prompt: "Analyze frontend/src/hooks/useAuth.ts for stale closure issues, missing useEffect dependencies, and potential memory leaks"
-    ```
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use when encountering large test files or verbose test output
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for analyzing test coverage gaps or tracing tested code paths
+    - **test-runner** (`subagent_type: "test-runner"`): Use to actually run tests and verify they pass
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze many test files in parallel
 
     ## Review Criteria
 
-    1. **React Patterns**: Hook usage, useEffect dependencies, state management, context usage
-    2. **TypeScript**: Type safety (no `any`), proper exports, null handling, avoid `as` assertions
-    3. **TanStack Query**: Proper query/mutation usage, cache invalidation (if used)
-    4. **Error Handling**: API errors, loading states, error boundaries
-    5. **Performance**: Unnecessary re-renders, memoization needs (useMemo, useCallback)
-    6. **UX Issues**: Race conditions in UI, loading/error state coverage
-    7. **Code Quality**: Console.log statements, dead code, naming clarity
-    8. **Accessibility**: Proper ARIA attributes, keyboard navigation, semantic HTML
+    1. **Test Coverage**
+       - Are new code paths tested?
+       - Are edge cases covered?
+       - Are error paths tested?
+       - Is the test-to-code ratio reasonable?
+
+    2. **Test Quality**
+       - Clear test names that describe behavior
+       - Proper test isolation (no shared state)
+       - Appropriate use of mocks/stubs
+       - No flaky tests (race conditions, timing issues)
+
+    3. **Test Organization**
+       - Proper test file structure
+       - Reusable fixtures and helpers
+       - Test data management
+
+    4. **Assertions**
+       - Meaningful assertions (not just "no error")
+       - Proper error message verification
+       - Boundary condition testing
+
+    5. **Code Quality Tooling**
+       - Linting rules appropriate
+       - Type coverage (if applicable)
+       - Formatting consistency
 
     ## Output Format
     Return a structured report with severity levels for each area and a summary.
@@ -372,51 +413,59 @@ Task:
   prompt: |
     You are a principal software architect doing an architectural review.
 
+    ## Project Discovery
+    First, understand the project:
+    1. Read `CLAUDE.md` for architectural context
+    2. Check `.claude/skills/` for architecture-related documentation
+    3. Identify the overall system architecture from the codebase structure
+
     Read the diff at `{diff_file}` to understand the full scope of changes.
 
     ## Utility Agents Available
     You can delegate to specialized agents using the Task tool when needed:
 
-    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use to summarize large files or complex modules before analyzing their architectural role.
-    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of specific concerns - race conditions, security vulnerabilities, data flow tracing across files. This agent excels at hunting bugs and tracing logic.
-    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze multiple architectural layers simultaneously (e.g., analyze backend API, frontend services, and database schema in parallel).
-
-    Example delegation:
-    ```
-    Task:
-      description: "Trace authentication flow"
-      subagent_type: "code-analyzer"
-      prompt: "Trace the complete authentication flow from frontend login to backend token validation. Identify security gaps, race conditions, and error handling issues."
-    ```
-
-    ```
-    Task:
-      description: "Parallel layer analysis"
-      subagent_type: "parallel-worker"
-      prompt: |
-        Analyze these architectural layers in parallel:
-        - Stream A: Backend API contracts (backend/app/api/**)
-        - Stream B: Frontend API services (frontend/src/services/**)
-        - Stream C: Database schema and migrations (backend/db/**)
-        Return: Contract mismatches, missing error handling, schema issues
-    ```
+    - **file-analyzer** (`subagent_type: "file-analyzer"`): Use to summarize large files or complex modules before analyzing their architectural role
+    - **code-analyzer** (`subagent_type: "code-analyzer"`): Use for deep analysis of specific concerns - race conditions, security vulnerabilities, data flow tracing across files
+    - **parallel-worker** (`subagent_type: "parallel-worker"`): Use when you need to analyze multiple architectural layers simultaneously
 
     ## Your Focus
     Review the ARCHITECTURE and DESIGN, not line-by-line code:
 
-    1. **Data Flow Analysis**: Trace complete flows from user action to database and back. Are there gaps?
+    1. **Data Flow Analysis**
+       - Trace complete flows from user action to data persistence and back
+       - Are there gaps in the flow?
+       - Is data transformed correctly at each boundary?
 
-    2. **State Machine Correctness**: If there are status/state fields, are all transitions valid? Can the system get stuck?
+    2. **State Machine Correctness**
+       - If there are status/state fields, are all transitions valid?
+       - Can the system get stuck in invalid states?
+       - Are state transitions atomic?
 
-    3. **Concurrency & Race Conditions**: What if multiple operations happen simultaneously? What if connections drop mid-operation?
+    3. **Concurrency & Race Conditions**
+       - What if multiple operations happen simultaneously?
+       - What if connections drop mid-operation?
+       - Are shared resources properly synchronized?
 
-    4. **Error Recovery**: How does the system recover from failures? Are there orphaned states?
+    4. **Error Recovery**
+       - How does the system recover from failures?
+       - Are there orphaned states?
+       - Is there proper cleanup on failure?
 
-    5. **API Contract**: Are contracts between frontend/backend clear and consistent?
+    5. **API Contract**
+       - Are contracts between components clear and consistent?
+       - Are breaking changes handled properly?
+       - Is versioning appropriate?
 
-    6. **Security Architecture**: Authentication flows, authorization, token handling
+    6. **Security Architecture**
+       - Authentication flows
+       - Authorization model
+       - Token/session handling
+       - Data protection
 
-    7. **Scalability Concerns**: Will this work at scale? Bottlenecks?
+    7. **Scalability Concerns**
+       - Will this work at scale?
+       - Are there bottlenecks?
+       - Is caching used appropriately?
 
     ## Output Format
     Return a structured report with:
@@ -442,51 +491,50 @@ After all agents complete, compile their findings into a comprehensive review:
 
 This review was conducted by 4 specialized agents:
 
-- **Backend API/Controllers Agent**: Rails controllers, Grape API endpoints,
-  entities
-- **Backend Infrastructure Agent**: Models, jobs, actors, migrations, CI/CD
-- **Frontend Agent**: React/TypeScript components, hooks, state management
+- **Application Code Agent**: Source code, API endpoints, business logic
+- **Infrastructure & Data Agent**: Database, jobs, config, CI/CD
+- **Tests & Quality Agent**: Test coverage, test quality, tooling
 - **Architecture Agent**: System design, data flow, race conditions
 
 ---
 
 ## Executive Summary
 
-| Category      | Critical | High  | Medium | Low   |
-| ------------- | -------- | ----- | ------ | ----- |
-| Backend API   | X        | X     | X      | X     |
-| Backend Infra | X        | X     | X      | X     |
-| Frontend      | X        | X     | X      | X     |
-| Architecture  | X        | X     | X      | X     |
-| **Total**     | **X**    | **X** | **X**  | **X** |
+| Category         | Critical | High  | Medium | Low   |
+| ---------------- | -------- | ----- | ------ | ----- |
+| Application Code | X        | X     | X      | X     |
+| Infrastructure   | X        | X     | X      | X     |
+| Tests & Quality  | X        | X     | X      | X     |
+| Architecture     | X        | X     | X      | X     |
+| **Total**        | **X**    | **X** | **X**  | **X** |
 
 ---
 
-## 🚫 CRITICAL Issues (Must Fix Before Merge)
+## CRITICAL Issues (Must Fix Before Merge)
 
 [Consolidate all CRITICAL findings from all agents]
 
 ---
 
-## ⚠️ HIGH Priority Issues
+## HIGH Priority Issues
 
 [Consolidate all HIGH findings]
 
 ---
 
-## ⚠️ MEDIUM Priority Issues
+## MEDIUM Priority Issues
 
 [Consolidate all MEDIUM findings]
 
 ---
 
-## 💡 Suggestions (LOW Priority)
+## Suggestions (LOW Priority)
 
 [Consolidate suggestions]
 
 ---
 
-## ✅ What's Good
+## What's Good
 
 [Consolidate positive findings from all agents]
 
@@ -538,9 +586,9 @@ Write:
 
 | Category | Critical | High | Medium | Low |
 |----------|----------|------|--------|-----|
-| Backend API | X | X | X | X |
-| Backend Infra | X | X | X | X |
-| Frontend | X | X | X | X |
+| Application Code | X | X | X | X |
+| Infrastructure | X | X | X | X |
+| Tests & Quality | X | X | X | X |
 | Architecture | X | X | X | X |
 | **Total** | **X** | **X** | **X** | **X** |
 
@@ -560,6 +608,7 @@ Next steps:
 
 - **Parallel execution**: All 4 agents run simultaneously, reducing total review
   time
+- **Language-agnostic**: Agents auto-detect project type and reference skill files
 - **Deep analysis**: Each agent focuses on a specific domain, enabling thorough
   review
 - **Architecture review**: Catches systemic issues that line-by-line review
@@ -574,27 +623,26 @@ Next steps:
 ┌─────────────────────────────────────────────────────────────┐
 │                    Code Review Orchestrator                  │
 ├─────────────┬─────────────┬─────────────┬──────────────────┤
-│  Backend    │  Backend    │  Frontend   │   Architecture   │
-│  API Agent  │  Infra      │  Agent      │   Agent          │
-│             │  Agent      │             │                  │
-├─────────────┼─────────────┼─────────────┼──────────────────┤
-│ - Grape API │ - Jobs      │ - Pages     │ - Data flow      │
-│ - Controllers│ - Actors   │ - Hooks     │ - State machine  │
-│ - Entities  │ - Models    │ - Context   │ - Race conditions│
-│ - Validators│ - Migrations│ - Components│ - Security       │
-│ - Error     │ - CI/CD     │ - Types     │ - Scalability    │
-│   handling  │ - Tests     │ - Services  │ - API contracts  │
-│             │ - Mailers   │ - Utils     │                  │
-├─────────────┴─────────────┴─────────────┴──────────────────┤
+│ Application │Infrastructure│  Tests &   │   Architecture   │
+│ Code Agent  │ & Data Agent │  Quality   │      Agent       │
+│             │              │   Agent    │                  │
+├─────────────┼─────────────┼────────────┼──────────────────┤
+│ - Endpoints │ - Database   │ - Unit     │ - Data flow      │
+│ - Services  │ - Migrations │ - Integ    │ - State machine  │
+│ - Handlers  │ - Jobs/Queue │ - E2E      │ - Race conditions│
+│ - Validation│ - CI/CD      │ - Fixtures │ - Security       │
+│ - Errors    │ - Config     │ - Coverage │ - Scalability    │
+│             │ - Docker     │ - Linting  │ - API contracts  │
+├─────────────┴─────────────┴────────────┴──────────────────┤
 │                    Utility Agents (Delegatable)             │
-├─────────────┬─────────────┬─────────────┬──────────────────┤
-│   file-     │   code-     │   test-     │   parallel-      │
-│   analyzer  │   analyzer  │   runner    │   worker         │
-│  (summarize │  (deep bug  │  (run tests │  (parallelize    │
-│   large     │   hunting,  │   & analyze │   multi-file     │
-│   files)    │   trace     │   results)  │   analysis)      │
-│             │   logic)    │             │                  │
-└─────────────┴─────────────┴─────────────┴──────────────────┘
+├─────────────┬─────────────┬────────────┬──────────────────┤
+│   file-     │   code-     │   test-    │    parallel-     │
+│   analyzer  │   analyzer  │   runner   │    worker        │
+│  (summarize │  (deep bug  │  (run tests│  (parallelize    │
+│   large     │   hunting,  │   & analyze│   multi-file     │
+│   files)    │   trace     │   results) │   analysis)      │
+│             │   logic)    │            │                  │
+└─────────────┴─────────────┴────────────┴──────────────────┘
                               │
                               ▼
                     ┌─────────────────┐
@@ -602,6 +650,17 @@ Next steps:
                     │  Final Review   │
                     └─────────────────┘
 ```
+
+### Skill File Integration
+
+Agents automatically discover and use skill files for language-specific patterns:
+
+| Skill File Location | Used By | Purpose |
+|---------------------|---------|---------|
+| `.claude/skills/backend/SKILL.md` | Application, Infrastructure | Backend-specific patterns |
+| `.claude/skills/frontend/SKILL.md` | Application, Tests | Frontend-specific patterns |
+| `.claude/skills/*/SKILL.md` | All agents | Domain-specific guidance |
+| `CLAUDE.md` | All agents | Project-wide standards |
 
 ### Utility Agents
 
@@ -620,13 +679,14 @@ This command provides a principal engineer-level review using:
 
 - **Parallel specialized agents**: 4 agents with domain expertise run
   simultaneously
+- **Language-agnostic design**: Auto-detects project type from config files
+- **Skill file integration**: References `.claude/skills/` for language-specific patterns
 - **Composable agent architecture**: Review agents can delegate to utility agents
   (file-analyzer, code-analyzer, test-runner, parallel-worker) for specialized tasks
 - **Deep analysis**: Each agent thoroughly reviews its domain (not surface-level
   scanning)
 - **Architecture review**: Dedicated agent for systemic issues, race conditions,
   and design
-- **Comprehensive coverage**: Rails backend, React frontend, and architecture
 - **Socratic method**: Collaborative, question-based feedback
 - **Prioritized findings**: Issues categorized by severity for actionable
   results
