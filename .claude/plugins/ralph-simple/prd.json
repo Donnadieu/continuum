@@ -558,7 +558,7 @@
         "Typecheck passes"
       ],
       "priority": 31,
-      "passes": false,
+      "passes": true,
       "notes": ""
     },
     {
@@ -575,8 +575,8 @@
         "Typecheck passes"
       ],
       "priority": 32,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Implemented in backend/api/v1/integrations_linkedin.py with CSV connections parsing, profile parsing, raw artifact creation, and extraction pipeline integration. Tests in tests/test_api/test_api_linkedin.py."
     },
     {
       "id": "US-033",
@@ -593,8 +593,8 @@
         "Typecheck passes"
       ],
       "priority": 33,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Implemented in backend/api/v1/integrations_manual.py with create_raw_artifact_from_note(), store_and_trigger_extraction(), and updated add_manual_notes endpoint. Tests in tests/test_api/test_api_manual_notes.py."
     },
     {
       "id": "US-034",
@@ -610,8 +610,8 @@
         "Typecheck passes"
       ],
       "priority": 34,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Added custom exception handlers for ContinuumError, HTTPException, RequestValidationError, RateLimitExceeded, and generic Exception. All errors now return standardized {error, message, details} format. Enhanced ContinuumError with error_type and status_code. Added BadRequestError, ConflictError, RateLimitError. Registered default error responses in OpenAPI schema. Updated tests to expect new format."
     },
     {
       "id": "US-035",
