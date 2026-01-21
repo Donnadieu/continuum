@@ -356,7 +356,10 @@ class TestEntityEndpoints:
 
             assert response.status_code == 404
             data = response.json()
-            assert "detail" in data
+            # New standardized error format
+            assert "error" in data
+            assert data["error"] == "not_found"
+            assert "message" in data
         finally:
             app.dependency_overrides.clear()
 
@@ -643,7 +646,9 @@ class TestEntityEndpoints:
 
             assert response.status_code == 404
             data = response.json()
-            assert "target entity not found" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "not_found"
+            assert "target entity not found" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 
@@ -898,7 +903,9 @@ class TestEntityEndpoints:
 
             assert response.status_code == 404
             data = response.json()
-            assert "not found" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "not_found"
+            assert "not found" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 
@@ -918,7 +925,9 @@ class TestEntityEndpoints:
 
             assert response.status_code == 400
             data = response.json()
-            assert "cannot change entity type" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "bad_request"
+            assert "cannot change entity type" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 

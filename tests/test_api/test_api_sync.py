@@ -160,7 +160,9 @@ class TestSyncEndpoints:
 
             assert response.status_code == 400
             data = response.json()
-            assert "invalid" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "bad_request"
+            assert "invalid" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 
@@ -247,7 +249,9 @@ class TestSyncEndpoints:
 
             assert response.status_code == 500
             data = response.json()
-            assert "sync failed" in data["detail"].lower()
+            # New standardized error format
+            assert data["error"] == "internal_error"
+            assert "sync failed" in data["message"].lower()
         finally:
             app.dependency_overrides.clear()
 

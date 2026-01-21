@@ -1,19 +1,22 @@
 """FastAPI application entry point."""
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import Any
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
-from slowapi import _rate_limit_exceeded_handler
+from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 
 from backend.api.router import api_router
+from backend.api.v1.schemas.common import ErrorResponse
 from backend.config import get_settings
+from backend.core.exceptions import ContinuumError
 from backend.middleware.rate_limit import limiter
 from backend.middleware.security_headers import SecurityHeadersMiddleware
 
@@ -39,6 +42,135 @@ structlog.configure(
 logger = structlog.get_logger()
 
 
+# Custom exception handlers for consistent error response format
+async def continuum_exception_handler(
+    request: Request, exc: ContinuumError
+) -> JSONResponse:
+    """Handle ContinuumError and subclasses with standard error response format."""
+    logger.warning(
+        "Continuum error occurred",
+        error_type=exc.error_type,
+        message=exc.message,
+        path=str(request.url.path),
+        details=exc.details,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=ErrorResponse(
+            error=exc.error_type,
+            message=exc.message,
+            details=exc.details,
+        ).model_dump(),
+    )
+
+
+async def http_exception_handler(
+    request: Request, exc: HTTPException
+) -> JSONResponse:
+    """Handle HTTPException with standard error response format."""
+    # Map common HTTP status codes to error types
+    error_type_map: dict[int, str] = {
+        400: "bad_request",
+        401: "authentication_error",
+        403: "authorization_error",
+        404: "not_found",
+        405: "method_not_allowed",
+        409: "conflict_error",
+        422: "validation_error",
+        429: "rate_limit_exceeded",
+        500: "internal_error",
+        502: "bad_gateway",
+        503: "service_unavailable",
+    }
+    error_type = error_type_map.get(exc.status_code, "http_error")
+
+    logger.warning(
+        "HTTP error occurred",
+        error_type=error_type,
+        status_code=exc.status_code,
+        detail=exc.detail,
+        path=str(request.url.path),
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=ErrorResponse(
+            error=error_type,
+            message=str(exc.detail) if exc.detail else "An error occurred",
+            details=None,
+        ).model_dump(),
+    )
+
+
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Handle Pydantic validation errors with standard error response format."""
+    # Extract validation error details
+    errors = exc.errors()
+    error_details: list[dict[str, Any]] = []
+    for error in errors:
+        error_details.append({
+            "field": ".".join(str(loc) for loc in error.get("loc", [])),
+            "message": error.get("msg", "Validation error"),
+            "type": error.get("type", "unknown"),
+        })
+
+    logger.warning(
+        "Validation error occurred",
+        path=str(request.url.path),
+        error_count=len(errors),
+        errors=error_details,
+    )
+    return JSONResponse(
+        status_code=422,
+        content=ErrorResponse(
+            error="validation_error",
+            message="Request validation failed",
+            details={"errors": error_details},
+        ).model_dump(),
+    )
+
+
+async def rate_limit_exception_handler(
+    request: Request, exc: RateLimitExceeded
+) -> JSONResponse:
+    """Handle rate limit exceeded with standard error response format."""
+    logger.warning(
+        "Rate limit exceeded",
+        path=str(request.url.path),
+        detail=str(exc.detail) if hasattr(exc, "detail") else "Rate limit exceeded",
+    )
+    return JSONResponse(
+        status_code=429,
+        content=ErrorResponse(
+            error="rate_limit_exceeded",
+            message=str(exc.detail) if hasattr(exc, "detail") else "Rate limit exceeded",
+            details=None,
+        ).model_dump(),
+    )
+
+
+async def generic_exception_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """Handle unexpected exceptions with standard error response format."""
+    logger.error(
+        "Unexpected error occurred",
+        path=str(request.url.path),
+        error_type=type(exc).__name__,
+        error_message=str(exc),
+        exc_info=True,
+    )
+    return JSONResponse(
+        status_code=500,
+        content=ErrorResponse(
+            error="internal_error",
+            message="An unexpected error occurred",
+            details=None,
+        ).model_dump(),
+    )
+
+
 async def check_orphaned_extraction_tasks() -> None:
     """Check for and log warnings about orphaned extraction tasks on startup.
 
@@ -46,10 +178,11 @@ async def check_orphaned_extraction_tasks() -> None:
     was shut down or crashed. These tasks have a non-null extraction_task_id
     but no corresponding running asyncio task.
     """
-    from backend.db.session import get_session_factory
-    from backend.db.models.data_source import DataSource
     from sqlalchemy import select, update
+
     from backend.core.enums import ExtractionStatus
+    from backend.db.models.data_source import DataSource
+    from backend.db.session import get_session_factory
 
     try:
         session_factory = get_session_factory()
@@ -164,6 +297,105 @@ def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
 
+    # Default error responses for OpenAPI documentation
+    default_responses = {
+        400: {
+            "description": "Bad Request",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "bad_request",
+                        "message": "Invalid request parameters",
+                        "details": None,
+                    }
+                }
+            },
+        },
+        401: {
+            "description": "Authentication Error",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "authentication_error",
+                        "message": "Authentication failed",
+                        "details": None,
+                    }
+                }
+            },
+        },
+        403: {
+            "description": "Authorization Error",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "authorization_error",
+                        "message": "Not authorized to access this resource",
+                        "details": None,
+                    }
+                }
+            },
+        },
+        404: {
+            "description": "Not Found",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "not_found",
+                        "message": "Resource not found",
+                        "details": None,
+                    }
+                }
+            },
+        },
+        422: {
+            "description": "Validation Error",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "validation_error",
+                        "message": "Request validation failed",
+                        "details": {
+                            "errors": [
+                                {"field": "body.name", "message": "Field required", "type": "missing"}
+                            ]
+                        },
+                    }
+                }
+            },
+        },
+        429: {
+            "description": "Rate Limit Exceeded",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "rate_limit_exceeded",
+                        "message": "Rate limit exceeded. Please try again later.",
+                        "details": None,
+                    }
+                }
+            },
+        },
+        500: {
+            "description": "Internal Server Error",
+            "model": ErrorResponse,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": "internal_error",
+                        "message": "An unexpected error occurred",
+                        "details": None,
+                    }
+                }
+            },
+        },
+    }
+
     app = FastAPI(
         title=settings.app_name,
         description="AI-powered personal context platform - An AI that actually knows you",
@@ -172,6 +404,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.debug else None,
         openapi_url="/openapi.json" if settings.debug else None,
         lifespan=lifespan,
+        responses=default_responses,
     )
 
     # Add security middleware (order matters - LIFO)
@@ -181,10 +414,16 @@ def create_app() -> FastAPI:
     # 2. Rate limiting via slowapi
     # Attach limiter to app state for use in route decorators
     app.state.limiter = limiter
-    # Add rate limit exceeded exception handler
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-    # 3. CORS (innermost - processes requests first)
+    # 3. Exception handlers for consistent error response format
+    # Order: specific to generic (ContinuumError, HTTPException, validation, rate limit, generic)
+    app.add_exception_handler(ContinuumError, continuum_exception_handler)
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exception_handler)
+    app.add_exception_handler(Exception, generic_exception_handler)
+
+    # 4. CORS (innermost - processes requests first)
     # Uses effective_cors_origins which respects production settings
     cors_origins = settings.effective_cors_origins
 

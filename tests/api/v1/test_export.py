@@ -330,10 +330,12 @@ class TestMemoryTypeExportEndpoint:
 
             assert response.status_code == 400
             data = response.json()
-            assert "Invalid memory type" in data["detail"]
+            # New standardized error format
+            assert data["error"] == "bad_request"
+            assert "Invalid memory type" in data["message"]
             # Verify valid types are listed in error
             for valid_type in MEMORY_TYPES:
-                assert valid_type in data["detail"]
+                assert valid_type in data["message"]
         finally:
             app.dependency_overrides.clear()
 
@@ -385,7 +387,9 @@ class TestMemoryTypeExportEndpoint:
 
                 assert response.status_code == 500
                 data = response.json()
-                assert "Failed to retrieve" in data["detail"]
+                # New standardized error format
+                assert data["error"] == "internal_error"
+                assert "Failed to retrieve" in data["message"]
             finally:
                 app.dependency_overrides.clear()
 
