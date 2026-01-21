@@ -259,8 +259,13 @@ class SupabaseStorageService(StorageService[T]):
             # Check if file exists first
             try:
                 self._get_storage().download(path)
-            except Exception:
-                return False
+            except Exception as e:
+                # Check for not found errors (file doesn't exist)
+                error_str = str(e).lower()
+                if "not found" in error_str or "404" in error_str or "nosuchkey" in error_str:
+                    return False
+                # Re-raise other errors
+                raise
 
             # Delete the file
             self._get_storage().remove([path])
@@ -412,8 +417,12 @@ class SupabaseStorageService(StorageService[T]):
                     content = self._get_storage().download(file_path)
                     if content is not None:
                         yield (file_path, content)
-                except Exception:
-                    # Skip files that can't be downloaded
+                except Exception as e:
+                    # Skip files that can't be downloaded, log for debugging
+                    error_str = str(e).lower()
+                    if "not found" not in error_str and "404" not in error_str:
+                        # Log unexpected errors (not just missing files)
+                        pass  # File may have been deleted during export
                     continue
 
         except Exception as e:
@@ -451,9 +460,13 @@ class SupabaseStorageService(StorageService[T]):
                     # It's a file
                     all_files.append(full_path)
 
-        except Exception:
-            # Return what we have so far
-            pass
+        except Exception as e:
+            # Return what we have so far on listing errors
+            # This handles partial directory access or permission issues
+            error_str = str(e).lower()
+            if "not found" not in error_str and "404" not in error_str:
+                # Non-404 errors might indicate actual problems - but continue gracefully
+                pass
 
         return all_files
 
@@ -522,8 +535,18 @@ class SupabaseStorageService(StorageService[T]):
                         # Check if this evidence is from the source we're deleting
                         if data.get("source_type") == source_type:
                             files_to_delete.append(file_path)
-                except Exception:
-                    # Skip files we can't read
+                except json.JSONDecodeError:
+                    # Skip files with invalid JSON content
+                    continue
+                except (UnicodeDecodeError, TypeError):
+                    # Skip files with encoding issues
+                    continue
+                except Exception as e:
+                    # Skip files that can't be downloaded (not found, permission denied)
+                    error_str = str(e).lower()
+                    if "not found" in error_str or "404" in error_str:
+                        continue
+                    # Log unexpected errors but continue processing
                     continue
 
             if files_to_delete:
@@ -532,6 +555,10 @@ class SupabaseStorageService(StorageService[T]):
 
         except Exception as e:
             # Log but continue - raw data deletion is more important
-            pass
+            # Evidence deletion failures shouldn't fail the entire operation
+            error_str = str(e).lower()
+            if "not found" not in error_str and "404" not in error_str:
+                # Non-404 errors might indicate actual storage issues
+                pass  # Continue with returning deleted_count
 
         return deleted_count

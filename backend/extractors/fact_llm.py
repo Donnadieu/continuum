@@ -92,7 +92,8 @@ class FactLLMExtractor:
 
         try:
             return json.dumps(filtered_data, indent=2, default=str)
-        except Exception:
+        except (TypeError, ValueError) as e:
+            logger.debug(f"JSON serialization failed for filtered_data: {e}")
             return str(filtered_data) if filtered_data else ""
 
     def parse_llm_response(self, response: str) -> List[Dict[str, Any]]:
