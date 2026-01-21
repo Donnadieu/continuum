@@ -896,3 +896,26 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Include generation commands for security keys (e.g., Fernet key generation)
   - Document conditional requirements (e.g., "CORS_ORIGINS_PRODUCTION required for production")
 ---
+
+## 2026-01-21T05:14:27Z - US-044
+- What was implemented: Split large frontend components to meet <300 lines target
+- Files changed:
+  - Created `frontend/src/components/sources/icons/` directory with:
+    - `types.ts` - Shared IconProps interface
+    - 24 individual icon files (GoogleIcon.tsx, MicrosoftIcon.tsx, etc.) - Each 14-30 lines
+    - `index.ts` - Re-exports all icons, provides SourceIconMap and getSourceIcon utility (101 lines)
+  - `frontend/src/components/sources/SourceIcons.tsx` - Reduced from 364 lines to 9 lines (re-exports from icons/)
+  - Created `frontend/src/components/onboarding/steps/` directory with:
+    - `WelcomeStep.tsx` (30 lines) - Welcome screen with Get Started button
+    - `SourcesStep.tsx` (103 lines) - Data source connection UI
+    - `PersonalizeStep.tsx` (71 lines) - Sync progress and chat UI
+    - `CompleteStep.tsx` (23 lines) - Success confirmation screen
+    - `index.ts` - Re-exports all step components
+  - `frontend/src/pages/onboarding.tsx` - Reduced from 338 lines to 231 lines
+- **Learnings for future iterations:**
+  - When splitting large icon files, create a shared types.ts for common interfaces (IconProps)
+  - Use barrel exports (index.ts) to maintain backward compatibility while splitting files
+  - Original file can become a re-export shim marked @deprecated for gradual migration
+  - For onboarding/wizard flows, extract each step as a separate component for maintainability
+  - Import SyncProgress type from @/types, not from the hook (avoids circular dependencies)
+---
