@@ -979,6 +979,7 @@ class TestBackgroundExtraction:
                     source_type="google_gmail",
                     data_source_id=data_source_id,
                     raw_items=raw_items,
+                    task_id="test-task-id-123",
                 )
 
         # Verify status was set to extracting (first call)
@@ -1004,6 +1005,7 @@ class TestBackgroundExtraction:
                     source_type="google_gmail",
                     data_source_id=data_source_id,
                     raw_items=raw_items,
+                    task_id="test-task-id-123",
                 )
 
         # Verify extraction was called
@@ -1031,6 +1033,7 @@ class TestBackgroundExtraction:
                     source_type="google_gmail",
                     data_source_id=data_source_id,
                     raw_items=raw_items,
+                    task_id="test-task-id-123",
                 )
 
         # Verify error status was committed
@@ -1065,6 +1068,7 @@ class TestBackgroundExtraction:
                         source_type="google_gmail",
                         data_source_id=data_source_id,
                         raw_items=raw_items,
+                        task_id="test-task-id-123",
                     )
                 )
 

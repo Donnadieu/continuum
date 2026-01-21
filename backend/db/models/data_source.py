@@ -79,6 +79,13 @@ class DataSource(Base, UUIDMixin, TimestampMixin):
         default=0,
     )
 
+    # Background task tracking for extraction
+    # Stores the asyncio task name to detect orphaned tasks on restart
+    extraction_task_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
     # Relationships
     # Note: artifacts have been moved to Supabase Storage as part of
     # Technical Spec v3 migration. See backend/storage/ for details.

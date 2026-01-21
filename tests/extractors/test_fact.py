@@ -286,7 +286,7 @@ class TestFindExcerpt:
         """
         fact = "User is proficient in Python programming"
 
-        excerpt = extractor_instance._find_excerpt(content, fact)
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, fact)
 
         assert "Python" in excerpt or "programming" in excerpt
         assert len(excerpt) <= 250  # Default window + ellipsis
@@ -296,20 +296,20 @@ class TestFindExcerpt:
         content = "This is some completely unrelated text about cooking recipes."
         fact = "User is proficient in Python programming"
 
-        excerpt = extractor_instance._find_excerpt(content, fact)
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, fact)
 
         # Should return beginning of content
         assert excerpt == content[:200]
 
     def test_find_excerpt_empty_content(self, extractor_instance):
         """Test excerpt extraction with empty content."""
-        excerpt = extractor_instance._find_excerpt("", "some fact")
+        excerpt = extractor_instance._llm_extractor.find_excerpt("", "some fact")
         assert excerpt == ""
 
     def test_find_excerpt_empty_fact(self, extractor_instance):
         """Test excerpt extraction with empty fact."""
         content = "Some content here"
-        excerpt = extractor_instance._find_excerpt(content, "")
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, "")
         assert excerpt == content
 
     def test_find_excerpt_adds_ellipsis(self, extractor_instance):
@@ -317,7 +317,7 @@ class TestFindExcerpt:
         content = "A" * 100 + " Python programming expertise " + "B" * 100
         fact = "User knows Python programming"
 
-        excerpt = extractor_instance._find_excerpt(content, fact, window_size=50)
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, fact, window_size=50)
 
         # Should have ellipsis since we're in the middle of content
         assert "..." in excerpt
@@ -327,7 +327,7 @@ class TestFindExcerpt:
         content = "Short text about Python"
         fact = "User knows Python"
 
-        excerpt = extractor_instance._find_excerpt(content, fact, window_size=500)
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, fact, window_size=500)
 
         assert "..." not in excerpt
         assert "Python" in excerpt
@@ -341,7 +341,7 @@ class TestFindExcerpt:
         """
         fact = "User is skilled in Python and data analysis"
 
-        excerpt = extractor_instance._find_excerpt(content, fact, window_size=100)
+        excerpt = extractor_instance._llm_extractor.find_excerpt(content, fact, window_size=100)
 
         # Should center on section with most keyword matches
         assert "Python" in excerpt or "analysis" in excerpt
@@ -581,7 +581,7 @@ class TestParseLLMResponse:
     def test_parse_valid_json_array(self, extractor_instance):
         """Test parsing valid JSON array."""
         response = '[{"domain": "tech", "topic": "Python", "fact": "Test fact", "fact_type": "skill", "confidence": 0.8}]'
-        result = extractor_instance._parse_llm_response(response)
+        result = extractor_instance._llm_extractor.parse_llm_response(response)
 
         assert len(result) == 1
         assert result[0]["domain"] == "tech"
@@ -589,38 +589,38 @@ class TestParseLLMResponse:
     def test_parse_empty_array(self, extractor_instance):
         """Test parsing empty array."""
         response = "[]"
-        result = extractor_instance._parse_llm_response(response)
+        result = extractor_instance._llm_extractor.parse_llm_response(response)
 
         assert result == []
 
     def test_parse_with_surrounding_text(self, extractor_instance):
         """Test parsing when JSON is surrounded by text."""
         response = 'Here are the facts:\n[{"domain": "test", "topic": "t", "fact": "f", "fact_type": "s", "confidence": 0.5}]\nEnd.'
-        result = extractor_instance._parse_llm_response(response)
+        result = extractor_instance._llm_extractor.parse_llm_response(response)
 
         assert len(result) == 1
 
     def test_parse_invalid_json(self, extractor_instance):
         """Test parsing invalid JSON returns empty list."""
         response = "This is not valid JSON at all"
-        result = extractor_instance._parse_llm_response(response)
+        result = extractor_instance._llm_extractor.parse_llm_response(response)
 
         assert result == []
 
     def test_parse_filters_items_without_fact(self, extractor_instance):
         """Test that items without 'fact' field are filtered out."""
         response = '[{"domain": "test", "topic": "t"}, {"domain": "test", "topic": "t", "fact": "Valid", "fact_type": "s", "confidence": 0.5}]'
-        result = extractor_instance._parse_llm_response(response)
+        result = extractor_instance._llm_extractor.parse_llm_response(response)
 
         assert len(result) == 1
         assert result[0]["fact"] == "Valid"
 
     def test_parse_empty_response(self, extractor_instance):
         """Test parsing empty response."""
-        result = extractor_instance._parse_llm_response("")
+        result = extractor_instance._llm_extractor.parse_llm_response("")
         assert result == []
 
-        result = extractor_instance._parse_llm_response(None)
+        result = extractor_instance._llm_extractor.parse_llm_response(None)
         assert result == []
 
 
@@ -719,7 +719,7 @@ class TestSerializeContent:
             "content": "Main content here",
             "other_field": "Other data",
         }
-        result = extractor_instance._serialize_content(raw_data)
+        result = extractor_instance._llm_extractor.serialize_content(raw_data)
 
         assert "Main content here" in result
 
@@ -729,7 +729,7 @@ class TestSerializeContent:
             "body": "Email body content",
             "headers": {"from": "test@example.com"},
         }
-        result = extractor_instance._serialize_content(raw_data)
+        result = extractor_instance._llm_extractor.serialize_content(raw_data)
 
         assert "Email body content" in result
 
@@ -739,7 +739,7 @@ class TestSerializeContent:
             "custom_field": "Custom data",
             "nested": {"key": "value"},
         }
-        result = extractor_instance._serialize_content(raw_data)
+        result = extractor_instance._llm_extractor.serialize_content(raw_data)
 
         # Should be valid JSON
         assert "custom_field" in result
@@ -752,7 +752,7 @@ class TestSerializeContent:
             "body": "Email body",
             "summary": "Quick summary",
         }
-        result = extractor_instance._serialize_content(raw_data)
+        result = extractor_instance._llm_extractor.serialize_content(raw_data)
 
         assert "subject" in result
         assert "body" in result

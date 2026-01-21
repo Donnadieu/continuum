@@ -39,6 +39,7 @@ async def _run_extraction_background(
     source_type: str,
     data_source_id: UUID,
     raw_items: List[dict],
+    task_id: str,
 ) -> None:
     """Run extraction as a completely independent background task.
 
@@ -51,11 +52,12 @@ async def _run_extraction_background(
         source_type: The type of source that was synced.
         data_source_id: The data source UUID for status tracking.
         raw_items: List of raw data items to extract entities from.
+        task_id: The unique task identifier for recovery tracking.
     """
     session_factory = get_session_factory()
 
     try:
-        # Update status to extracting
+        # Update status to extracting (task_id was already set before task creation)
         async with session_factory() as session:
             await session.execute(
                 update(DataSource)
@@ -79,7 +81,7 @@ async def _run_extraction_background(
             raw_items=raw_items,
         )
 
-        # Update status to completed with count
+        # Update status to completed with count and clear task_id
         async with session_factory() as session:
             await session.execute(
                 update(DataSource)
@@ -89,6 +91,7 @@ async def _run_extraction_background(
                     last_extraction_at=datetime.now(timezone.utc),
                     items_extracted=extraction_count,
                     extraction_error=None,
+                    extraction_task_id=None,  # Clear task ID on completion
                 )
             )
             await session.commit()
@@ -100,7 +103,7 @@ async def _run_extraction_background(
             extraction_count=extraction_count,
         )
     except Exception as e:
-        # Update status to error
+        # Update status to error and clear task_id
         error_msg = str(e)[:1000]  # Truncate long errors
         try:
             async with session_factory() as session:
@@ -110,6 +113,7 @@ async def _run_extraction_background(
                     .values(
                         extraction_status=ExtractionStatus.ERROR.value,
                         extraction_error=error_msg,
+                        extraction_task_id=None,  # Clear task ID on error
                     )
                 )
                 await session.commit()
@@ -327,20 +331,34 @@ class SyncWorker:
             # Schedule extraction as a truly separate background task (fire-and-forget)
             # This does NOT block sync - extraction runs independently
             if raw_items:
+                # Generate task ID and store it BEFORE creating the task
+                # This allows detection of orphaned tasks after server restart
+                task_id = f"extraction-{user_id}-{source_type}-{datetime.now(timezone.utc).timestamp()}"
+
+                # Store task ID in database before creating task
+                await session.execute(
+                    update(DataSource)
+                    .where(DataSource.id == data_source.id)
+                    .values(extraction_task_id=task_id)
+                )
+                await session.commit()
+
                 asyncio.create_task(
                     _run_extraction_background(
                         user_id=str(user_id),
                         source_type=source_type,
                         data_source_id=data_source.id,
                         raw_items=raw_items,
+                        task_id=task_id,
                     ),
-                    name=f"extraction-{user_id}-{source_type}",
+                    name=task_id,
                 )
                 logger.info(
                     "Scheduled background extraction",
                     user_id=str(user_id),
                     source_type=source_type,
                     items_count=len(raw_items),
+                    task_id=task_id,
                 )
 
             return SyncResult(

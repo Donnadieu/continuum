@@ -218,7 +218,7 @@ class TestGetExcerpt:
     def test_excerpt_with_name_in_middle(self, extractor_instance):
         """Test excerpt extraction when name is in the middle of content."""
         content = "A" * 200 + "John Smith is the project lead" + "B" * 200
-        result = extractor_instance._get_excerpt(content, "John Smith", context_chars=50)
+        result = extractor_instance._llm_extractor.get_excerpt(content, "John Smith", context_chars=50)
 
         assert "John Smith" in result
         assert result.startswith("...")
@@ -227,7 +227,7 @@ class TestGetExcerpt:
     def test_excerpt_with_name_at_start(self, extractor_instance):
         """Test excerpt extraction when name is at the start."""
         content = "John Smith is the project lead and will be joining us for the meeting."
-        result = extractor_instance._get_excerpt(content, "John Smith", context_chars=50)
+        result = extractor_instance._llm_extractor.get_excerpt(content, "John Smith", context_chars=50)
 
         assert "John Smith" in result
         assert not result.startswith("...")
@@ -235,26 +235,26 @@ class TestGetExcerpt:
     def test_excerpt_with_name_not_found(self, extractor_instance):
         """Test excerpt extraction when name is not found."""
         content = "This content does not contain the person's name anywhere."
-        result = extractor_instance._get_excerpt(content, "Jane Doe", context_chars=20)
+        result = extractor_instance._llm_extractor.get_excerpt(content, "Jane Doe", context_chars=20)
 
         # Should return beginning of content
         assert result.startswith("This content")
 
     def test_excerpt_with_empty_content(self, extractor_instance):
         """Test excerpt extraction with empty content."""
-        result = extractor_instance._get_excerpt("", "John Smith")
+        result = extractor_instance._llm_extractor.get_excerpt("", "John Smith")
         assert result == ""
 
     def test_excerpt_with_empty_name(self, extractor_instance):
         """Test excerpt extraction with empty name."""
         content = "Some content here"
-        result = extractor_instance._get_excerpt(content, "", context_chars=50)
+        result = extractor_instance._llm_extractor.get_excerpt(content, "", context_chars=50)
         assert result == content
 
     def test_excerpt_case_insensitive(self, extractor_instance):
         """Test that excerpt extraction is case-insensitive."""
         content = "We had a meeting with JOHN SMITH yesterday about the project."
-        result = extractor_instance._get_excerpt(content, "john smith", context_chars=50)
+        result = extractor_instance._llm_extractor.get_excerpt(content, "john smith", context_chars=50)
 
         # Should still find the name
         assert "JOHN SMITH" in result
@@ -399,25 +399,25 @@ class TestBuildClaimText:
     def test_basic_claim_text(self, extractor_instance):
         """Test basic claim text generation."""
         person_data = {"name": "John Smith"}
-        result = extractor_instance._build_claim_text(person_data)
+        result = extractor_instance._llm_extractor.build_claim_text(person_data)
         assert result == "John Smith is a person."
 
     def test_claim_text_with_role(self, extractor_instance):
         """Test claim text with role."""
         person_data = {"name": "John Smith", "role": "Product Manager"}
-        result = extractor_instance._build_claim_text(person_data)
+        result = extractor_instance._llm_extractor.build_claim_text(person_data)
         assert "who works as Product Manager" in result
 
     def test_claim_text_with_organization(self, extractor_instance):
         """Test claim text with organization."""
         person_data = {"name": "John Smith", "organization": "Acme Corp"}
-        result = extractor_instance._build_claim_text(person_data)
+        result = extractor_instance._llm_extractor.build_claim_text(person_data)
         assert "at Acme Corp" in result
 
     def test_claim_text_with_email(self, extractor_instance):
         """Test claim text with email."""
         person_data = {"name": "John Smith", "email": "john@example.com"}
-        result = extractor_instance._build_claim_text(person_data)
+        result = extractor_instance._llm_extractor.build_claim_text(person_data)
         assert "with email john@example.com" in result
 
     def test_claim_text_full(self, extractor_instance):
@@ -428,7 +428,7 @@ class TestBuildClaimText:
             "organization": "Acme Corp",
             "email": "john@example.com",
         }
-        result = extractor_instance._build_claim_text(person_data)
+        result = extractor_instance._llm_extractor.build_claim_text(person_data)
 
         assert "John Smith" in result
         assert "Product Manager" in result
@@ -687,13 +687,13 @@ class TestExtractContent:
     def test_extract_body_field(self, extractor_instance):
         """Test extraction from body field."""
         raw_data = {"body": "Email content here"}
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
         assert result == "Email content here"
 
     def test_extract_content_field(self, extractor_instance):
         """Test extraction from content field."""
         raw_data = {"content": "Some content"}
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
         assert result == "Some content"
 
     def test_extract_from_email_fields(self, extractor_instance):
@@ -703,7 +703,7 @@ class TestExtractContent:
             "from": "sender@example.com",
             "to": "recipient@example.com",
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         assert "Subject: Meeting Tomorrow" in result
         assert "From: sender@example.com" in result
@@ -715,7 +715,7 @@ class TestExtractContent:
             "title": "Team Meeting",
             "attendees": ["person1@example.com", "person2@example.com"],
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         assert "Title: Team Meeting" in result
         assert "Attendees:" in result
@@ -723,7 +723,7 @@ class TestExtractContent:
     def test_extract_empty_data(self, extractor_instance):
         """Test extraction from empty data."""
         raw_data = {}
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
         assert result == ""
 
     def test_extract_ignores_none_values(self, extractor_instance):
@@ -734,7 +734,7 @@ class TestExtractContent:
             "to": None,
             "body": None,
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         # Should only include fields with actual values
         assert "From: sender@example.com" in result
@@ -749,7 +749,7 @@ class TestExtractContent:
             "to": "",
             "body": "",
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         # Should only include fields with actual values
         assert "From: sender@example.com" in result
@@ -763,7 +763,7 @@ class TestExtractContent:
             "title": "Meeting",
             "attendees": [],
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         assert "Title: Meeting" in result
         # Empty attendees list should not produce "Attendees:" line
@@ -776,7 +776,7 @@ class TestExtractContent:
             "email": "john@example.com",
             "organization": "Acme Corp",
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         assert "Name: John Smith" in result
         assert "Email: john@example.com" in result
@@ -789,7 +789,7 @@ class TestExtractContent:
             "email": None,
             "organization": "",
         }
-        result = extractor_instance._extract_content(raw_data)
+        result = extractor_instance._llm_extractor.extract_content(raw_data)
 
         assert "Name: John Smith" in result
         assert "Email:" not in result
