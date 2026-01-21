@@ -292,7 +292,12 @@ class GmailSyncService:
             return None
         try:
             return parsedate_to_datetime(date_str)
-        except Exception:
+        except (ValueError, TypeError) as e:
+            logger.debug(
+                "Failed to parse email date",
+                date_str=date_str,
+                error=str(e),
+            )
             return None
 
     def _extract_body(self, payload: dict) -> str:
@@ -355,7 +360,11 @@ class GmailSyncService:
             # Gmail uses base64url encoding
             decoded = base64.urlsafe_b64decode(data + "==")
             return decoded.decode("utf-8", errors="replace")
-        except Exception:
+        except (ValueError, UnicodeDecodeError, TypeError) as e:
+            logger.debug(
+                "Failed to decode email body data",
+                error=str(e),
+            )
             return ""
 
     def get_sync_token(self) -> str | None:
