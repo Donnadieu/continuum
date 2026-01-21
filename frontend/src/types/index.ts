@@ -61,30 +61,50 @@ export interface EntityAlias {
 // Relationship types
 export interface Relationship {
   id: string;
-  userId: string;
+  userId?: string;  // Optional - not always returned
   fromEntityId: string;
   toEntityId: string;
+  fromEntityName?: string | null;  // New field
+  toEntityName?: string | null;  // New field
   relationshipType: string;
   strength: number;
   confidenceScore: number;
   isInferred: boolean;
   inferenceReason?: string | null;
+  validFrom?: string | null;  // New field
+  validUntil?: string | null;  // New field
   createdAt: string;
   updatedAt: string;
+}
+
+// Paginated relationship list response
+export interface RelationshipListResponse {
+  items: Relationship[];
+  pagination: PaginationMetadata;
 }
 
 // Evidence types
 export interface EvidenceLink {
   id: string;
-  userId: string;
+  userId?: string;  // Optional - not returned in new API
   claimType: 'entity_attribute' | 'relationship' | 'event' | 'fact';
   claimId: string;
   claimField?: string | null;
-  sourceId: string;
+  sourceId?: string;  // Optional - new API uses sourceArtifactId
+  sourceArtifactId?: string;  // New field in API response
+  sourceArtifactType?: string | null;  // New field
+  sourceArtifactDate?: string | null;  // New field
   extractionMethod: 'direct' | 'llm_extraction' | 'inference' | 'manual';
+  extractionPrompt?: string | null;  // New field
   extractedText: string;
   confidenceScore: number;
   createdAt: string;
+}
+
+// Paginated evidence list response
+export interface EvidenceListResponse {
+  items: EvidenceLink[];
+  pagination: PaginationMetadata;
 }
 
 // Chat types

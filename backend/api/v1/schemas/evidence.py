@@ -1,10 +1,12 @@
 """Evidence-related Pydantic schemas."""
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from backend.api.v1.schemas.common import PaginationMetadata
 
 
 class EvidenceLinkResponse(BaseModel):
@@ -42,3 +44,10 @@ class EvidenceVerifyResponse(BaseModel):
     supporting_evidence: list[EvidenceLinkResponse]
     contradicting_evidence: list[EvidenceLinkResponse] = Field(default_factory=list)
     summary: str = Field(..., description="Human-readable verification summary")
+
+
+class EvidenceListResponse(BaseModel):
+    """Paginated list of evidence links."""
+
+    items: List[EvidenceLinkResponse]
+    pagination: PaginationMetadata
