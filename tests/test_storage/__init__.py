@@ -1,1 +1,1 @@
-"""Tests for storage services."""
+"""Tests for storage implementations."""
