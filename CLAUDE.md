@@ -554,6 +554,82 @@ Business logic services for background processing, progressive capture, and data
 7. Entities indexed in Neo4j for search/retrieval
 ```
 
+### Workers (`backend/workers/`)
+
+Background task execution system using asyncio for non-blocking operations.
+
+- **Base Infrastructure** (`base.py`)
+  - `TaskStatus` enum: PENDING, RUNNING, COMPLETED, FAILED, CANCELLED
+  - `Task` dataclass with retry support and status tracking
+  - `TaskRegistry` for registering and looking up task handlers
+  - `BackgroundWorker` class for async task execution
+    - Manages task queue with configurable concurrency
+    - Automatic retry logic (configurable max_retries)
+    - Graceful shutdown with task cancellation
+    - Key methods:
+      - `start()` / `stop()` - Worker lifecycle
+      - `submit(task_name, *args, **kwargs)` - Submit task for execution
+      - `get_task_status(task_id)` - Check task status
+  - Global `task_registry` instance for task handler registration
+
+- **Scheduler** (`scheduler.py`)
+  - `ScheduledTask` for recurring tasks at intervals
+  - `DeferredTask` for one-time delayed execution
+  - `TaskScheduler` class for cron-like scheduling
+    - Manages periodic and deferred tasks
+    - Key methods:
+      - `schedule(task_name, interval_seconds)` - Add periodic task
+      - `schedule_hourly()` / `schedule_daily()` / `schedule_every_minutes()` - Convenience methods
+      - `defer(task_name, delay_seconds)` - Schedule one-time delayed task
+      - `cancel_scheduled()` / `cancel_deferred()` - Remove scheduled tasks
+      - `enable_scheduled()` / `disable_scheduled()` - Toggle task state
+
+- **Task Implementations** (`tasks/`)
+  - `__init__.py` - `register_all_tasks()` registers all task handlers
+  - **Sync Tasks** (`sync.py`, `sync_google.py`, `sync_extraction.py`)
+    - `sync.all_users` - Periodic sync for users with stale data sources
+    - `sync.google_full` / `sync.google_incremental` - Full or incremental Google sync
+    - `sync.gmail` / `sync.calendar` / `sync.contacts` - Individual service sync
+    - `sync.process_extraction` - Extract entities from raw artifacts
+    - `run_extraction()` - Queue extraction tasks for raw items
+  - **Cleanup Tasks** (`cleanup.py`)
+    - `cleanup.expire_prompts` - Expire prompts past their expiration date
+    - `cleanup.purge_old_events` - Purge old event logs (placeholder)
+    - `cleanup.clean_stale_sessions` - Clean stale user sessions (placeholder)
+    - `cleanup.vacuum_embeddings` - Remove orphaned embeddings
+  - **Graph Tasks** (`graph.py`)
+    - `graph.rebuild_user` - Rebuild Neo4j index for a user
+    - `graph.index_record` - Index a single record in the graph
+    - `graph.create_relationship` - Create a graph relationship
+    - `graph.infer_relationships` - Infer relationships from co-occurrence
+    - `graph.optimize_indexes` - Optimize Neo4j indexes
+
+#### Worker Lifecycle
+
+```
+1. Application startup registers task handlers via register_all_tasks()
+2. BackgroundWorker.start() begins processing queue
+3. TaskScheduler.start() begins checking scheduled/deferred tasks
+4. Tasks submitted via worker.submit() or scheduler.schedule()
+5. Worker executes tasks with concurrency limits and retry logic
+6. On shutdown, worker.stop() cancels running tasks gracefully
+```
+
+#### Task Registration Pattern
+
+```python
+from backend.workers.base import task_registry
+
+@task_registry.register("my_namespace.my_task")
+async def my_task(user_id: str, **kwargs) -> dict:
+    """Task handlers are async functions."""
+    # Perform work...
+    return {"status": "completed"}
+
+# Submit task for execution
+await worker.submit("my_namespace.my_task", user_id="abc-123")
+```
+
 ## Testing
 
 ### Backend Tests
