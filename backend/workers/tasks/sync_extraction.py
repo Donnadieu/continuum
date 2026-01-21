@@ -1,0 +1,147 @@
+"""Extraction processing tasks for sync pipeline.
+
+Handles extraction of entities from raw artifacts after sync:
+- Person extraction
+- Relationship extraction
+"""
+
+import logging
+from typing import Any
+
+from backend.extractors.person import PersonExtractor
+from backend.extractors.relationship import RelationshipExtractor
+from backend.memory.service import get_memory_service
+from backend.storage.interface import get_storage_service
+from backend.workers.base import task_registry
+
+logger = logging.getLogger(__name__)
+
+
+def register_extraction_tasks() -> None:
+    """Register extraction-specific task handlers."""
+
+    @task_registry.register("sync.process_extraction")
+    async def process_extraction(
+        user_id: str,
+        source_type: str,
+        artifact_id: str,
+        raw_data: dict | None = None,
+    ) -> dict:
+        """Process extraction for a raw artifact.
+
+        Runs person and relationship extraction on raw artifacts using
+        MemoryService for unified storage operations. MemoryService handles
+        both Storage writes and Neo4j indexing automatically.
+
+        Args:
+            user_id: User UUID
+            source_type: Type of source data (email, calendar, document, etc.)
+            artifact_id: Artifact UUID
+            raw_data: Optional raw artifact data. If provided, extraction runs
+                on this data directly. If not provided, returns status pending.
+
+        Returns:
+            Extraction result with counts for persons and relationships extracted
+        """
+        logger.info(f"Processing extraction for {source_type}/{artifact_id}")
+
+        result: dict[str, Any] = {
+            "status": "completed",
+            "artifact_id": artifact_id,
+            "source_type": source_type,
+            "persons_extracted": 0,
+            "relationships_extracted": 0,
+            "errors": [],
+        }
+
+        # If no raw_data provided, return pending status
+        if not raw_data:
+            result["status"] = "pending"
+            logger.info(
+                f"No raw_data provided for extraction {artifact_id}, "
+                "extraction will be processed when data is available"
+            )
+            return result
+
+        # Initialize services
+        storage = get_storage_service()
+
+        # Connect to Neo4j for graph indexing
+        graph = None
+        try:
+            from backend.graph.service import Neo4jService
+
+            graph = Neo4jService()
+            await graph.connect()
+            if not graph.is_connected:
+                logger.warning("Neo4j not available, extraction will skip graph indexing")
+                graph = None
+        except Exception as e:
+            logger.warning(f"Failed to connect to Neo4j: {e}")
+            graph = None
+
+        memory_service = get_memory_service(storage=storage, graph=graph)
+
+        # Initialize extractors with MemoryService and graph injection
+        person_extractor = PersonExtractor(
+            storage=storage,
+            graph=graph,
+            memory_service=memory_service,
+        )
+        relationship_extractor = RelationshipExtractor(
+            storage=storage,
+            graph=graph,
+            memory_service=memory_service,
+        )
+
+        try:
+            # Extract persons
+            person_results = await person_extractor.extract_and_store(
+                user_id=user_id,
+                raw_data=raw_data,
+                source_id=artifact_id,
+            )
+            result["persons_extracted"] = len(person_results)
+            logger.info(
+                f"Extracted {len(person_results)} PersonRecords from artifact "
+                f"{artifact_id} to Storage via MemoryService"
+            )
+
+            # Extract relationships from the same content
+            content = raw_data.get("body") or raw_data.get("content") or ""
+            if content:
+                rel_result = await relationship_extractor.process_for_user(
+                    user_id=user_id,
+                    content=content,
+                    source_type=source_type,
+                    source_integration=raw_data.get("source_integration", source_type),
+                    source_artifact_id=artifact_id,
+                )
+                result["relationships_extracted"] = rel_result.get("created_count", 0)
+                rel_errors = rel_result.get("errors", [])
+                if rel_errors:
+                    result["errors"].extend(rel_errors)
+                logger.info(
+                    f"Extracted {result['relationships_extracted']} RelationshipRecords "
+                    f"from artifact {artifact_id} to Storage via MemoryService"
+                )
+
+            logger.info(
+                f"Extraction complete for {source_type}/{artifact_id}: "
+                f"persons={result['persons_extracted']}, "
+                f"relationships={result['relationships_extracted']}"
+            )
+
+        except Exception as e:
+            result["status"] = "failed"
+            result["errors"].append(str(e))
+            logger.error(f"Extraction failed for {artifact_id}: {e}")
+
+        finally:
+            # Close Neo4j connection
+            if graph:
+                await graph.close()
+
+        return result
+
+    logger.debug("Extraction tasks registered")
