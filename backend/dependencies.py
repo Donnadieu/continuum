@@ -1,6 +1,6 @@
 """FastAPI dependency injection providers."""
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import structlog
 from fastapi import Depends, HTTPException, status
@@ -12,6 +12,9 @@ from backend.core.exceptions import AuthenticationError
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from supabase import Client, create_client
+
+if TYPE_CHECKING:
+    from backend.memory.service import MemoryService
 
 logger = structlog.get_logger()
 
@@ -111,7 +114,7 @@ async def get_current_user_optional(
         return None
 
 
-def get_memory_service():
+def get_memory_service() -> "MemoryService":
     """Get the MemoryService instance.
 
     Returns a MemoryService with Storage service. Neo4j graph service

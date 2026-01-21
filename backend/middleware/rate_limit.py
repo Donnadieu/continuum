@@ -1,14 +1,12 @@
 """Rate limiting middleware using slowapi for FastAPI."""
 
-from typing import Optional
+from collections.abc import Callable
 
 import structlog
 from fastapi import Request
+from jose import JWTError, jwt
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from jose import jwt, JWTError
-
-from backend.config import get_settings
 
 logger = structlog.get_logger()
 
@@ -111,21 +109,21 @@ def get_dynamic_limit(request: Request) -> str:
 
 
 # Decorator shortcuts for applying rate limits to endpoints
-def sync_rate_limit():
+def sync_rate_limit() -> Callable:
     """Rate limit decorator for sync endpoints (10/minute)."""
     return limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
 
 
-def chat_rate_limit():
+def chat_rate_limit() -> Callable:
     """Rate limit decorator for chat endpoints (30/minute)."""
     return limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
 
 
-def auth_rate_limit():
+def auth_rate_limit() -> Callable:
     """Rate limit decorator for auth endpoints (10/minute)."""
     return limiter.limit(RateLimitConfig.AUTH_ENDPOINTS)
 
 
-def default_rate_limit():
+def default_rate_limit() -> Callable:
     """Rate limit decorator using dynamic limits based on auth status."""
     return limiter.limit(get_dynamic_limit)
