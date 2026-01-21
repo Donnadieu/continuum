@@ -3,13 +3,11 @@
 import json
 from datetime import datetime, timezone
 from typing import Annotated, Dict, List, Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from backend.api.v1.schemas.onboarding import (
     ExtractedProfileData,
@@ -19,7 +17,7 @@ from backend.api.v1.schemas.onboarding import (
     OnboardingCompleteResponse,
     OnboardingStatusResponse,
 )
-from backend.db.models.conversation import Conversation, Message
+from backend.db.models.conversation import Message
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
@@ -289,16 +287,15 @@ async def start_onboarding_chat(
     Returns the greeting message and first question.
     If an existing onboarding conversation exists, resumes it.
     """
+    from backend.db.repositories import ConversationRepository, MessageRepository
+
+    conv_repo = ConversationRepository(db)
+    msg_repo = MessageRepository(db)
+
     # Check if there's an existing onboarding conversation
-    result = await db.execute(
-        select(Conversation)
-        .options(selectinload(Conversation.messages))
-        .where(Conversation.user_id == current_user.id)
-        .where(Conversation.conversation_type == "onboarding")
-        .order_by(Conversation.created_at.desc())
-        .limit(1)
+    existing_conversation = await conv_repo.get_latest_by_type(
+        current_user.id, "onboarding"
     )
-    existing_conversation = result.scalar_one_or_none()
 
     if existing_conversation:
         # Resume existing conversation
@@ -335,23 +332,17 @@ async def start_onboarding_chat(
         )
 
     # Create new onboarding conversation
-    conversation = Conversation(
-        id=uuid4(),
+    conversation = await conv_repo.create_conversation(
         user_id=current_user.id,
         title="Onboarding Chat",
         conversation_type="onboarding",
     )
-    db.add(conversation)
-    await db.flush()
 
     # Store the greeting as the first assistant message
-    greeting_message = Message(
-        id=uuid4(),
+    await msg_repo.create_assistant_message(
         conversation_id=conversation.id,
-        role="assistant",
         content=ONBOARDING_GREETING,
     )
-    db.add(greeting_message)
     await db.commit()
 
     logger.info(
@@ -383,15 +374,15 @@ async def send_onboarding_chat_message(
     Uses LLM to extract structured data from user's free-form responses
     and saves to user profile fields.
     """
+    from backend.db.repositories import ConversationRepository, MessageRepository
+
+    conv_repo = ConversationRepository(db)
+    msg_repo = MessageRepository(db)
+
     # Get the conversation
-    result = await db.execute(
-        select(Conversation)
-        .options(selectinload(Conversation.messages))
-        .where(Conversation.id == chat_request.conversation_id)
-        .where(Conversation.user_id == current_user.id)
-        .where(Conversation.conversation_type == "onboarding")
+    conversation = await conv_repo.get_by_id_and_type_for_user(
+        chat_request.conversation_id, current_user.id, "onboarding"
     )
-    conversation = result.scalar_one_or_none()
 
     if not conversation:
         raise HTTPException(
@@ -411,14 +402,10 @@ async def send_onboarding_chat_message(
     current_question = ONBOARDING_QUESTIONS[question_index]
 
     # Store user message
-    user_message = Message(
-        id=uuid4(),
+    await msg_repo.create_user_message(
         conversation_id=conversation.id,
-        role="user",
         content=chat_request.message,
     )
-    db.add(user_message)
-    await db.flush()
 
     # Extract structured data using LLM
     llm = get_llm_provider()
@@ -473,16 +460,13 @@ async def send_onboarding_chat_message(
         next_question_key = next_question["key"]
 
     # Store assistant response
-    assistant_message = Message(
-        id=uuid4(),
+    await msg_repo.create_assistant_message(
         conversation_id=conversation.id,
-        role="assistant",
         content=assistant_response,
     )
-    db.add(assistant_message)
 
     # Update conversation timestamp
-    conversation.updated_at = datetime.now(timezone.utc)
+    await msg_repo.update_conversation_timestamp(conversation.id)
 
     await db.commit()
 
