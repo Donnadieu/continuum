@@ -13,6 +13,7 @@ from backend.api.v1.schemas.prompts import (
     GeneratePromptsResponse,
     PromptCreate,
     PromptListResponse,
+    PromptPaginationMetadata,
     PromptRespondRequest,
     PromptResponse,
     PromptSkipRequest,
@@ -56,19 +57,22 @@ async def list_prompts(
     current_user: Annotated[User, Depends(get_current_user)],
     prompt_queue: Annotated[PromptQueueService, Depends(get_prompt_queue)],
     prompt_type: Optional[str] = Query(None, description="Filter by prompt type"),
-    limit: int = Query(10, ge=1, le=50, description="Maximum prompts to return"),
-    offset: int = Query(0, ge=0, description="Number of prompts to skip"),
+    page: int = Query(1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(10, ge=1, le=50, description="Number of items per page"),
 ) -> PromptListResponse:
     """
     List pending prompts for the current user.
 
     Returns prompts ordered by priority (highest first), then by creation date.
     Only shows prompts that are ready to be displayed (not skipped or expired).
-    Supports pagination via limit and offset parameters.
+    Supports pagination via page and page_size parameters.
     """
+    # Convert page-based pagination to offset-based for the service
+    offset = (page - 1) * page_size
+
     prompts = await prompt_queue.get_pending_prompts(
         user_id=current_user.id,
-        limit=limit,
+        limit=page_size,
         offset=offset,
         prompt_type=prompt_type,
     )
@@ -80,7 +84,9 @@ async def list_prompts(
 
     return PromptListResponse(
         items=[PromptResponse.model_validate(p) for p in prompts],
-        total=total,
+        pagination=PromptPaginationMetadata.from_pagination(
+            total=total, page=page, page_size=page_size
+        ),
     )
 
 

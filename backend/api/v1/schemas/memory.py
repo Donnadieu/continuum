@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from backend.api.v1.schemas.common import PaginationMetadata
+
 
 class MemoryStats(BaseModel):
     """Dashboard statistics for memory overview."""
@@ -70,18 +72,14 @@ class PersonListResponse(BaseModel):
     """Paginated list of people."""
 
     items: List[PersonSummary]
-    total: int = Field(description="Total number of people matching criteria")
-    limit: int = Field(description="Maximum number of items returned")
-    offset: int = Field(description="Offset from start of results")
+    pagination: PaginationMetadata = Field(description="Pagination metadata")
 
 
 class EpisodeListResponse(BaseModel):
     """Paginated list of episodes."""
 
     items: List[EpisodeSummary]
-    total: int = Field(description="Total number of episodes matching criteria")
-    limit: int = Field(description="Maximum number of items returned")
-    offset: int = Field(description="Offset from start of results")
+    pagination: PaginationMetadata = Field(description="Pagination metadata")
 
 
 class PersonVerifyRequest(BaseModel):

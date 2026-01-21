@@ -14,6 +14,7 @@ from backend.api.v1.memory_helpers import (
     parse_datetime,
     parse_json_field,
 )
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.memory import (
     EpisodeListResponse,
     EpisodeSummary,
@@ -30,8 +31,8 @@ router = APIRouter()
 async def list_episodes(
     current_user: Annotated[User, Depends(get_current_user)],
     neo4j: Annotated[Neo4jService, Depends(get_neo4j_service)],
-    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of results"),
-    offset: int = Query(default=0, ge=0, description="Offset for pagination"),
+    page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(default=50, ge=1, le=200, description="Number of items per page"),
     episode_type: Optional[str] = Query(
         default=None, description="Filter by episode type (meeting, conversation, milestone, etc.)"
     ),
@@ -43,12 +44,18 @@ async def list_episodes(
     """
     user_id = str(current_user.id)
 
+    # Convert page-based pagination to offset-based for the query
+    offset = (page - 1) * page_size
+
     try:
         await neo4j.connect()
 
         if not neo4j.is_connected:
             logger.warning("Neo4j not connected, returning empty list")
-            return EpisodeListResponse(items=[], total=0, limit=limit, offset=offset)
+            return EpisodeListResponse(
+                items=[],
+                pagination=PaginationMetadata.from_pagination(total=0, page=page, page_size=page_size),
+            )
 
         # Build the query with optional type filter
         if episode_type:
@@ -75,7 +82,7 @@ async def list_episodes(
                 "user_id": user_id,
                 "episode_type": episode_type,
                 "offset": offset,
-                "limit": limit,
+                "limit": page_size,
             }
             count_params = {"user_id": user_id, "episode_type": episode_type}
         else:
@@ -101,7 +108,7 @@ async def list_episodes(
             params = {
                 "user_id": user_id,
                 "offset": offset,
-                "limit": limit,
+                "limit": page_size,
             }
             count_params = {"user_id": user_id}
 
@@ -131,12 +138,13 @@ async def list_episodes(
 
         return EpisodeListResponse(
             items=items,
-            total=total,
-            limit=limit,
-            offset=offset,
+            pagination=PaginationMetadata.from_pagination(total=total, page=page, page_size=page_size),
         )
 
     except Exception as e:
         logger.error("Failed to list episodes", error=str(e), user_id=user_id)
         await neo4j.close()
-        return EpisodeListResponse(items=[], total=0, limit=limit, offset=offset)
+        return EpisodeListResponse(
+            items=[],
+            pagination=PaginationMetadata.from_pagination(total=0, page=page, page_size=page_size),
+        )

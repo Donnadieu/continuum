@@ -181,12 +181,19 @@ export interface ApiError {
   detail: string;
 }
 
-export interface PaginatedResponse<T> {
-  items: T[];
-  total: number;
+// Standard pagination metadata returned by all list endpoints
+export interface PaginationMetadata {
   page: number;
   pageSize: number;
+  total: number;
+  totalPages: number;
   hasMore: boolean;
+}
+
+// Standard paginated response format
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationMetadata;
 }
 
 // Prompt types for progressive capture
@@ -218,7 +225,7 @@ export interface Prompt {
 
 export interface PromptListResponse {
   items: Prompt[];
-  total: number;
+  pagination: PaginationMetadata;
 }
 
 export interface PromptRespondRequest {

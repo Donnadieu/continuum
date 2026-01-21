@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.api.v1.schemas.common import PaginationMetadata
 from backend.api.v1.schemas.entities import EntityBrief
 
 
@@ -89,6 +90,4 @@ class ConversationListResponse(BaseModel):
     items: List[ConversationResponse] = Field(
         default_factory=list, description="List of conversations"
     )
-    total: int = Field(..., description="Total number of conversations")
-    page: int = Field(..., description="Current page number (1-indexed)")
-    page_size: int = Field(..., description="Number of items per page")
+    pagination: PaginationMetadata = Field(..., description="Pagination metadata")
