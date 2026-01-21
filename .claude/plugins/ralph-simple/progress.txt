@@ -182,3 +182,68 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Test fixtures need to include all required fields - DataSource needs extraction_status and items_extracted
   - New files under 200 lines: google (166), linkedin (85), manual (83); facade is 429 lines but contains core list/sync/status endpoints as required
 ---
+## 2026-01-21T02:18:25Z - US-011
+- What was implemented: Split services/confidence.py into smaller, focused modules
+- Files changed:
+  - backend/services/confidence_prompts.py (383 lines): New PromptGenerator class
+    - get_low_confidence_entities(): Query Neo4j for low-confidence entities
+    - get_untyped_relationships(): Find relationships without proper type classification
+    - get_episodes_needing_significance(): Find episodes with default significance
+    - find_potential_duplicates(): Find potential duplicate entities by name similarity
+    - generate_prompts_for_user(): Generate prompts for all low-confidence areas
+  - backend/services/confidence_apply.py (240 lines): New AnswerApplicator class
+    - apply_answer_to_graph(): Apply user's answer to Neo4j graph
+    - _apply_confirmation(): Apply confirmation answer to entity
+    - _apply_relationship(): Apply relationship type answer
+    - _apply_significance(): Apply significance rating to episode
+    - _apply_disambiguation(): Apply disambiguation decision
+    - _apply_preference(): Apply preference rating
+  - backend/services/confidence.py (131 lines): Refactored as facade
+    - ConfidenceScoringService now delegates to PromptGenerator and AnswerApplicator
+    - Maintains backward compatibility with existing API
+- **Learnings for future iterations:**
+  - Use composition pattern (PromptGenerator and AnswerApplicator) for clean separation
+  - Expose delegate's internal objects (like prompt_queue) on facade for backward compatibility
+  - All 30 existing tests pass without modification when using facade pattern
+  - When splitting, re-export constants from new modules for backward compatibility
+  - Module under 150 lines: confidence.py (131 lines)
+---
+
+## 2026-01-21T02:29:55Z - US-012
+- What was implemented: Split remaining 5 large files into smaller, focused modules
+- Files changed:
+  - backend/extractors/person.py (556→383 lines): Refactored to use PersonLLMExtractor
+  - backend/extractors/person_llm.py (222 lines): New LLM extraction logic for person entities
+    - PERSON_EXTRACTION_PROMPT constant
+    - PersonLLMExtractor class with extract_content(), parse_llm_response(), get_excerpt(), build_claim_text(), build_extraction_prompt()
+  - backend/extractors/fact.py (554→257 lines): Refactored to use FactLLMExtractor and FactGraphOperations
+  - backend/extractors/fact_llm.py (235 lines): New LLM extraction logic for facts
+    - FACT_EXTRACTION_PROMPT constant
+    - FactLLMExtractor class with serialize_content(), parse_llm_response(), find_excerpt(), build_extraction_prompt()
+  - backend/extractors/fact_graph.py (182 lines): New graph operations for knowledge reinforcement
+    - FactGraphOperations class with check_and_reinforce_knowledge(), index_knowledge(), process_knowledge_with_reinforcement()
+  - backend/memory/coordinator.py (588→302 lines): Refactored to use ExtractionOperations and GraphSyncOperations
+  - backend/memory/coordinator_extraction.py (133 lines): New extraction operations (deprecated along with coordinator)
+    - ExtractionOperations class with process_raw_data(), generate_embeddings()
+  - backend/memory/coordinator_graph.py (196 lines): New graph sync operations (deprecated along with coordinator)
+    - GraphSyncOperations class with rebuild_graph(), sync_record_to_graph(), remove_from_graph()
+  - backend/workers/tasks/sync.py (548→291 lines): Refactored as task registry and periodic sync
+  - backend/workers/tasks/sync_google.py (165 lines): New Google sync tasks
+    - register_google_sync_tasks() with gmail, calendar, contacts, and full/incremental sync handlers
+  - backend/workers/tasks/sync_extraction.py (147 lines): New extraction processing tasks
+    - register_extraction_tasks() with process_extraction handler
+  - backend/graph/service.py (507→256 lines): Refactored as facade using new modules
+  - backend/graph/setup.py (205 lines): New connection and index setup
+    - Neo4jConnection class for driver management
+    - Neo4jIndexSetup class for index creation
+  - backend/graph/query_ops.py (366 lines): New query operations
+    - Neo4jQueryOperations class with query(), semantic_search(), get_entity_with_episodes(), find_path_between_entities()
+    - Neo4jIndexOperations class with index_record(), create_relationship()
+- **Learnings for future iterations:**
+  - The facade pattern consistently works well for splitting large files - main class delegates to specialized operation classes
+  - When splitting extractors, separate concerns into: LLM prompts/parsing, graph operations, storage operations
+  - For deprecated modules (coordinator), split files should also be marked deprecated
+  - Use composition (has-a) rather than inheritance for splitting modules
+  - All resulting files under 400 lines: person (383), person_llm (222), fact (257), fact_llm (235), fact_graph (182), coordinator (302), coordinator_extraction (133), coordinator_graph (196), sync (291), sync_google (165), sync_extraction (147), service (256), setup (205), query_ops (366)
+  - Re-export constants (like PERSON_EXTRACTION_PROMPT, FACT_EXTRACTION_PROMPT) for backward compatibility
+---
