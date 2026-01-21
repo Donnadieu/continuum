@@ -311,3 +311,15 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - Reset orphaned tasks to PENDING status with error message explaining they were orphaned
   - Commit without GPG signing in sandbox environments: `git commit --no-gpg-sign`
 ---
+
+## 2026-01-21T02:49:15Z - US-016
+- What was implemented: Removed CORS wildcard patterns from defaults for improved security
+- Files changed:
+  - backend/config/settings.py: Removed https://*.replit.dev and https://*.repl.co from default cors_origins, updated documentation
+  - .env.example: Added Replit wildcard patterns as commented option with dev-only explanation, documented CORS_ORIGINS_PRODUCTION as required for production
+- **Learnings for future iterations:**
+  - The startup warning for wildcards in production was already implemented in main.py (lines 192-199)
+  - CORS configuration uses effective_cors_origins property to determine actual origins based on environment
+  - For security changes, always check if monitoring/warning mechanisms are already in place before adding new ones
+  - Test suite has pre-existing failures (29 errors, ~50 failures) from db_session fixture issues - not related to code changes
+---
