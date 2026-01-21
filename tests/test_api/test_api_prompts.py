@@ -60,7 +60,7 @@ class TestPromptsAPI:
             assert response.status_code == 200
             data = response.json()
             assert data["items"] == []
-            assert data["total"] == 0
+            assert data["pagination"]["total"] == 0
 
     def test_list_prompts_with_data(self, authenticated_client: TestClient, mock_user: User):
         """Test listing prompts when some exist."""
@@ -144,10 +144,10 @@ class TestPromptsAPI:
             assert response.status_code == 200
 
     def test_list_prompts_invalid_limit(self, authenticated_client: TestClient):
-        """Test that invalid limit returns error."""
+        """Test that invalid page_size returns error."""
         response = authenticated_client.get(
             "/api/v1/prompts",
-            params={"limit": 100},  # Max is 50
+            params={"page_size": 100},  # Max is 50
         )
 
         assert response.status_code == 422  # Validation error
@@ -545,7 +545,7 @@ class TestPromptsAPI:
             mock_get_confidence.return_value = mock_service
 
             response = authenticated_client.post(
-                "/api/v1/prompts/generate",
+                "/api/v1/prompts/batch",
                 json={"maxPrompts": 10},
             )
 
@@ -565,14 +565,14 @@ class TestPromptsAPI:
             mock_service.generate_prompts_for_user = AsyncMock(return_value=0)
             mock_get_confidence.return_value = mock_service
 
-            response = authenticated_client.post("/api/v1/prompts/generate")
+            response = authenticated_client.post("/api/v1/prompts/batch")
 
             assert response.status_code == 200
 
     def test_generate_prompts_invalid_max(self, authenticated_client: TestClient):
         """Test that invalid max_prompts returns error."""
         response = authenticated_client.post(
-            "/api/v1/prompts/generate",
+            "/api/v1/prompts/batch",
             json={"maxPrompts": 200},  # Max is 100
         )
 

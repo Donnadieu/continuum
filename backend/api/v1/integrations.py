@@ -7,10 +7,11 @@ This module serves as a facade that combines routers from:
 
 This file contains the core integration management endpoints:
 - List integrations
-- Sync all sources
 - Trigger sync for specific source
 - Get sync status
 - Disconnect integration
+
+Note: Sync all sources is now handled by POST /sync with {scope: "all"} body.
 """
 
 from datetime import datetime
@@ -28,7 +29,6 @@ from backend.db.models.user import User
 from backend.db.models.data_source import DataSource
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
-from backend.services.background_sync import trigger_background_sync
 
 # Import sub-routers
 from backend.api.v1.integrations_google import router as google_router
@@ -96,13 +96,6 @@ class IntegrationListResponse(BaseModel):
     pagination: PaginationMetadata
 
 
-class SyncAllResponse(BaseModel):
-    """Response for sync all operation."""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    message: str
-    sources_queued: int = Field(serialization_alias="sourcesQueued")
 
 
 class DisconnectResponse(BaseModel):
@@ -166,56 +159,6 @@ async def list_integrations(
     )
 
 
-@router.post("/sync-all", response_model=SyncAllResponse)
-async def trigger_sync_all(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-    force: bool = Query(default=False, description="Force sync even if one appears to be running"),
-) -> SyncAllResponse:
-    """
-    Trigger a sync for all connected data sources.
-
-    This will fetch new data from all integrations since the last sync.
-    Useful for manual full refresh or initial data population.
-    """
-    from backend.db.repositories import DataSourceRepository
-    from backend.services.background_sync import is_sync_running_for_user, cancel_sync_for_user
-
-    # Check if sync is already running
-    if is_sync_running_for_user(current_user.id):
-        if force:
-            # Cancel the stuck sync
-            await cancel_sync_for_user(current_user.id)
-            logger.info("Force-cancelled stuck sync", user_id=str(current_user.id))
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A sync is already running for this user. Add ?force=true to override.",
-            )
-
-    # Count user's data sources using repository
-    repo = DataSourceRepository(db)
-    source_count = await repo.count(current_user.id)
-
-    if source_count == 0:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No data sources connected. Connect a data source first.",
-        )
-
-    # Trigger background sync for all sources
-    await trigger_background_sync(user_id=current_user.id)
-
-    logger.info(
-        "Sync all triggered via API",
-        user_id=str(current_user.id),
-        source_count=source_count,
-    )
-
-    return SyncAllResponse(
-        message="Sync started for all data sources",
-        sources_queued=source_count,
-    )
 
 
 @router.post("/{source_id}/sync", response_model=SyncStatusResponse)

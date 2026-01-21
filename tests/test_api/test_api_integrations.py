@@ -124,9 +124,9 @@ class TestIntegrationEndpoints:
             assert response.status_code == 200
             data = response.json()
             assert data["pagination"]["page"] == 2
-            assert data["pagination"]["page_size"] == 20
+            assert data["pagination"]["pageSize"] == 20
             assert data["pagination"]["total"] == 50
-            assert data["pagination"]["has_more"] is True
+            assert data["pagination"]["hasMore"] is True
         finally:
             app.dependency_overrides.clear()
 

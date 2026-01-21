@@ -323,3 +323,50 @@ Started: Tue Jan 20 07:25:39 UTC 2026
   - For security changes, always check if monitoring/warning mechanisms are already in place before adding new ones
   - Test suite has pre-existing failures (29 errors, ~50 failures) from db_session fixture issues - not related to code changes
 ---
+
+## 2026-01-21T02:56:13Z - US-017
+- What was implemented: Standardized pagination pattern across all list endpoints
+- Files changed:
+  - backend/api/v1/schemas/common.py: Added PaginatedResponse[T] generic type and enhanced PaginationMetadata with from_pagination() factory method
+  - backend/api/v1/schemas/prompts.py: Added PromptPaginationMetadata, updated PromptListResponse to use pagination object
+  - backend/api/v1/prompts.py: Changed from limit/offset to page/page_size parameters
+  - backend/api/v1/schemas/memory.py: Updated PersonListResponse and EpisodeListResponse to use PaginationMetadata
+  - backend/api/v1/memory_people.py: Changed from limit/offset to page/page_size parameters
+  - backend/api/v1/memory_episodes.py: Changed from limit/offset to page/page_size parameters
+  - backend/api/v1/facts.py: Added FactListResponse with pagination, changed from limit/offset to page/page_size
+  - backend/api/v1/schemas/chat.py: Updated ConversationListResponse to use PaginationMetadata
+  - backend/api/v1/chat.py: Updated list_conversations to return pagination object
+  - frontend/src/types/index.ts: Added PaginationMetadata interface, updated PaginatedResponse and PromptListResponse
+  - frontend/src/lib/api.ts: Updated factsApi.list, chatApi.listConversations, promptsApi.list for new format
+  - frontend/src/hooks/use-continuum.ts: Updated useFacts and useConversations to extract items from response
+  - frontend/src/components/prompts/PromptQueue.tsx: Changed from limit to pageSize parameter
+- **Learnings for future iterations:**
+  - All list endpoints now use { items: [...], pagination: { page, pageSize, total, totalPages, hasMore } } format
+  - Use PaginationMetadata.from_pagination() factory method for consistent pagination calculation
+  - Frontend hooks that use list APIs should extract .items from response for backward compatibility with components expecting arrays
+  - Page-based pagination (page, page_size) is more intuitive than offset-based for API consumers
+  - TypeScript allows interface-level changes without breaking existing code if you update usages
+  - Test suite passes for TypeScript check (`npm run check`) and build (`npm run build`)
+---
+
+## 2026-01-21T03:03:53Z - US-018
+- What was implemented: Refactored verb-based endpoints to REST convention
+- Files changed:
+  - backend/api/v1/sync.py: Added `scope` and `force` parameters to POST /sync endpoint to support "sync all" functionality
+  - backend/api/v1/schemas/sync.py: Added `scope` and `force` fields to SyncTriggerRequest
+  - backend/api/v1/integrations.py: Removed /sync-all endpoint (now handled by POST /sync with {scope: "all"})
+  - backend/api/v1/prompts.py: Renamed POST /generate to POST /batch (noun-based)
+  - frontend/src/lib/api.ts: Updated promptsApi.generate to promptsApi.batch, added syncApi.syncAll
+  - frontend/src/components/prompts/PromptQueue.tsx: Updated to use promptsApi.batch
+  - frontend/src/types/index.ts: Added SyncTriggerResponse and SourceSyncResult types
+  - CLAUDE.md: Updated endpoint documentation
+  - tests/test_api/test_api_prompts.py: Updated tests to use /batch endpoint, fixed pre-existing pagination key issues
+  - tests/test_api/test_api_integrations.py: Fixed pre-existing pagination key issues (pageSize vs page_size)
+- **Learnings for future iterations:**
+  - POST /sync now accepts {scope: "all"} to sync all sources, replacing /integrations/sync-all
+  - POST /prompts/batch is the new noun-based endpoint for batch-creating prompts
+  - Frontend syncApi.syncAll(force) provides clean interface for syncing all sources
+  - PaginationMetadata uses camelCase aliases (pageSize, totalPages, hasMore) in JSON responses
+  - When removing an endpoint, update documentation and frontend API client together
+  - Some test files had pre-existing issues with pagination keys not matching new camelCase format
+---

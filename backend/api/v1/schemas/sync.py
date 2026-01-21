@@ -47,11 +47,20 @@ class Contact(BaseModel):
 class SyncTriggerRequest(BaseModel):
     """Request to trigger a manual sync."""
 
+    scope: Optional[str] = Field(
+        default=None,
+        description="Sync scope. Use 'all' to sync all connected sources. "
+        "Alternative to specifying source_types.",
+    )
     source_types: Optional[List[str]] = Field(
         default=None,
         description="Optional list of source types to sync. "
         "Valid values: google_gmail, google_calendar, google_contacts. "
-        "If not provided, syncs all connected sources.",
+        "If not provided and scope is not 'all', syncs all connected sources.",
+    )
+    force: bool = Field(
+        default=False,
+        description="Force sync even if one appears to be running.",
     )
 
 

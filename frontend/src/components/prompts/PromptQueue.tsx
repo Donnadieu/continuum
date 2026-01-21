@@ -94,9 +94,9 @@ export function PromptQueue({
     },
   });
 
-  // Generate prompts mutation
+  // Batch create prompts mutation
   const generateMutation = useMutation({
-    mutationFn: () => promptsApi.generate(20),
+    mutationFn: () => promptsApi.batch(20),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["prompts"] });
       queryClient.invalidateQueries({ queryKey: ["prompts-stats"] });

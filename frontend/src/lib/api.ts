@@ -197,6 +197,11 @@ export const integrationsApi = {
 export const syncApi = {
   getProgress: () =>
     apiRequest<import('@/types').SyncProgress>('/sync/progress'),
+  syncAll: (force: boolean = false) =>
+    apiRequest<import('@/types').SyncTriggerResponse>('/sync', {
+      method: 'POST',
+      body: JSON.stringify({ scope: 'all', force }),
+    }),
 };
 
 // Prompts API
@@ -229,8 +234,8 @@ export const promptsApi = {
     apiRequest<import('@/types').Prompt>(`/prompts/${id}/dismiss`, {
       method: 'POST',
     }),
-  generate: (maxPrompts: number = 20) =>
-    apiRequest<import('@/types').GeneratePromptsResponse>('/prompts/generate', {
+  batch: (maxPrompts: number = 20) =>
+    apiRequest<import('@/types').GeneratePromptsResponse>('/prompts/batch', {
       method: 'POST',
       body: JSON.stringify({ max_prompts: maxPrompts }),
     }),

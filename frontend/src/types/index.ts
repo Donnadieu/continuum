@@ -261,6 +261,20 @@ export interface SyncProgress {
   sourcesError: number;
 }
 
+// Sync trigger response types
+export interface SourceSyncResult {
+  sourceType: string;
+  success: boolean;
+  itemsSynced: number;
+  error?: string | null;
+}
+
+export interface SyncTriggerResponse {
+  message: string;
+  sourcesSynced: number;
+  results: SourceSyncResult[];
+}
+
 // Onboarding chat types
 export interface ExtractedProfileData {
   displayName?: string | null;
