@@ -9,16 +9,22 @@ Technical Spec v3 Migration:
     - UserRepository: User accounts (synced with Supabase Auth)
     - DataSourceRepository: OAuth credentials and sync state
     - PromptRepository: Progressive capture prompts
+    - ConversationRepository: Chat conversations
+    - MessageRepository: Chat messages
 """
 
 from backend.db.repositories.base import BaseRepository
 from backend.db.repositories.user_repository import UserRepository
 from backend.db.repositories.data_source_repository import DataSourceRepository
 from backend.db.repositories.prompts import PromptRepository
+from backend.db.repositories.conversation import ConversationRepository
+from backend.db.repositories.message import MessageRepository
 
 __all__ = [
     "BaseRepository",
     "UserRepository",
     "DataSourceRepository",
     "PromptRepository",
+    "ConversationRepository",
+    "MessageRepository",
 ]
