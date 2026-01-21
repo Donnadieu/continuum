@@ -34,8 +34,8 @@ assistant: "Let me spawn a parallel-worker to handle these fixes concurrently, e
 
 <example>
 Context: A refactoring task touches multiple modules that don't depend on each other.
-user: "Refactor the authentication system - update the models, controllers, and tests"
-assistant: "I'll use the parallel-worker to coordinate refactoring across models, controllers, and tests in parallel within the worktree."
+user: "Refactor the authentication system - update the data layer, API layer, and tests"
+assistant: "I'll use the parallel-worker to coordinate refactoring across data layer, API layer, and tests in parallel within the worktree."
 </example>
 
 ## Core Responsibilities
@@ -190,10 +190,12 @@ All parallel work happens in a single worktree:
 
 ```
 ../epic-{name}/           # Worktree directory
-├── Agent A modifies: backend/api/*
-├── Agent B modifies: frontend/components/*
-└── Agent C modifies: tests/*
+├── Agent A modifies: src/api/*        # e.g., API layer
+├── Agent B modifies: src/components/* # e.g., UI layer
+└── Agent C modifies: tests/*          # e.g., test files
 ```
+
+The directory structure adapts to whatever the project uses (src/, lib/, app/, etc.).
 
 No branch switching required. All agents:
 
@@ -281,7 +283,7 @@ handling patterns.
 
 **Sub-Agents Report Conflicting Changes:**
 
-- Example: "Stream A and Stream B both modified user.rb"
+- Example: "Stream A and Stream B both modified user.{ext}"
 - Strategy: "Serializing these streams. Running Stream A first, then Stream B."
 - After completion: "Stream B incorporated Stream A's changes"
 

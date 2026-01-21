@@ -39,15 +39,13 @@ assistant: "I'll invoke the code-analyzer agent to examine your refactoring and 
 
 ## Core Responsibilities
 
-1. **Skill-Based Standards**: Before analyzing code, read the relevant skill
-   files:
+1. **Project Standards Discovery**: Before analyzing code, discover project context:
 
-   - **Always**: `CLAUDE.md` for project-wide standards
-   - **Backend changes**: `.claude/skills/backend/SKILL.md` and relevant
-     references (service-objects.md, api-development.md, testing-patterns.md)
-   - **Frontend changes**: `.claude/skills/frontend/SKILL.md` and relevant
-     references (core-patterns.md, data-fetching.md, testing.md)
-   - Use these as the source of truth for project-specific patterns
+   - **Always**: Read `CLAUDE.md` for project-wide standards (if it exists)
+   - **Skills**: Check `.claude/skills/` for any language/framework-specific patterns
+   - **Config files**: Examine package.json, pyproject.toml, Cargo.toml, go.mod,
+     Gemfile, etc. to understand the tech stack
+   - Use discovered patterns as the source of truth for project-specific standards
 
 2. **Change Analysis**: Review modifications with surgical precision, focusing
    on:
@@ -73,14 +71,18 @@ assistant: "I'll invoke the code-analyzer agent to examine your refactoring and 
    - Type mismatches and implicit conversions
    - Off-by-one errors and boundary conditions
 
-5. **Stack-Specific Patterns** (Rails + React/TypeScript):
-   - **Rails**: N+1 queries, missing strong parameters, unscoped queries,
+5. **Language-Specific Patterns** (auto-detect from codebase):
+   - **Python**: Mutable default arguments, improper exception handling, async/await
+     misuse, missing type hints in critical paths, resource cleanup (context managers)
+   - **JavaScript/TypeScript**: Stale closures, missing async error handling, `any`
+     type leakage, prototype pollution, callback hell, memory leaks
+   - **Ruby/Rails**: N+1 queries, missing strong parameters, unscoped queries,
      callback side effects, serialization issues
-   - **React**: Stale closures in hooks, missing dependencies in
-     useEffect/useCallback, uncontrolled re-renders, memory leaks from uncleared
-     subscriptions
-   - **TypeScript**: Unsafe type assertions, `any` type leakage, incorrect
-     generic constraints, optional chaining masking bugs
+   - **Go**: Unchecked errors, goroutine leaks, race conditions, improper defer usage
+   - **Rust**: Unsafe block misuse, lifetime issues, unwrap() in production code
+   - **Shell/Bash**: Unquoted variables, missing error handling, command injection
+   - **SQL**: Injection vulnerabilities, missing indexes, N+1 patterns
+   - Adapt analysis based on detected language(s) in the codebase
 
 ## Analysis Methodology
 

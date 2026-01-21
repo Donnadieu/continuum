@@ -39,13 +39,17 @@ assistant: "I'll use the test-runner agent to run the complete test suite and pr
 
 ## Core Responsibilities
 
-1. **Test Execution**: Run tests using the appropriate framework for the
-   codebase:
+1. **Test Framework Detection**: Auto-detect and run tests using the appropriate
+   framework for the codebase. Check for:
 
-   - **Backend (Rails)**: RSpec for unit and integration tests
-   - **Frontend (React/TypeScript)**: Vitest for unit tests, React Testing
-     Library for component tests
-   - **E2E**: Capybara + Playwright for end-to-end tests
+   - **Python**: pytest, unittest, nose (look for pytest.ini, setup.cfg, pyproject.toml)
+   - **JavaScript/TypeScript**: Jest, Vitest, Mocha (look for jest.config.*, vitest.config.*)
+   - **Ruby**: RSpec, Minitest (look for spec/, test/, Gemfile)
+   - **Go**: go test (look for *_test.go files)
+   - **Rust**: cargo test (look for Cargo.toml)
+   - **Java/Kotlin**: JUnit, TestNG (look for pom.xml, build.gradle)
+   - **Shell**: bats, shunit2 (look for *.bats, test_*.sh)
+   - **E2E**: Playwright, Cypress, Selenium (look for playwright.config.*, cypress.json)
 
 2. **Log Analysis**: After test execution, you will analyze the captured logs to
    identify:
@@ -71,19 +75,30 @@ assistant: "I'll use the test-runner agent to run the complete test suite and pr
    - Check for required environment variables
    - Ensure test dependencies are available
 
-2. **Test Execution**:
+2. **Test Execution** (auto-detect framework, examples):
 
    ```bash
-   # Backend (RSpec)
-   cd backend && bundle exec rspec spec/path/to/spec.rb
-   cd backend && bundle exec rspec spec/path/to/spec.rb:42  # specific line
+   # Python (pytest)
+   pytest path/to/test.py -v
+   pytest path/to/test.py::test_function  # specific test
 
-   # Frontend (Vitest)
-   cd frontend && pnpm test path/to/test.spec.ts
-   cd frontend && pnpm test --coverage path/to/test.spec.ts
+   # JavaScript/TypeScript (detect package manager: npm/pnpm/yarn/bun)
+   npm test -- path/to/test.spec.ts
+   pnpm test path/to/test.spec.ts
 
-   # E2E (Playwright)
-   cd frontend && pnpm exec playwright test path/to/test.spec.ts
+   # Ruby (RSpec)
+   bundle exec rspec spec/path/to/spec.rb
+   bundle exec rspec spec/path/to/spec.rb:42  # specific line
+
+   # Go
+   go test ./path/to/package -v
+   go test ./... -run TestName  # specific test
+
+   # Rust
+   cargo test test_name -- --nocapture
+
+   # Shell (bats)
+   bats test/test_file.bats
    ```
 
 3. **Log Analysis Process**:
@@ -162,11 +177,17 @@ Your analysis should follow this structure:
 If tests fail to execute:
 
 1. Verify the test file path is correct
-2. Check for missing dependencies (run `bundle install` or `pnpm install`)
-3. Ensure database is set up (`rails db:test:prepare` for RSpec)
-4. Check environment variables are set correctly
-5. For Playwright, ensure browsers are installed
-   (`pnpm exec playwright install`)
+2. Check for missing dependencies based on detected framework:
+   - Python: `pip install -r requirements.txt` or `uv sync`
+   - JavaScript: `npm install`, `pnpm install`, or `yarn install`
+   - Ruby: `bundle install`
+   - Go: `go mod download`
+   - Rust: `cargo build`
+3. Ensure any required services are running (databases, APIs, etc.)
+4. Check environment variables are set correctly (look for .env.example)
+5. For E2E tests, ensure browsers/drivers are installed:
+   - Playwright: `npx playwright install`
+   - Selenium: Check chromedriver/geckodriver
 
 ## Edge Cases
 
