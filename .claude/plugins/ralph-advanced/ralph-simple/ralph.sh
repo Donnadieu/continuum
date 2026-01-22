@@ -33,7 +33,13 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     [0-9]*)
-      MAX_ITERATIONS="$1"
+      # Validate it's a pure integer to prevent injection
+      if [[ "$1" =~ ^[0-9]+$ ]]; then
+        MAX_ITERATIONS="$1"
+      else
+        echo "Invalid number: $1"
+        exit 1
+      fi
       shift
       ;;
     *)
@@ -43,9 +49,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Default PRD file location
+# Default PRD file location (use state/prd.json for consistency with orchestrator)
 if [ -z "$PRD_FILE" ]; then
-  PRD_FILE="$SCRIPT_DIR/prd.json"
+  # Check for state/prd.json first (orchestrator pattern)
+  if [ -f "state/prd.json" ]; then
+    PRD_FILE="state/prd.json"
+  else
+    # Fallback to script directory for standalone use
+    PRD_FILE="$SCRIPT_DIR/prd.json"
+  fi
 fi
 
 # Validate PRD file
@@ -132,7 +144,7 @@ else
   echo ""
 fi
 
-for i in $(seq 1 $MAX_ITERATIONS); do
+for i in $(seq 1 "$MAX_ITERATIONS"); do
   echo ""
   echo "═══════════════════════════════════════════════════════"
   echo "  Ralph Iteration $i of $MAX_ITERATIONS"

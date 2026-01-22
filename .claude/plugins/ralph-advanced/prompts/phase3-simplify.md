@@ -25,7 +25,7 @@ Check if the code-simplifier plugin is installed:
 # Check common installation paths
 if [[ -d ".claude/plugins/code-simplifier" ]] || \
    [[ -d "$HOME/.claude/plugins/code-simplifier" ]] || \
-   [[ -d "~/.config/amp/plugins/code-simplifier" ]]; then
+   [[ -d "$HOME/.config/amp/plugins/code-simplifier" ]]; then
   echo "code-simplifier: AVAILABLE"
 else
   echo "code-simplifier: NOT_AVAILABLE"
@@ -56,9 +56,11 @@ Only simplify code files (not configs, tests, or documentation).
 For each changed file, invoke the code-simplifier:
 
 ```bash
-# Run code-simplifier on changed files
-claude --dangerously-skip-permissions -p "Simplify the code in {file} following best practices. Maintain all existing functionality."
+# Run code-simplifier on changed files (uses allowed permissions from skill)
+claude -p "Simplify the code in {file} following best practices. Maintain all existing functionality."
 ```
+
+**Note:** Ensure proper permissions are configured for the code-simplifier skill in your Claude Code settings.
 
 Or if code-simplifier has a dedicated command:
 

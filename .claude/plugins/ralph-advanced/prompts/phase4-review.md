@@ -104,7 +104,19 @@ When blocking issues are found, read the full review file and generate a remedia
 }
 ```
 
-5. Copy the remediation PRD to `state/prd.json` to be picked up by Phase 2
+5. **IMPORTANT: Backup original PRD before overwriting**:
+   - First, copy `state/prd.json` to `state/original-prd.json` (only if original-prd.json doesn't exist)
+   - This preserves the original feature PRD for recovery if remediation fails
+   - Then copy the remediation PRD to `state/prd.json` to be picked up by Phase 2
+
+   ```bash
+   # Backup original (only first time)
+   if [ ! -f state/original-prd.json ] && [ -f state/prd.json ]; then
+     cp state/prd.json state/original-prd.json
+   fi
+   # Then copy remediation
+   cp state/remediation-prd.json state/prd.json
+   ```
 
 ### Step 5: Output Result Block
 

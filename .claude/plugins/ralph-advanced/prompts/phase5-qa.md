@@ -68,14 +68,14 @@ Load the dev-browser skill and execute verification:
 
 1. Start the dev-browser server if not running:
 ```bash
-~/.config/amp/skills/dev-browser/server.sh &
+"$HOME/.config/amp/skills/dev-browser/server.sh" &
 ```
 
 2. Create verification checklist from acceptance criteria
 
 3. Execute browser verification scripts:
 ```bash
-cd ~/.config/amp/skills/dev-browser && npx tsx <<'EOF'
+cd "$HOME/.config/amp/skills/dev-browser" && npx tsx <<'EOF'
 import { connect, waitForPageLoad } from "@/client.js";
 
 const client = await connect();

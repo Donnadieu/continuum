@@ -30,7 +30,7 @@ Skip dev-browser verification when the feature:
 The dev-browser server must be running. Start it before verification:
 
 ```bash
-~/.config/amp/skills/dev-browser/server.sh &
+"$HOME/.config/amp/skills/dev-browser/server.sh" &
 ```
 
 Wait for the `Ready` message before proceeding.
@@ -69,7 +69,7 @@ Create a verification checklist based on the acceptance criteria:
 Run small, focused scripts to verify each item:
 
 ```bash
-cd ~/.config/amp/skills/dev-browser && npx tsx <<'EOF'
+cd "$HOME/.config/amp/skills/dev-browser" && npx tsx <<'EOF'
 import { connect, waitForPageLoad } from "@/client.js";
 
 const client = await connect();

@@ -113,12 +113,15 @@ assert_contains() {
 
 assert_exit_code() {
     local expected="$1"
-    local command="$2"
-    local message="${3:-Command should exit with code $expected}"
+    shift
+    local message="${*: -1}"
+    # Remove the last argument (message) from the command args
+    set -- "${@:1:$#-1}"
     TESTS_RUN=$((TESTS_RUN + 1))
 
     local actual_code=0
-    eval "$command" >/dev/null 2>&1 || actual_code=$?
+    # Run command directly without eval (safer)
+    "$@" >/dev/null 2>&1 || actual_code=$?
 
     if [[ "$actual_code" -eq "$expected" ]]; then
         log_pass "$message"
@@ -134,7 +137,14 @@ assert_json_valid() {
     local message="${2:-JSON should be valid: $file}"
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    if python3 -c "import json; json.load(open('$file'))" 2>/dev/null; then
+    # Use argument passing instead of string interpolation for safety
+    if python3 - "$file" << 'PYEOF' 2>/dev/null
+import json
+import sys
+with open(sys.argv[1]) as f:
+    json.load(f)
+PYEOF
+    then
         log_pass "$message"
         return 0
     else
@@ -151,16 +161,18 @@ assert_json_field() {
     TESTS_RUN=$((TESTS_RUN + 1))
 
     local actual
-    actual=$(python3 << EOF
+    # Use argument passing instead of string interpolation for safety
+    actual=$(python3 - "$file" "$field" << 'PYEOF'
 import json
-with open('$file', 'r') as f:
+import sys
+with open(sys.argv[1], 'r') as f:
     data = json.load(f)
-keys = '$field'.split('.')
+keys = sys.argv[2].split('.')
 value = data
 for k in keys:
     value = value[k]
 print(value)
-EOF
+PYEOF
 )
 
     if [[ "$actual" == "$expected" ]]; then

@@ -11,7 +11,7 @@ The following environment variables are set by the orchestrator:
 
 ## Your Task
 
-1. Read the PRD at the path in `$RALPH_PRD_FILE` (or default: `.claude/plugins/ralph-advanced/ralph-simple/prd.json`)
+1. Read the PRD at the path in `$RALPH_PRD_FILE` (or default: `state/prd.json`)
 2. Read the progress log at `$RALPH_PROGRESS_FILE` (check Codebase Patterns section first)
 3. Verify you're on the correct branch from PRD `branchName` - DO NOT create a new branch
 4. Pick the **highest priority** user story where `passes: false`

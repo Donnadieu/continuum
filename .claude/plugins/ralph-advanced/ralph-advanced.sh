@@ -19,11 +19,57 @@
 
 set -euo pipefail
 
+# Check Bash version (associative arrays require Bash 4+)
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
+    echo "Error: This script requires Bash 4.0 or higher." >&2
+    echo "Current version: $BASH_VERSION" >&2
+    exit 1
+fi
+
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="$SCRIPT_DIR/state"
 STATE_FILE="$STATE_DIR/orchestration.json"
 PROMPTS_DIR="$SCRIPT_DIR/prompts"
+
+# Cleanup function for error trap
+cleanup_on_error() {
+    local exit_code=$?
+    if [[ $exit_code -ne 0 ]]; then
+        log_error "Script exited with error code: $exit_code"
+        if [[ -f "$STATE_FILE" ]]; then
+            # Update state to reflect failure (use atomic write)
+            local timestamp
+            timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            local temp_file
+            temp_file=$(mktemp 2>/dev/null || echo "/tmp/ralph-cleanup-$$")
+            if python3 - "$STATE_FILE" "$timestamp" "$temp_file" << 'PYEOF' 2>/dev/null
+import json
+import sys
+try:
+    state_file = sys.argv[1]
+    timestamp = sys.argv[2]
+    temp_file = sys.argv[3]
+    with open(state_file, 'r') as f:
+        state = json.load(f)
+    if state.get('phase_status', {}).get(state.get('current_phase', '')) == 'running':
+        state['phase_status'][state['current_phase']] = 'failed'
+    state['updated_at'] = timestamp
+    state['error'] = 'Script terminated unexpectedly'
+    with open(temp_file, 'w') as f:
+        json.dump(state, f, indent=4)
+except:
+    sys.exit(1)
+PYEOF
+            then
+                mv "$temp_file" "$STATE_FILE" 2>/dev/null || true
+            fi
+            rm -f "$temp_file" 2>/dev/null || true
+        fi
+    fi
+}
+
+trap cleanup_on_error EXIT
 
 # Default options
 MAX_ITERATIONS=50
@@ -124,6 +170,12 @@ check_prerequisites() {
         exit 1
     fi
 
+    # Check for python3 (required for state management)
+    if ! command -v python3 &> /dev/null; then
+        log_error "python3 not found. Please install Python 3."
+        exit 1
+    fi
+
     # Check if we're in a git repository
     if ! git rev-parse --is-inside-work-tree &> /dev/null; then
         log_error "Not inside a git repository."
@@ -172,9 +224,21 @@ init_state() {
     local timestamp
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-    cat > "$STATE_FILE" << EOF
-{
-    "input_file": "$input_file",
+    # Use Python for safe JSON construction to prevent injection
+    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$SKIP_SIMPLIFY" "$SKIP_QA" << 'PYEOF'
+import json
+import sys
+
+state_file = sys.argv[1]
+input_file = sys.argv[2]
+timestamp = sys.argv[3]
+max_review_cycles = int(sys.argv[4])
+max_qa_cycles = int(sys.argv[5])
+skip_simplify = sys.argv[6].lower() == "true"
+skip_qa = sys.argv[7].lower() == "true"
+
+state = {
+    "input_file": input_file,
     "current_phase": "prd",
     "phase_status": {
         "prd": "pending",
@@ -185,17 +249,20 @@ init_state() {
     },
     "review_cycle": 0,
     "qa_cycle": 0,
-    "max_review_cycles": $MAX_REVIEW_CYCLES,
-    "max_qa_cycles": $MAX_QA_CYCLES,
-    "skip_simplify": $SKIP_SIMPLIFY,
-    "skip_qa": $SKIP_QA,
-    "feature_branch": null,
-    "started_at": "$timestamp",
-    "updated_at": "$timestamp",
-    "completed_at": null,
-    "error": null
+    "max_review_cycles": max_review_cycles,
+    "max_qa_cycles": max_qa_cycles,
+    "skip_simplify": skip_simplify,
+    "skip_qa": skip_qa,
+    "feature_branch": None,
+    "started_at": timestamp,
+    "updated_at": timestamp,
+    "completed_at": None,
+    "error": None
 }
-EOF
+
+with open(state_file, 'w') as f:
+    json.dump(state, f, indent=4)
+PYEOF
     log_info "Initialized state file: $STATE_FILE"
 }
 
@@ -206,14 +273,15 @@ load_state() {
         exit 1
     fi
 
-    # Validate JSON syntax and required fields
+    # Validate JSON syntax and required fields (pass path as argument to avoid injection)
     local validation_result
-    validation_result=$(python3 << 'PYEOF'
+    validation_result=$(python3 - "$STATE_FILE" << 'PYEOF'
 import json
 import sys
 
 try:
-    with open('STATE_FILE_PLACEHOLDER', 'r') as f:
+    state_file = sys.argv[1]
+    with open(state_file, 'r') as f:
         state = json.load(f)
 
     # Check required fields
@@ -246,48 +314,6 @@ except json.JSONDecodeError as e:
 except Exception as e:
     print(f"INVALID:Unexpected error: {e}")
 PYEOF
-)
-    validation_result="${validation_result//STATE_FILE_PLACEHOLDER/$STATE_FILE}"
-
-    # Re-run with the actual path
-    validation_result=$(python3 << EOF
-import json
-import sys
-
-try:
-    with open('$STATE_FILE', 'r') as f:
-        state = json.load(f)
-
-    # Check required fields
-    required_fields = [
-        'input_file', 'current_phase', 'phase_status',
-        'review_cycle', 'started_at', 'updated_at'
-    ]
-    missing = [f for f in required_fields if f not in state]
-    if missing:
-        print(f"INVALID:Missing fields: {', '.join(missing)}")
-        sys.exit(0)
-
-    # Check phase_status has all phases
-    required_phases = ['prd', 'implement', 'simplify', 'review', 'qa']
-    if 'phase_status' in state:
-        missing_phases = [p for p in required_phases if p not in state['phase_status']]
-        if missing_phases:
-            print(f"INVALID:Missing phase statuses: {', '.join(missing_phases)}")
-            sys.exit(0)
-
-    # Check current_phase is valid
-    valid_phases = required_phases + ['completed']
-    if state.get('current_phase') not in valid_phases:
-        print(f"INVALID:Invalid current_phase: {state.get('current_phase')}")
-        sys.exit(0)
-
-    print("VALID")
-except json.JSONDecodeError as e:
-    print(f"INVALID:JSON parse error: {e}")
-except Exception as e:
-    print(f"INVALID:Unexpected error: {e}")
-EOF
 )
 
     if [[ "$validation_result" != "VALID" ]]; then
@@ -368,41 +394,65 @@ update_state() {
     local timestamp
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-    python3 << EOF
-import json
+    # Use atomic write pattern: write to temp file, then mv
+    local temp_file
+    temp_file=$(mktemp)
 
-with open('$STATE_FILE', 'r') as f:
+    python3 - "$STATE_FILE" "$key" "$value" "$timestamp" "$temp_file" << 'PYEOF'
+import json
+import sys
+
+state_file = sys.argv[1]
+key = sys.argv[2]
+value_str = sys.argv[3]
+timestamp = sys.argv[4]
+temp_file = sys.argv[5]
+
+with open(state_file, 'r') as f:
     state = json.load(f)
 
+# Parse value (handles JSON values like "string", true, false, numbers)
+try:
+    value = json.loads(value_str)
+except json.JSONDecodeError:
+    value = value_str
+
 # Handle nested keys like "phase_status.prd"
-keys = '$key'.split('.')
+keys = key.split('.')
 target = state
 for k in keys[:-1]:
     target = target[k]
-target[keys[-1]] = $value
+target[keys[-1]] = value
 
-state['updated_at'] = '$timestamp'
+state['updated_at'] = timestamp
 
-with open('$STATE_FILE', 'w') as f:
+with open(temp_file, 'w') as f:
     json.dump(state, f, indent=4)
-EOF
+PYEOF
+
+    # Atomic move
+    mv "$temp_file" "$STATE_FILE"
 }
 
 get_state() {
     local key="$1"
-    python3 << EOF
+    python3 - "$STATE_FILE" "$key" << 'PYEOF'
 import json
+import sys
 
-with open('$STATE_FILE', 'r') as f:
+state_file = sys.argv[1]
+key = sys.argv[2]
+
+with open(state_file, 'r') as f:
     state = json.load(f)
 
 # Handle nested keys
-keys = '$key'.split('.')
+keys = key.split('.')
 value = state
 for k in keys:
     value = value[k]
 print(value)
-EOF
+PYEOF
 }
 
 #------------------------------------------------------------------------------

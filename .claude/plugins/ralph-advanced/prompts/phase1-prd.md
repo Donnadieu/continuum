@@ -32,7 +32,7 @@ This skill enables unlimited clarification questions with no artificial limit.
 
 ### Step 3: Ask Clarifying Questions
 
-Use the `AskUserQuestion` tool to gather requirements. Ask **one question at a time** to allow natural conversation flow.
+Ask questions naturally through the conversation to gather requirements. You can use the `AskUserQuestion` tool for structured multi-choice questions, or simply ask open-ended questions directly in your response.
 
 Key areas to clarify:
 - **Problem/Goal:** What specific problem does this solve? Who benefits?
@@ -49,11 +49,21 @@ Once requirements are clear, create the git branch:
 ```bash
 git checkout main
 git pull origin main
-git checkout -b ralph/{feature-slug}
+
+# Check if branch already exists
+if git show-ref --verify --quiet "refs/heads/ralph/{feature-slug}"; then
+  echo "Branch already exists, switching to it"
+  git checkout ralph/{feature-slug}
+else
+  git checkout -b ralph/{feature-slug}
+fi
+
 git push -u origin ralph/{feature-slug}
 ```
 
 Use kebab-case for the feature slug. Keep it short but descriptive.
+
+**Error handling:** If the branch already exists, switch to it rather than failing. This supports re-running Phase 1.
 
 ### Step 5: Generate PRD
 

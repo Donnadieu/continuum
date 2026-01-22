@@ -1,5 +1,17 @@
 {
   "name": "ralph-advanced",
   "version": "1.0.0",
-  "description": "Workflow orchestrator that chains existing tools (Ralph Simple, Code Simplifier, Code Review) into an automated development pipeline. Takes a feature idea as input and produces a fully implemented, reviewed, and QA-verified branch ready for PR."
+  "description": "Workflow orchestrator that chains existing tools (Ralph Simple, Code Simplifier, Code Review) into an automated development pipeline. Takes a feature idea as input and produces a fully implemented, reviewed, and QA-verified branch ready for PR.",
+  "entry_point": "ralph-advanced.sh",
+  "permissions": {
+    "bash": true,
+    "read": true,
+    "write": true,
+    "git": true
+  },
+  "requirements": {
+    "bash_version": "4.0",
+    "python_version": "3.6",
+    "tools": ["git", "python3", "claude"]
+  }
 }
