@@ -59,7 +59,8 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts"
 
 # State schema version for forward compatibility and migrations
 # Increment when adding new required fields or changing field semantics
-STATE_SCHEMA_VERSION="1.0"
+# Version 2.0: Added confirm phase, confirm_cycle, confirmed_findings, review_findings_file
+STATE_SCHEMA_VERSION="2.0"
 
 # Cleanup orphaned temp files from previous runs (e.g., after SIGKILL)
 # Called at startup to prevent disk space accumulation
@@ -731,11 +732,13 @@ state = {
         "prd": "pending",
         "implement": "pending",
         "simplify": "pending",
+        "qa": "pending",
         "review": "pending",
-        "qa": "pending"
+        "confirm": "pending"
     },
     "review_cycle": 0,
     "qa_cycle": 0,
+    "confirm_cycle": 0,
     "total_iterations": 0,
     "max_review_cycles": max_review_cycles,
     "max_qa_cycles": max_qa_cycles,
@@ -743,6 +746,8 @@ state = {
     "skip_simplify": skip_simplify,
     "skip_qa": skip_qa,
     "feature_branch": None,
+    "confirmed_findings": [],
+    "review_findings_file": None,
     "started_at": timestamp,
     "updated_at": timestamp,
     "completed_at": None,
@@ -789,7 +794,8 @@ try:
         sys.exit(0)
 
     # Check phase_status has all phases
-    required_phases = ['prd', 'implement', 'simplify', 'review', 'qa']
+    # Schema 2.0: Added 'confirm' phase, new phase order is qa before review
+    required_phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
     if 'phase_status' in state:
         missing_phases = [p for p in required_phases if p not in state['phase_status']]
         if missing_phases:
@@ -810,12 +816,12 @@ try:
         print("WARNING:State file has no schema_version (pre-1.0 format)")
         sys.exit(0)
 
-    # Check for major version incompatibility (e.g., 2.0 vs 1.0)
+    # Check for major version incompatibility (e.g., 3.0 vs 2.0)
     try:
         current_major = int(schema_version.split('.')[0])
-        expected_major = 1  # Current expected major version
+        expected_major = 2  # Current expected major version (schema 2.0)
         if current_major > expected_major:
-            print(f"INVALID:State schema version {schema_version} is newer than supported (1.x)")
+            print(f"INVALID:State schema version {schema_version} is newer than supported (2.x)")
             sys.exit(0)
     except (ValueError, IndexError):
         print(f"WARNING:Invalid schema_version format: {schema_version}")
