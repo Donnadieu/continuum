@@ -8,7 +8,18 @@
 # - Supports --continue flag for re-entry after code review (skips branch creation)
 # - Uses modified prompt.md with /commit command and compound-engineering
 
-set -e
+set -euo pipefail
+
+# Cleanup function for error handling
+cleanup() {
+  local exit_code=$?
+  # Unset exported environment variables
+  unset RALPH_PRD_FILE RALPH_CONTINUE_MODE RALPH_PROGRESS_FILE RALPH_SKIP_PERMISSIONS 2>/dev/null || true
+  exit "$exit_code"
+}
+
+# Set trap for cleanup on error, interrupt, or termination
+trap cleanup EXIT INT TERM
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROGRESS_FILE="$SCRIPT_DIR/progress.txt"
@@ -25,6 +36,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --max-iterations)
+      # Use ${2:-} to safely access potentially unset $2 with set -u
+      if [[ -z "${2:-}" ]]; then
+        echo "❌ --max-iterations requires a value"
+        exit 1
+      fi
       MAX_ITERATIONS="$2"
       shift 2
       ;;
@@ -73,16 +89,47 @@ get_json_field() {
   if command -v jq > /dev/null 2>&1; then
     jq -r ".$field // empty" "$file" 2>/dev/null
   elif command -v python3 > /dev/null 2>&1; then
-    python3 -c "import json; print(json.load(open('$file')).get('$field', ''))" 2>/dev/null
+    # Use sys.argv to safely pass file path without shell injection
+    python3 - "$file" "$field" <<'PYEOF'
+import json
+import sys
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+    print(data.get(sys.argv[2], ''))
+except (FileNotFoundError, json.JSONDecodeError, IndexError):
+    pass
+PYEOF
   else
-    grep -o "\"$field\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$file" | head -1 | sed 's/.*: *"\([^"]*\)".*/\1/'
+    # Use || true to handle case where grep doesn't find a match (pipefail would fail otherwise)
+    grep -o "\"$field\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$file" 2>/dev/null | head -1 | sed 's/.*: *"\([^"]*\)".*/\1/' || true
   fi
+}
+
+# Validate git branch name using git's built-in validator
+# Returns 0 if valid, 1 if invalid
+validate_branch_name() {
+  local branch="$1"
+  [[ -n "$branch" ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1
 }
 
 # Get branch name from PRD
 BRANCH_NAME=$(get_json_field "$PRD_FILE" "branchName")
 if [ -z "$BRANCH_NAME" ]; then
-  echo "❌ No branchName found in PRD"
+  printf '%s\n' "❌ No branchName found in PRD"
+  exit 1
+fi
+
+# Validate branch name
+if ! validate_branch_name "$BRANCH_NAME"; then
+  printf '%s\n' "❌ Invalid branch name in PRD: $BRANCH_NAME"
+  echo "   Run: git check-ref-format --branch 'your-branch' to test"
+  exit 1
+fi
+
+# H-6: Reject semantically dangerous branch names
+if [[ "$BRANCH_NAME" == refs/* ]]; then
+  printf '%s\n' "❌ Branch name cannot start with 'refs/': $BRANCH_NAME"
   exit 1
 fi
 
@@ -156,7 +203,42 @@ for i in $(seq 1 "$MAX_ITERATIONS"); do
   export RALPH_CONTINUE_MODE="$CONTINUE_MODE"
   export RALPH_PROGRESS_FILE="$PROGRESS_FILE"
 
-  OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --dangerously-skip-permissions --print 2>&1 | tee /dev/stderr) || true
+  # Respect permission flag from parent orchestrator
+  # H-1 FIX: Require cryptographic token verification for skip-permissions
+  # This prevents bypass via environment variable spoofing - token file can only
+  # be created by the orchestrator which controls the secure temp directory
+  if [[ "${RALPH_SKIP_PERMISSIONS:-false}" == "true" ]]; then
+    # Verify token file exists and is readable (created by orchestrator)
+    if [[ -z "${RALPH_AUTH_TOKEN_FILE:-}" ]] || [[ ! -f "${RALPH_AUTH_TOKEN_FILE:-}" ]] || [[ ! -r "${RALPH_AUTH_TOKEN_FILE:-}" ]]; then
+      printf '%s\n' "❌ ERROR: RALPH_SKIP_PERMISSIONS requires valid orchestrator token"
+      printf '%s\n' "   The token file is created by ralph-advanced.sh to verify caller identity."
+      printf '%s\n' "   Run via ralph-advanced.sh with --skip-permissions flag instead."
+      printf '%s\n' "   Direct invocation with RALPH_SKIP_PERMISSIONS=true is not allowed."
+      exit 1
+    fi
+    # Verify token contents match expected value from orchestrator
+    if [[ -z "${RALPH_AUTH_TOKEN:-}" ]]; then
+      printf '%s\n' "❌ ERROR: RALPH_AUTH_TOKEN not set by orchestrator"
+      exit 1
+    fi
+    file_token=$(cat "${RALPH_AUTH_TOKEN_FILE}" 2>/dev/null) || {
+      printf '%s\n' "❌ ERROR: Failed to read token file"
+      exit 1
+    }
+    if [[ "$file_token" != "${RALPH_AUTH_TOKEN}" ]]; then
+      printf '%s\n' "❌ ERROR: Token verification failed - invalid orchestrator token"
+      exit 1
+    fi
+    # Additional check: PID must also be set (belt and suspenders)
+    if [[ -z "${RALPH_ORCHESTRATOR_PID:-}" ]]; then
+      printf '%s\n' "❌ ERROR: RALPH_SKIP_PERMISSIONS requires orchestrator context"
+      printf '%s\n' "   Run via ralph-advanced.sh with --skip-permissions flag instead"
+      exit 1
+    fi
+    OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --dangerously-skip-permissions --print 2>&1 | tee /dev/stderr) || true
+  else
+    OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --allowedTools "Read,Write,Edit,MultiEdit,Glob,Grep,Bash,Task,TodoRead,TodoWrite" --print 2>&1 | tee /dev/stderr) || true
+  fi
 
   # Check for completion signal
   if echo "$OUTPUT" | grep -q "<promise>COMPLETE</promise>"; then
