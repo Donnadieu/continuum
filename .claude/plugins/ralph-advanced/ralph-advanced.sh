@@ -3,17 +3,14 @@
 # ralph-advanced.sh - Main orchestration script for Ralph Advanced plugin
 #
 # Workflow orchestrator that chains existing tools (Ralph Simple, Code Simplifier,
-# Code Review) into an automated development pipeline.
+# Code Review) into an automated development pipeline with linear phase execution.
 #
 # Usage: ./ralph-advanced.sh [OPTIONS] <input-file>
 #
 # Options:
 #   --max-iterations N       Maximum iterations per phase (default: 50)
-#   --max-review-cycles N    Maximum code review cycles (default: 5)
-#   --max-qa-cycles N        Maximum QA cycles (default: 3)
-#   --max-total-iterations N Maximum total iterations across all remediation cycles (default: 20)
 #   --skip-simplify          Skip Phase 3 (Code Simplifier)
-#   --skip-qa                Skip Phase 5 (QA Assessment)
+#   --skip-qa                Skip Phase 4 (QA Assessment)
 #   --resume                 Resume from last saved state
 #   -h, --help               Show this help message
 #
@@ -567,9 +564,6 @@ Usage: $(basename "$0") [OPTIONS] <input-file>
 
 Options:
   --max-iterations N       Maximum iterations per phase (default: 50)
-  --max-review-cycles N    Maximum code review cycles (default: 5)
-  --max-qa-cycles N        Maximum QA cycles (default: 3)
-  --max-total-iterations N Maximum total iterations across all remediation cycles (default: 20)
   --skip-simplify          Skip Phase 3 (Code Simplifier)
   --skip-qa                Skip Phase 4 (QA Assessment)
   --skip-permissions       ⚠️  DANGEROUS: Bypass all permission checks (requires confirmation)
@@ -593,12 +587,12 @@ Security:
   - Phase 5 (Review):    Read, Write, Edit, Glob, Grep, Bash, Task
   - Phase 6 (Confirm):   Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 
-Phases:
+Phases (linear execution, no automatic remediation loops):
   1. PRD         - Convert input to prd.json via interactive questions
   2. Implement   - Run Ralph Simple loop to implement user stories
   3. Simplify    - Run code-simplifier plugin (optional)
-  4. QA          - Run QA assessment and verification
-  5. Review      - Run 4-agent code review
+  4. QA          - Run QA assessment and save findings for Phase 6
+  5. Review      - Run 4-agent code review and save findings for Phase 6
   6. Confirm     - User confirmation of findings with targeted fixes
 
 Resume:
@@ -606,7 +600,7 @@ Resume:
   - Loads the existing state from state/orchestration.json
   - Determines the resume point based on phase status
   - Continues from where it left off (or retries failed phases)
-  - Restores configuration (skip flags, max cycles) from saved state
+  - Restores configuration (skip flags) from saved state
 
 State Files:
   State file location: \$PLUGIN_DIR/state/orchestration.json
@@ -617,15 +611,15 @@ State Files:
     $(basename "\$0") feature.md
 
   State directory contents:
-    orchestration.json    - Workflow state (phases, cycles, timestamps)
-    prd.json              - Active PRD (original or remediation)
-    original-prd.json     - Backup of original PRD (created on first remediation)
-    remediation-prd.json  - Generated remediation PRD from code review
-    qa-remediation-prd.json - Generated remediation PRD from QA
+    orchestration.json      - Workflow state (phases, timestamps)
+    prd.json                - Active PRD
+    qa-findings.json        - QA findings for Phase 6
+    review-findings.json    - Review findings for Phase 6
+    targeted-fix-prd.json   - User-confirmed fixes PRD
 
 Example:
   $(basename "$0") feature-idea.md
-  $(basename "$0") --skip-simplify --max-review-cycles 3 feature.md
+  $(basename "$0") --skip-simplify feature.md
   $(basename "$0") --resume
   $(basename "$0") --skip-permissions feature.md  # ⚠️  Requires confirmation
 
@@ -894,26 +888,6 @@ determine_resume_point() {
         exit 0
     fi
 
-    # MEDIUM FIX: Validate total_iterations on resume to prevent immediate exit at boundary
-    # If total_iterations is already at or past max, warn and fail early before entering loop
-    local total_iterations max_total
-    total_iterations=$(get_state "total_iterations" 2>/dev/null || echo "0")
-    max_total=$(get_state "max_total_iterations" 2>/dev/null || echo "$MAX_TOTAL_ITERATIONS")
-
-    if [[ $total_iterations -ge $max_total ]]; then
-        log_error "Cannot resume: total_iterations ($total_iterations) already at or exceeds max ($max_total)"
-        log_error "Options:"
-        log_error "  1. Increase limit: edit state file and set max_total_iterations higher"
-        log_error "  2. Start fresh: delete $STATE_FILE and run without --resume"
-        exit 1
-    fi
-
-    # Warn if close to limit
-    local remaining=$((max_total - total_iterations))
-    if [[ $remaining -le 2 ]]; then
-        log_warn "Only $remaining iteration(s) remaining before hitting max ($max_total)"
-    fi
-
     local phase_status
     phase_status=$(get_state "phase_status.$current_phase")
 
@@ -923,12 +897,7 @@ determine_resume_point() {
             RESUME_PHASE="$current_phase"
             log_info "Resuming from phase '$current_phase' (status: $phase_status)"
             ;;
-        "needs_remediation")
-            # Go back to implement phase
-            RESUME_PHASE="implement"
-            log_info "Phase '$current_phase' needs remediation, resuming from 'implement'"
-            ;;
-        "completed"|"completed_with_warnings"|"skipped")
+        "completed"|"completed_with_warnings"|"completed_with_findings"|"skipped")
             # Move to next phase
             local phase_idx
             phase_idx=$(get_phase_index "$current_phase")
@@ -1393,9 +1362,6 @@ run_orchestration() {
 
     log_info "Starting Ralph Advanced orchestration..."
     log_info "Max iterations: $MAX_ITERATIONS"
-    log_info "Max review cycles: $MAX_REVIEW_CYCLES"
-    log_info "Max QA cycles: $MAX_QA_CYCLES"
-    log_info "Max total iterations: $MAX_TOTAL_ITERATIONS"
     log_info "Skip simplify: $SKIP_SIMPLIFY"
     log_info "Skip QA: $SKIP_QA"
 
@@ -1406,157 +1372,50 @@ run_orchestration() {
         log_info "Resuming from phase: $RESUME_PHASE (index: $start_phase_idx)"
     fi
 
-    # Phase 1: PRD (only if starting from beginning or resuming at prd)
+    # Linear phase execution: Phase 0 (PRD) through Phase 5 (Confirm)
+    # No remediation loops - findings are handled in Phase 6 via user confirmation
+
+    # Phase 0: PRD
     if [[ $start_phase_idx -le 0 ]]; then
         run_phase_1_prd || return 1
     else
         log_info "Skipping Phase 1 (PRD) - already completed"
     fi
 
-    # Main implementation/review loop
-    local continue_loop=true
-    local loop_start_phase=$start_phase_idx
-    if [[ $loop_start_phase -lt 1 ]]; then
-        loop_start_phase=1  # Minimum is implement phase
+    # Phase 1: Implementation
+    if [[ $start_phase_idx -le 1 ]]; then
+        run_phase_2_implement || return 1
+    else
+        log_info "Skipping Phase 2 (Implementation) - already completed"
     fi
 
-    while [[ "$continue_loop" == "true" ]]; do
-        # Track total iterations across all remediation cycles
-        local total_iterations
-        total_iterations=$(get_state "total_iterations" 2>/dev/null || echo "0")
-        total_iterations=$((total_iterations + 1))
-        update_state "total_iterations" "$total_iterations"
+    # Phase 2: Simplify (optional)
+    if [[ $start_phase_idx -le 2 ]]; then
+        run_phase_3_simplify || return 1
+    else
+        log_info "Skipping Phase 3 (Simplify) - already completed"
+    fi
 
-        local max_total
-        max_total=$(get_state "max_total_iterations" 2>/dev/null || echo "$MAX_TOTAL_ITERATIONS")
+    # Phase 3: QA (optional)
+    if [[ $start_phase_idx -le 3 ]]; then
+        run_phase_4_qa || return 1
+    else
+        log_info "Skipping Phase 4 (QA) - already completed"
+    fi
 
-        log_info "Iteration $total_iterations of $max_total"
+    # Phase 4: Review
+    if [[ $start_phase_idx -le 4 ]]; then
+        run_phase_5_review || return 1
+    else
+        log_info "Skipping Phase 5 (Review) - already completed"
+    fi
 
-        # Check if max total iterations reached
-        if [[ $total_iterations -ge $max_total ]]; then
-            log_error "Maximum total iterations ($max_total) reached."
-            log_error "The workflow has gone through too many remediation cycles."
-            log_error "This may indicate:"
-            log_error "  - Persistent issues that cannot be automatically fixed"
-            log_error "  - A complex codebase requiring manual intervention"
-            log_error "  - Review or QA criteria that are too strict"
-            log_error ""
-            log_error "Options:"
-            log_error "  1. Review the issues manually and fix them"
-            log_error "  2. Increase the limit: --max-total-iterations N"
-            log_error "  3. Skip problematic phases: --skip-qa or adjust --max-review-cycles"
-            update_state "error" "\"Maximum total iterations ($max_total) reached\""
-            return 1
-        fi
-
-        # H-3 FIX: Validate remediation PRD exists AND has valid content before Phase 2 re-entry
-        # Previously only checked file existence, which could miss corrupted or incomplete PRDs
-        if [[ $total_iterations -gt 1 ]]; then
-            local prd_file=""
-            if [[ -f "$STATE_DIR/remediation-prd.json" ]]; then
-                prd_file="$STATE_DIR/remediation-prd.json"
-            elif [[ -f "$STATE_DIR/prd.json" ]]; then
-                prd_file="$STATE_DIR/prd.json"
-            fi
-
-            if [[ -z "$prd_file" ]]; then
-                log_error "Remediation PRD not found after Phase 4/5 indicated remediation needed"
-                log_error "Expected: $STATE_DIR/remediation-prd.json or $STATE_DIR/prd.json"
-                return 1
-            fi
-
-            # Validate PRD content: must be valid JSON with user_stories array
-            local prd_validation
-            prd_validation=$(python3 - "$prd_file" << 'PYEOF'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], 'r') as f:
-        prd = json.load(f)
-
-    # Check for user_stories or stories array (common PRD formats)
-    if 'user_stories' in prd and isinstance(prd['user_stories'], list) and len(prd['user_stories']) > 0:
-        print("VALID")
-    elif 'stories' in prd and isinstance(prd['stories'], list) and len(prd['stories']) > 0:
-        print("VALID")
-    elif 'tasks' in prd and isinstance(prd['tasks'], list) and len(prd['tasks']) > 0:
-        print("VALID")
-    else:
-        print("INVALID:No user_stories, stories, or tasks array found in PRD")
-except json.JSONDecodeError as e:
-    print(f"INVALID:JSON parse error: {e}")
-except Exception as e:
-    print(f"INVALID:Error reading PRD: {e}")
-PYEOF
-)
-            if [[ "$prd_validation" != "VALID" ]]; then
-                local prd_error="${prd_validation#INVALID:}"
-                log_error "Remediation PRD is invalid: $prd_error"
-                log_error "File: $prd_file"
-                log_error "Phase 4/5 may have failed to create a valid remediation PRD"
-                return 1
-            fi
-        fi
-
-        # Phase 2: Implementation (if resuming at or before implement)
-        if [[ $loop_start_phase -le 1 ]]; then
-            run_phase_2_implement || return 1
-        else
-            log_info "Skipping Phase 2 (Implementation) - already completed"
-        fi
-
-        # Phase 3: Simplify (optional, if resuming at or before simplify)
-        if [[ $loop_start_phase -le 2 ]]; then
-            run_phase_3_simplify || return 1
-        else
-            log_info "Skipping Phase 3 (Simplify) - already completed"
-        fi
-
-        # Phase 4: QA (optional, if resuming at or before qa)
-        local qa_result=0
-        if [[ $loop_start_phase -le 3 ]]; then
-            run_phase_4_qa || qa_result=$?
-        else
-            log_info "Skipping Phase 4 (QA) - already completed"
-        fi
-
-        if [[ $qa_result -eq 2 ]]; then
-            # QA issues found - loop back to Phase 2
-            log_info "Looping back to Phase 2 for QA fixes..."
-            loop_start_phase=1  # Reset to implement phase for next iteration
-            continue
-        elif [[ $qa_result -ne 0 ]]; then
-            return 1
-        fi
-
-        # Phase 5: Review (if resuming at or before review)
-        local review_result=0
-        if [[ $loop_start_phase -le 4 ]]; then
-            run_phase_5_review || review_result=$?
-        else
-            log_info "Skipping Phase 5 (Review) - already completed"
-        fi
-
-        if [[ $review_result -eq 2 ]]; then
-            # Remediation needed - loop back to Phase 2
-            log_info "Looping back to Phase 2 for remediation..."
-            loop_start_phase=1  # Reset to implement phase for next iteration
-            continue
-        elif [[ $review_result -ne 0 ]]; then
-            return 1
-        fi
-
-        # Phase 6: Confirmation (if resuming at or before confirm)
-        if [[ $loop_start_phase -le 5 ]]; then
-            run_phase_6_confirm || return 1
-        else
-            log_info "Skipping Phase 6 (Confirmation) - already completed"
-        fi
-
-        # All phases completed successfully
-        continue_loop=false
-    done
+    # Phase 5: Confirmation
+    if [[ $start_phase_idx -le 5 ]]; then
+        run_phase_6_confirm || return 1
+    else
+        log_info "Skipping Phase 6 (Confirmation) - already completed"
+    fi
 
     # Mark completion
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
