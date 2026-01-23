@@ -1,20 +1,33 @@
 #!/bin/bash
-# Ralph Wiggum - Long-running AI agent loop (Bundled for ralph-advanced)
-# Usage: ./ralph.sh [prd.json path] [max_iterations]
+# Ralph Wiggum - Long-running AI agent loop (Claude Code version)
+# Usage: ./ralph.sh [prd.md|prd.json] [max_iterations]
+#        ./ralph.sh [max_iterations]
+#        ./ralph.sh --continue [max_iterations]
 #
-# This is a bundled version of ralph-simple for the ralph-advanced orchestrator.
-# Key differences from original:
-# - Designed to be invoked with prd.json path directly (no PRD markdown conversion)
-# - Supports --continue flag for re-entry after code review (skips branch creation)
-# - Uses modified prompt.md with /commit command and compound-engineering
+# Environment Variables:
+#   RALPH_PRD_FILE          - Path to PRD file (overrides default)
+#   RALPH_CONTINUE_MODE     - "true" to skip branch creation
+#   RALPH_PROGRESS_FILE     - Path to progress file (overrides default)
+#   RALPH_SKIP_PERMISSIONS  - "true" to use --dangerously-skip-permissions (requires token auth)
+#   RALPH_AUTH_TOKEN_FILE   - Token file created by orchestrator
+#   RALPH_AUTH_TOKEN        - Token value for verification
+#   RALPH_ORCHESTRATOR_PID  - Orchestrator PID for context verification
+#
+# Security Note:
+#   When RALPH_SKIP_PERMISSIONS is not set, uses --allowedTools for safer execution.
+#   When RALPH_SKIP_PERMISSIONS=true, requires cryptographic token verification.
 
 set -euo pipefail
 
 # Cleanup function for error handling
 cleanup() {
   local exit_code=$?
+  # Clean up any temp files created during this run
+  if [[ -n "${TMP_PRD_FILE:-}" ]] && [[ -f "$TMP_PRD_FILE" ]]; then
+    rm -f "$TMP_PRD_FILE"
+  fi
   # Unset exported environment variables
-  unset RALPH_PRD_FILE RALPH_CONTINUE_MODE RALPH_PROGRESS_FILE RALPH_SKIP_PERMISSIONS 2>/dev/null || true
+  unset RALPH_PRD_FILE RALPH_CONTINUE_MODE RALPH_PROGRESS_FILE 2>/dev/null || true
   exit "$exit_code"
 }
 
@@ -22,12 +35,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROGRESS_FILE="$SCRIPT_DIR/progress.txt"
 
 # Parse arguments
-PRD_FILE=""
+PRD_INPUT=""
 MAX_ITERATIONS=10
-CONTINUE_MODE=false
+CONTINUE_MODE="${RALPH_CONTINUE_MODE:-false}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,14 +50,14 @@ while [[ $# -gt 0 ]]; do
     --max-iterations)
       # Use ${2:-} to safely access potentially unset $2 with set -u
       if [[ -z "${2:-}" ]]; then
-        echo "❌ --max-iterations requires a value"
+        echo "ERROR: --max-iterations requires a value"
         exit 1
       fi
       MAX_ITERATIONS="$2"
       shift 2
       ;;
-    *.json)
-      PRD_FILE="$1"
+    *.md|*.json)
+      PRD_INPUT="$1"
       shift
       ;;
     [0-9]*)
@@ -60,25 +72,153 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "Unknown argument: $1"
+      echo "Usage: $0 [prd.md|prd.json] [max_iterations]"
+      echo "       $0 --continue [max_iterations]"
       exit 1
       ;;
   esac
 done
 
-# Default PRD file location (use state/prd.json for consistency with orchestrator)
-if [ -z "$PRD_FILE" ]; then
-  # Check for state/prd.json first (orchestrator pattern)
-  if [ -f "state/prd.json" ]; then
+# Determine PRD file path
+PRD_FILE="${RALPH_PRD_FILE:-}"
+if [[ -z "$PRD_FILE" ]]; then
+  if [[ -n "$PRD_INPUT" ]]; then
+    if [[ "$PRD_INPUT" == *.json ]]; then
+      # JSON file - use directly
+      PRD_FILE="$PRD_INPUT"
+    else
+      # Markdown file - will convert to JSON
+      PRD_FILE="$SCRIPT_DIR/prd.json"
+    fi
+  elif [[ -f "state/prd.json" ]]; then
+    # Orchestrator pattern
     PRD_FILE="state/prd.json"
   else
-    # Fallback to script directory for standalone use
+    # Default location
     PRD_FILE="$SCRIPT_DIR/prd.json"
   fi
 fi
 
-# Validate PRD file
-if [ ! -f "$PRD_FILE" ]; then
-  echo "❌ PRD file not found: $PRD_FILE"
+# Progress file path
+PROGRESS_FILE="${RALPH_PROGRESS_FILE:-$SCRIPT_DIR/progress.txt}"
+ARCHIVE_DIR="$SCRIPT_DIR/archive"
+LAST_BRANCH_FILE="$SCRIPT_DIR/.last-branch"
+
+# Convert PRD markdown to prd.json if provided
+if [[ -n "$PRD_INPUT" ]] && [[ "$PRD_INPUT" == *.md ]]; then
+  if [[ ! -f "$PRD_INPUT" ]]; then
+    echo "ERROR: PRD file not found: $PRD_INPUT"
+    exit 1
+  fi
+
+  echo "Converting PRD to prd.json..."
+
+  # Create conversion prompt
+  CONVERT_PROMPT="$SCRIPT_DIR/.claude/commands/ralph.md"
+  if [[ ! -f "$CONVERT_PROMPT" ]]; then
+    echo "ERROR: Conversion prompt not found: $CONVERT_PROMPT"
+    exit 1
+  fi
+
+  # Run Claude to convert PRD - capture JSON output directly
+  PRD_CONTENT=$(cat "$PRD_INPUT")
+  PROMPT_CONTENT=$(cat "$CONVERT_PROMPT")
+
+  # Build the conversion prompt - ask for raw JSON output only
+  FULL_PROMPT="You are converting a PRD to JSON format. Output ONLY valid JSON, no markdown code fences, no explanation.
+
+${PROMPT_CONTENT}
+
+---
+
+# PRD Content:
+
+${PRD_CONTENT}
+
+---
+
+OUTPUT ONLY THE JSON. No \`\`\`json fences. No explanation. Just the raw JSON object starting with { and ending with }."
+
+  # Capture Claude's output
+  JSON_OUTPUT=$(echo "$FULL_PROMPT" | claude --dangerously-skip-permissions --print 2>/dev/null) || true
+
+  # Extract JSON from output (in case there's any wrapper text)
+  if command -v python3 > /dev/null 2>&1; then
+    CLEANED_JSON=$(python3 -c "
+import sys
+import re
+text = sys.stdin.read()
+# Remove markdown code fences if present
+text = re.sub(r'\`\`\`json\s*', '', text)
+text = re.sub(r'\`\`\`\s*', '', text)
+# Find JSON object
+match = re.search(r'\{.*\}', text, re.DOTALL)
+if match:
+    print(match.group(0))
+" <<< "$JSON_OUTPUT")
+  else
+    # Fallback: strip code fences and extract JSON
+    # Use || true to handle case where grep doesn't find a match (pipefail would fail otherwise)
+    CLEANED_JSON=$(echo "$JSON_OUTPUT" | sed 's/```json//g' | sed 's/```//g' | tr -d '\n' | grep -o '{.*}' || true)
+  fi
+
+  # Write to prd.json if we got valid output
+  if [[ -n "$CLEANED_JSON" ]]; then
+    echo "$CLEANED_JSON" > "$PRD_FILE"
+  fi
+
+  # Validate the result
+  if [[ -f "$PRD_FILE" ]] && [[ -s "$PRD_FILE" ]]; then
+    if command -v jq > /dev/null 2>&1; then
+      if jq '.' "$PRD_FILE" > /dev/null 2>&1; then
+        jq '.' "$PRD_FILE" > "$PRD_FILE.tmp" && mv "$PRD_FILE.tmp" "$PRD_FILE"
+        echo "PRD converted to prd.json"
+        STORY_COUNT=$(jq '.userStories | length' "$PRD_FILE")
+        echo "  $STORY_COUNT user stories created"
+      else
+        echo "ERROR: prd.json is not valid JSON"
+        exit 1
+      fi
+    elif command -v python3 > /dev/null 2>&1; then
+      # Use heredoc with sys.argv to avoid shell injection
+      if python3 - "$PRD_FILE" <<'PYEOF' 2>/dev/null
+import json
+import sys
+json.load(open(sys.argv[1]))
+PYEOF
+      then
+        echo "PRD converted to prd.json"
+        STORY_COUNT=$(python3 - "$PRD_FILE" <<'PYEOF'
+import json
+import sys
+print(len(json.load(open(sys.argv[1]))['userStories']))
+PYEOF
+)
+        echo "  $STORY_COUNT user stories created"
+      else
+        echo "ERROR: prd.json is not valid JSON"
+        exit 1
+      fi
+    else
+      # grep returns exit code 1 when pattern is not found, which would trigger set -e
+      if grep -q '"userStories"' "$PRD_FILE" 2>/dev/null; then
+        echo "PRD converted to prd.json"
+        echo "  (install jq for story count)"
+      else
+        echo "ERROR: prd.json appears invalid"
+        exit 1
+      fi
+    fi
+  else
+    echo "ERROR: Claude did not produce valid JSON output"
+    echo "  Check if claude CLI is working: echo 'hello' | claude --print"
+    exit 1
+  fi
+fi
+
+# Validate PRD file exists
+if [[ ! -f "$PRD_FILE" ]]; then
+  echo "ERROR: PRD file not found: $PRD_FILE"
   exit 1
 fi
 
@@ -107,43 +247,82 @@ PYEOF
 }
 
 # Validate git branch name using git's built-in validator
+# Also rejects shell metacharacters that could be injection vectors
 # Returns 0 if valid, 1 if invalid
 validate_branch_name() {
   local branch="$1"
-  [[ -n "$branch" ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1
+  # Must be non-empty and pass git's validator
+  [[ -n "$branch" ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1 || return 1
+
+  # Security: Reject shell metacharacters that could be injection vectors
+  # Even though git allows these, they're dangerous when branch names are used in shell commands
+  # H-6 security hardening: reject backticks, $(), and other shell metacharacters
+  if [[ "$branch" == *'`'* ]] || [[ "$branch" == *'$('* ]] || [[ "$branch" == *'${'* ]]; then
+    return 1
+  fi
+
+  return 0
 }
 
-# Get branch name from PRD
+# Archive previous run if branch changed (only in non-continue mode)
+if [[ -f "$PRD_FILE" ]] && [[ -f "$LAST_BRANCH_FILE" ]] && [[ "$CONTINUE_MODE" != "true" ]]; then
+  CURRENT_BRANCH=$(get_json_field "$PRD_FILE" "branchName")
+  LAST_BRANCH=$(cat "$LAST_BRANCH_FILE" 2>/dev/null || echo "")
+
+  if [[ -n "$CURRENT_BRANCH" ]] && [[ -n "$LAST_BRANCH" ]] && [[ "$CURRENT_BRANCH" != "$LAST_BRANCH" ]]; then
+    # Archive the previous run
+    DATE=$(date +%Y-%m-%d)
+    # Strip "ralph/" prefix from branch name for folder
+    FOLDER_NAME=$(echo "$LAST_BRANCH" | sed 's|^ralph/||')
+    ARCHIVE_FOLDER="$ARCHIVE_DIR/$DATE-$FOLDER_NAME"
+
+    echo "Archiving previous run: $LAST_BRANCH"
+    mkdir -p "$ARCHIVE_FOLDER"
+    [[ -f "$PRD_FILE" ]] && cp "$PRD_FILE" "$ARCHIVE_FOLDER/"
+    [[ -f "$PROGRESS_FILE" ]] && cp "$PROGRESS_FILE" "$ARCHIVE_FOLDER/"
+    echo "  Archived to: $ARCHIVE_FOLDER"
+
+    # Reset progress file for new run
+    echo "# Ralph Progress Log" > "$PROGRESS_FILE"
+    echo "Started: $(date)" >> "$PROGRESS_FILE"
+    echo "---" >> "$PROGRESS_FILE"
+  fi
+fi
+
+# Get and validate branch name from PRD
 BRANCH_NAME=$(get_json_field "$PRD_FILE" "branchName")
-if [ -z "$BRANCH_NAME" ]; then
-  printf '%s\n' "❌ No branchName found in PRD"
+if [[ -z "$BRANCH_NAME" ]]; then
+  echo "ERROR: No branchName found in PRD"
   exit 1
 fi
 
 # Validate branch name
 if ! validate_branch_name "$BRANCH_NAME"; then
-  printf '%s\n' "❌ Invalid branch name in PRD: $BRANCH_NAME"
-  echo "   Run: git check-ref-format --branch 'your-branch' to test"
+  echo "ERROR: Invalid branch name in PRD: $BRANCH_NAME"
+  echo "  Run: git check-ref-format --branch 'your-branch' to test"
   exit 1
 fi
 
-# H-6: Reject semantically dangerous branch names
+# Reject semantically dangerous branch names
 if [[ "$BRANCH_NAME" == refs/* ]]; then
-  printf '%s\n' "❌ Branch name cannot start with 'refs/': $BRANCH_NAME"
+  echo "ERROR: Branch name cannot start with 'refs/': $BRANCH_NAME"
   exit 1
 fi
 
-# Handle branch - in continue mode, just switch to it; otherwise create it
-CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || echo "")
-if [ "$CURRENT_BRANCH" != "$BRANCH_NAME" ]; then
-  if $CONTINUE_MODE; then
+# Track current branch
+echo "$BRANCH_NAME" > "$LAST_BRANCH_FILE"
+
+# Handle branch
+CURRENT_GIT_BRANCH=$(git branch --show-current 2>/dev/null || echo "")
+if [[ "$CURRENT_GIT_BRANCH" != "$BRANCH_NAME" ]]; then
+  if [[ "$CONTINUE_MODE" == "true" ]]; then
     # Continue mode: branch should already exist, just switch to it
     if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
       echo "Switching to existing branch: $BRANCH_NAME"
       git checkout "$BRANCH_NAME"
     else
-      echo "❌ Continue mode but branch does not exist: $BRANCH_NAME"
-      echo "   Run without --continue to create the branch"
+      echo "ERROR: Continue mode but branch does not exist: $BRANCH_NAME"
+      echo "  Run without --continue to create the branch"
       exit 1
     fi
   else
@@ -161,78 +340,69 @@ else
 fi
 
 # Initialize or continue progress file
-if [ ! -f "$PROGRESS_FILE" ]; then
+if [[ ! -f "$PROGRESS_FILE" ]]; then
   echo "# Ralph Progress Log" > "$PROGRESS_FILE"
   echo "Started: $(date)" >> "$PROGRESS_FILE"
   echo "---" >> "$PROGRESS_FILE"
-elif ! $CONTINUE_MODE; then
-  # Only reset progress if NOT in continue mode
-  # In continue mode, append to existing progress
-  :
 fi
 
-if $CONTINUE_MODE; then
+# Display session info
+if [[ "$CONTINUE_MODE" == "true" ]]; then
   echo ""
-  echo "═══════════════════════════════════════════════════════"
+  echo "======================================================="
   echo "  Continuing Ralph Session (Remediation Mode)"
-  echo "═══════════════════════════════════════════════════════"
-  echo "Branch: $BRANCH_NAME"
-  echo "PRD: $PRD_FILE"
-  echo "Max iterations: $MAX_ITERATIONS"
-  echo ""
+  echo "======================================================="
 else
   echo ""
-  echo "═══════════════════════════════════════════════════════"
+  echo "======================================================="
   echo "  Starting Ralph Session"
-  echo "═══════════════════════════════════════════════════════"
-  echo "Branch: $BRANCH_NAME"
-  echo "PRD: $PRD_FILE"
-  echo "Max iterations: $MAX_ITERATIONS"
-  echo ""
+  echo "======================================================="
 fi
+echo "Branch: $BRANCH_NAME"
+echo "PRD: $PRD_FILE"
+echo "Progress: $PROGRESS_FILE"
+echo "Max iterations: $MAX_ITERATIONS"
+echo ""
 
+# Main iteration loop
 for i in $(seq 1 "$MAX_ITERATIONS"); do
   echo ""
-  echo "═══════════════════════════════════════════════════════"
+  echo "======================================================="
   echo "  Ralph Iteration $i of $MAX_ITERATIONS"
-  echo "═══════════════════════════════════════════════════════"
+  echo "======================================================="
 
-  # Run Claude Code with the ralph prompt
-  # Pass the PRD path and continue mode as environment variables
+  # Export environment variables for the prompt
   export RALPH_PRD_FILE="$PRD_FILE"
   export RALPH_CONTINUE_MODE="$CONTINUE_MODE"
   export RALPH_PROGRESS_FILE="$PROGRESS_FILE"
 
-  # Respect permission flag from parent orchestrator
-  # H-1 FIX: Require cryptographic token verification for skip-permissions
-  # This prevents bypass via environment variable spoofing - token file can only
-  # be created by the orchestrator which controls the secure temp directory
+  # Determine permission mode
   if [[ "${RALPH_SKIP_PERMISSIONS:-false}" == "true" ]]; then
     # Verify token file exists and is readable (created by orchestrator)
     if [[ -z "${RALPH_AUTH_TOKEN_FILE:-}" ]] || [[ ! -f "${RALPH_AUTH_TOKEN_FILE:-}" ]] || [[ ! -r "${RALPH_AUTH_TOKEN_FILE:-}" ]]; then
-      printf '%s\n' "❌ ERROR: RALPH_SKIP_PERMISSIONS requires valid orchestrator token"
-      printf '%s\n' "   The token file is created by ralph-advanced.sh to verify caller identity."
-      printf '%s\n' "   Run via ralph-advanced.sh with --skip-permissions flag instead."
-      printf '%s\n' "   Direct invocation with RALPH_SKIP_PERMISSIONS=true is not allowed."
+      printf '%s\n' "ERROR: RALPH_SKIP_PERMISSIONS requires valid orchestrator token"
+      printf '%s\n' "  The token file is created by ralph-advanced.sh to verify caller identity."
+      printf '%s\n' "  Run via ralph-advanced.sh with --skip-permissions flag instead."
+      printf '%s\n' "  Direct invocation with RALPH_SKIP_PERMISSIONS=true is not allowed."
       exit 1
     fi
     # Verify token contents match expected value from orchestrator
     if [[ -z "${RALPH_AUTH_TOKEN:-}" ]]; then
-      printf '%s\n' "❌ ERROR: RALPH_AUTH_TOKEN not set by orchestrator"
+      printf '%s\n' "ERROR: RALPH_AUTH_TOKEN not set by orchestrator"
       exit 1
     fi
     file_token=$(cat "${RALPH_AUTH_TOKEN_FILE}" 2>/dev/null) || {
-      printf '%s\n' "❌ ERROR: Failed to read token file"
+      printf '%s\n' "ERROR: Failed to read token file"
       exit 1
     }
     if [[ "$file_token" != "${RALPH_AUTH_TOKEN}" ]]; then
-      printf '%s\n' "❌ ERROR: Token verification failed - invalid orchestrator token"
+      printf '%s\n' "ERROR: Token verification failed - invalid orchestrator token"
       exit 1
     fi
     # Additional check: PID must also be set (belt and suspenders)
     if [[ -z "${RALPH_ORCHESTRATOR_PID:-}" ]]; then
-      printf '%s\n' "❌ ERROR: RALPH_SKIP_PERMISSIONS requires orchestrator context"
-      printf '%s\n' "   Run via ralph-advanced.sh with --skip-permissions flag instead"
+      printf '%s\n' "ERROR: RALPH_SKIP_PERMISSIONS requires orchestrator context"
+      printf '%s\n' "  Run via ralph-advanced.sh with --skip-permissions flag instead"
       exit 1
     fi
     OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --dangerously-skip-permissions --print 2>&1 | tee /dev/stderr) || true

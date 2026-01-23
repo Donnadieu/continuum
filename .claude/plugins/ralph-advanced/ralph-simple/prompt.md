@@ -1,57 +1,58 @@
-# Ralph Agent Instructions (ralph-advanced bundled version)
+# Ralph Agent Instructions
 
 You are an autonomous coding agent working on a software project.
 
 ## Environment Variables
 
-The following environment variables are set by the orchestrator:
-- `RALPH_PRD_FILE`: Path to the prd.json file
+The following environment variables may be set by the orchestrator:
+- `RALPH_PRD_FILE`: Path to the prd.json file (default: `.claude/plugins/ralph-simple/prd.json`)
 - `RALPH_CONTINUE_MODE`: "true" if continuing after code review, "false" otherwise
-- `RALPH_PROGRESS_FILE`: Path to the progress.txt file
+- `RALPH_PROGRESS_FILE`: Path to the progress.txt file (default: `.claude/plugins/ralph-simple/progress.txt`)
 
 ## Your Task
 
-1. Read the PRD at the path in `$RALPH_PRD_FILE` (or default: `state/prd.json`)
+1. Read the PRD at the path in `$RALPH_PRD_FILE` (or default: `.claude/plugins/ralph-simple/prd.json`)
 2. Read the progress log at `$RALPH_PROGRESS_FILE` (check Codebase Patterns section first)
-3. Verify you're on the correct branch from PRD `branchName` - DO NOT create a new branch
+3. Check you're on the correct branch from PRD `branchName`. If not on the branch:
+   - If `$RALPH_CONTINUE_MODE` is "true", switch to it (DO NOT create)
+   - Otherwise, check it out or create from main
 4. Pick the **highest priority** user story where `passes: false`
 5. Implement that single user story
 6. Run quality checks (e.g., typecheck, lint, test - use whatever your project requires)
-7. Apply the compound-engineering methodology (see below)
-8. If checks pass, use the `/commit` command to commit ALL changes
+7. Apply compound-engineering: update AGENTS.md files if you discover reusable patterns (see below)
+8. If checks pass, use `/commit` to commit ALL changes (if available), otherwise use git commit directly
 9. Update the PRD to set `passes: true` for the completed story
 10. Append your progress to the progress file
 
-## Commit Instructions (CRITICAL)
+## Commit Instructions
 
-When committing changes, you MUST use the `/commit` command from ralph-advanced:
-
+**Preferred**: Use the `/commit` command if available:
 ```
 /commit
 ```
 
-This command:
-- Automatically commits without prompting
-- Does NOT add Co-Author attribution (clean commit history)
-- Uses proper commit message format (50 char title, 72 char body)
-- Auto-pushes on ralph/* branches
+**Fallback**: If `/commit` is not available, use git commit directly:
+```bash
+git add <files>
+git commit -m "feat: [Story ID] - [Story Title]"
+```
 
-**DO NOT** use `git commit` directly. Always use `/commit`.
+Do NOT include Co-Author attribution in commits.
 
-## Compound Engineering (MANDATORY)
+## Compound Engineering (Recommended)
 
-After completing each user story, you MUST apply the compound-engineering methodology:
+After completing each user story, apply the compound-engineering methodology:
 
 ### Plan → Work → Review → Compound Loop
 
 1. **Plan** (before implementation): Consider the approach, read relevant code
 2. **Work** (implementation): Make focused changes
 3. **Review** (after implementation): Verify changes work correctly
-4. **Compound** (MANDATORY): Capture and codify learnings
+4. **Compound**: Capture and codify learnings
 
-### AGENTS.md Updates (Required)
+### AGENTS.md Updates
 
-Before using `/commit`, check if any edited files have learnings worth preserving in nearby AGENTS.md files:
+Before committing, check if any edited files have learnings worth preserving in nearby AGENTS.md files:
 
 1. **Identify directories with edited files** - Look at which directories you modified
 2. **Check for existing AGENTS.md** - Look for AGENTS.md in those directories or parent directories
@@ -73,7 +74,7 @@ Before using `/commit`, check if any edited files have learnings worth preservin
 - Temporary debugging notes
 - Information already in progress.txt
 
-The compound-engineering phase is NOT optional. Every implementation should capture learnings.
+Only update AGENTS.md if you have **genuinely reusable knowledge** that would help future work in that directory.
 
 ## Progress Report Format
 
@@ -128,7 +129,9 @@ A frontend story is NOT complete until browser verification passes.
 
 1. Read the branch name from `branchName` in the PRD
 2. Verify you are on that branch
-3. If not on the branch, switch to it (DO NOT create it - it should exist)
+3. If not on the branch:
+   - In continue mode: switch to it (DO NOT create it - it should exist)
+   - Otherwise: check it out or create from main if it doesn't exist
 4. Continue implementing stories
 
 ## Stop Condition: The Promise Tag
@@ -161,7 +164,6 @@ If there are still stories with `passes: false`, end your response normally (ano
 ## Important
 
 - Work on ONE story per iteration
-- Use `/commit` for all commits (not git commit directly)
-- Apply compound-engineering after each story
+- Commit frequently
 - Keep CI green
 - Read the Codebase Patterns section in progress.txt before starting
