@@ -1215,8 +1215,8 @@ run_phase_3_simplify() {
     fi
 }
 
-run_phase_4_review() {
-    log_info "=== Phase 4: Code Review ==="
+run_phase_5_review() {
+    log_info "=== Phase 5: Code Review ==="
 
     update_state "current_phase" '"review"'
     update_state "phase_status.review" '"running"'
@@ -1238,11 +1238,11 @@ run_phase_4_review() {
 
     log_info "Review cycle $review_cycle of $max_cycles"
 
-    local prompt_file="$PROMPTS_DIR/phase4-review.md"
+    local prompt_file="$PROMPTS_DIR/phase5-review.md"
 
     if [[ -f "$prompt_file" ]]; then
         local review_output
-        run_claude_capture 4 "$(cat "$prompt_file")"
+        run_claude_capture 5 "$(cat "$prompt_file")"
         review_output="$CLAUDE_OUTPUT"
 
         # Unset exported variables to prevent leakage to other processes
@@ -1254,7 +1254,7 @@ run_phase_4_review() {
         # - "HIGH performance mode" (not a finding)
         # - "MEDIUM sized text" (not a finding)
         #
-        # Expected patterns from Phase 4 parseable output block:
+        # Expected patterns from Phase 5 parseable output block:
         # - BLOCKING=true                    -> blocking issues found
         # - CRITICAL_COUNT=[1-9]            -> one or more critical issues
         # - HIGH_COUNT=[1-9]                -> one or more high issues
@@ -1269,28 +1269,28 @@ run_phase_4_review() {
                 update_state "phase_status.review" '"completed_with_warnings"'
             else
                 log_info "Issues found. Generating remediation PRD and looping back to Phase 2."
-                # The phase4-review prompt should handle creating remediation PRD
+                # The phase5-review prompt should handle creating remediation PRD
                 # and the orchestrator will loop back to Phase 2
                 update_state "phase_status.review" '"needs_remediation"'
                 return 2  # Special return code for remediation loop
             fi
         else
             update_state "phase_status.review" '"completed"'
-            log_success "Phase 4 (Review) completed - no significant issues found."
+            log_success "Phase 5 (Review) completed - no significant issues found."
         fi
     else
         # Unset exported variables even when skipped
         unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES CODE_REVIEW_PARSEABLE
-        log_warn "Phase 4 prompt not found: $prompt_file"
+        log_warn "Phase 5 prompt not found: $prompt_file"
         update_state "phase_status.review" '"skipped"'
     fi
 }
 
-run_phase_5_qa() {
-    log_info "=== Phase 5: QA Assessment ==="
+run_phase_4_qa() {
+    log_info "=== Phase 4: QA Assessment ==="
 
     if [[ "$SKIP_QA" == "true" ]]; then
-        log_info "Phase 5 skipped (--skip-qa flag)."
+        log_info "Phase 4 skipped (--skip-qa flag)."
         update_state "phase_status.qa" '"skipped"'
         return 0
     fi
@@ -1298,7 +1298,7 @@ run_phase_5_qa() {
     update_state "current_phase" '"qa"'
     update_state "phase_status.qa" '"running"'
 
-    # Increment QA cycle counter (matching pattern from run_phase_4_review)
+    # Increment QA cycle counter (matching pattern from run_phase_5_review)
     local qa_cycle
     qa_cycle=$(get_state "qa_cycle")
     qa_cycle=$((qa_cycle + 1))
@@ -1315,18 +1315,18 @@ run_phase_5_qa() {
 
     log_info "QA cycle $qa_cycle of $max_cycles"
 
-    local prompt_file="$PROMPTS_DIR/phase5-qa.md"
+    local prompt_file="$PROMPTS_DIR/phase4-qa.md"
 
     if [[ -f "$prompt_file" ]]; then
         local qa_output
-        run_claude_capture 5 "$(cat "$prompt_file")"
+        run_claude_capture 4 "$(cat "$prompt_file")"
         qa_output="$CLAUDE_OUTPUT"
 
         # Unset exported variables to prevent leakage to other processes
         unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
 
         # Check if QA findings need remediation
-        # Phase 5 outputs QA_STATUS=FAILED or QA_REMEDIATION_NEEDED=true when issues found
+        # Phase 4 outputs QA_STATUS=FAILED or QA_REMEDIATION_NEEDED=true when issues found
         if echo "$qa_output" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
             if [[ $qa_cycle -ge $max_cycles ]]; then
                 log_warn "Max QA cycles ($max_cycles) reached. Proceeding with warnings."
@@ -1338,12 +1338,12 @@ run_phase_5_qa() {
             fi
         else
             update_state "phase_status.qa" '"completed"'
-            log_success "Phase 5 (QA) completed - all checks passed."
+            log_success "Phase 4 (QA) completed - all checks passed."
         fi
     else
         # Unset exported variables even when skipped
         unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
-        log_warn "Phase 5 prompt not found: $prompt_file"
+        log_warn "Phase 4 prompt not found: $prompt_file"
         update_state "phase_status.qa" '"skipped"'
     fi
 }
@@ -1478,27 +1478,12 @@ PYEOF
             log_info "Skipping Phase 3 (Simplify) - already completed"
         fi
 
-        # Phase 4: Review (if resuming at or before review)
-        local review_result=0
-        if [[ $loop_start_phase -le 3 ]]; then
-            run_phase_4_review || review_result=$?
-        else
-            log_info "Skipping Phase 4 (Review) - already completed"
-        fi
-
-        if [[ $review_result -eq 2 ]]; then
-            # Remediation needed - loop back to Phase 2
-            log_info "Looping back to Phase 2 for remediation..."
-            loop_start_phase=1  # Reset to implement phase for next iteration
-            continue
-        elif [[ $review_result -ne 0 ]]; then
-            return 1
-        fi
-
-        # Phase 5: QA (optional, if resuming at or before qa)
+        # Phase 4: QA (optional, if resuming at or before qa)
         local qa_result=0
-        if [[ $loop_start_phase -le 4 ]]; then
-            run_phase_5_qa || qa_result=$?
+        if [[ $loop_start_phase -le 3 ]]; then
+            run_phase_4_qa || qa_result=$?
+        else
+            log_info "Skipping Phase 4 (QA) - already completed"
         fi
 
         if [[ $qa_result -eq 2 ]]; then
@@ -1507,6 +1492,23 @@ PYEOF
             loop_start_phase=1  # Reset to implement phase for next iteration
             continue
         elif [[ $qa_result -ne 0 ]]; then
+            return 1
+        fi
+
+        # Phase 5: Review (if resuming at or before review)
+        local review_result=0
+        if [[ $loop_start_phase -le 4 ]]; then
+            run_phase_5_review || review_result=$?
+        else
+            log_info "Skipping Phase 5 (Review) - already completed"
+        fi
+
+        if [[ $review_result -eq 2 ]]; then
+            # Remediation needed - loop back to Phase 2
+            log_info "Looping back to Phase 2 for remediation..."
+            loop_start_phase=1  # Reset to implement phase for next iteration
+            continue
+        elif [[ $review_result -ne 0 ]]; then
             return 1
         fi
 
