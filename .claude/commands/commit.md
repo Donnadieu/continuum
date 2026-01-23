@@ -11,14 +11,18 @@ Follow these steps in order:
 - [ ] Run `git status`, `git diff --cached`, `git diff`, and
       `git log --oneline -5` in parallel
 - [ ] Review all changes and determine if this is a simple or complex change
+- [ ] If there are no changes to commit, report "Nothing to commit" and exit
 
 ### Step 2: Draft Commit Message
 
 - [ ] Write title (50 chars max, imperative mood)
 - [ ] Write body following style guidelines below
-- [ ] Display with "**First pass:**" label
+- [ ] In interactive mode: Display with "**First pass:**" label
+- [ ] In automated mode: Keep it concise (no "First pass"/"Second pass" iterations)
 
-### Step 3: Simplify Message
+### Step 3: Simplify Message (Interactive Mode Only)
+
+Skip this step if `COMMIT_AUTO_MODE=true`.
 
 - [ ] Remove redundant/unnecessary details
 - [ ] Check for repeated information across paragraphs
@@ -26,9 +30,22 @@ Follow these steps in order:
 
 ### Step 4: Get Confirmation and Commit
 
+**Automated mode** (`COMMIT_AUTO_MODE=true`):
+- [ ] Stage all relevant files with `git add`
+- [ ] Commit immediately using HEREDOC format (do NOT ask for confirmation)
+- [ ] Use `--no-gpg-sign` if GPG signing fails
+
+**Interactive mode** (default):
 - [ ] Ask: "Proceed with this commit message?"
 - [ ] If confirmed: stage files with `git add` and commit using HEREDOC format
 - [ ] Run `git status` to verify success
+
+### Step 5: Push (Automated Mode on ralph/* Branches)
+
+If `COMMIT_AUTO_MODE=true`:
+- [ ] Check current branch name
+- [ ] If branch starts with `ralph/`, push to origin: `git push -u origin <branch>`
+- [ ] If not on a ralph/* branch, skip push
 
 ## Commit Message Style
 
@@ -44,7 +61,7 @@ Follow these steps in order:
 1. Describe the problem or current state that motivated the change
 2. Explain what was changed to solve it
 3. State the benefits achieved
-4. Mention testing coverage briefly if significant
+4. Mention testing coverage briefly if significant (interactive mode only)
 
 **Simple changes:** State what changed in one sentence, then briefly explain why
 in one sentence. Prefer brevity over completeness when the change is
@@ -101,10 +118,45 @@ experience by providing better feedback to users.
 
 - NEVER update git config
 - NEVER use interactive git commands (-i flag)
-- Use HEREDOC format for commit messages to ensure proper formatting
+- Use HEREDOC format for commit messages to ensure proper formatting:
+
+```bash
+git commit -m "$(cat <<'EOF'
+Title here
+
+Body here wrapped at 72 characters.
+EOF
+)"
+```
+
 - Only commit staged/modified files, never create empty commits
 - If pre-commit hooks modify files, amend the commit to include them
-- Do NOT push unless explicitly requested
+- Do NOT push unless explicitly requested (or in automated mode on ralph/* branches)
 - Never include any co-author trailers, AI attribution, or references to Claude
   Code in commit messages unless explicitly asked to do so
 - Write commit messages as if they were written entirely by the human developer
+- Use `--no-gpg-sign` flag if GPG signing fails (common in CI/container envs)
+
+## Automated Mode
+
+When `COMMIT_AUTO_MODE=true` is set (typically by orchestrators like ralph-advanced):
+
+1. **No confirmation prompt** - commits automatically
+2. **No co-author line** - no "Co-Authored-By: Claude" or similar
+3. **Auto-push on ralph/* branches** - pushes to origin if branch name matches
+4. **Concise messages** - skips the two-pass refinement
+
+Example in automated mode:
+
+```bash
+git add -A
+git commit --no-gpg-sign -m "$(cat <<'EOF'
+Add user validation endpoint
+
+This commit adds a new `/api/validate` endpoint that checks user
+credentials before allowing access to protected resources. The
+endpoint returns a 401 status for invalid tokens.
+EOF
+)"
+git push -u origin ralph/feature-name
+```

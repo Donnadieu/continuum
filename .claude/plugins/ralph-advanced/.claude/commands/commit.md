@@ -1,11 +1,8 @@
 ---
-description: Commit changes automatically (no prompts, no co-author attribution)
+description: Commit current changes
 ---
 
 ## Behavior
-
-This is the automated commit command for the ralph-advanced workflow. It commits
-without prompts and without AI attribution, for clean commit history.
 
 Follow these steps in order:
 
@@ -20,17 +17,32 @@ Follow these steps in order:
 
 - [ ] Write title (50 chars max, imperative mood)
 - [ ] Write body following style guidelines below
-- [ ] Keep it concise - no "First pass" / "Second pass" iterations needed
+- [ ] In interactive mode: Display with "**First pass:**" label
+- [ ] In automated mode: Keep it concise (no "First pass"/"Second pass" iterations)
 
-### Step 3: Stage and Commit (No Confirmation)
+### Step 3: Simplify Message (Interactive Mode Only)
 
+Skip this step if `COMMIT_AUTO_MODE=true`.
+
+- [ ] Remove redundant/unnecessary details
+- [ ] Check for repeated information across paragraphs
+- [ ] Display simplified version with "**Second pass (simplified):**" label
+
+### Step 4: Get Confirmation and Commit
+
+**Automated mode** (`COMMIT_AUTO_MODE=true`):
 - [ ] Stage all relevant files with `git add`
 - [ ] Commit immediately using HEREDOC format (do NOT ask for confirmation)
 - [ ] Use `--no-gpg-sign` if GPG signing fails
+
+**Interactive mode** (default):
+- [ ] Ask: "Proceed with this commit message?"
+- [ ] If confirmed: stage files with `git add` and commit using HEREDOC format
 - [ ] Run `git status` to verify success
 
-### Step 4: Push (if on ralph/* branch)
+### Step 5: Push (Automated Mode on ralph/* Branches)
 
+If `COMMIT_AUTO_MODE=true`:
 - [ ] Check current branch name
 - [ ] If branch starts with `ralph/`, push to origin: `git push -u origin <branch>`
 - [ ] If not on a ralph/* branch, skip push
@@ -49,6 +61,7 @@ Follow these steps in order:
 1. Describe the problem or current state that motivated the change
 2. Explain what was changed to solve it
 3. State the benefits achieved
+4. Mention testing coverage briefly if significant (interactive mode only)
 
 **Simple changes:** State what changed in one sentence, then briefly explain why
 in one sentence. Prefer brevity over completeness when the change is
@@ -56,27 +69,56 @@ self-explanatory.
 
 **Writing Guidelines:**
 
-- Use complete sentences with explicit subjects
+- Use complete sentences with explicit subjects ("This commit adds..." not
+  "Add...")
 - Write in active voice with clear actors performing actions
 - Prefer concise, direct explanations over detailed descriptions
+- Ask "Is this detail necessary for understanding the change?" before including
+  it
 - Use backticks for technical terms and code values
+- Clear description of benefits when they aren't obvious from the change
 
 **Avoid:**
 
 - Implementation details visible in the diff
-- Line/test/file count mentions
-- Subjective terms without value ("modernize", "enhanced", "comprehensive")
+- Line/test/file count mentions ("reduced from 34 to 3 lines")
+- Subjective terms without value ("modernize", "enhanced", "comprehensive",
+  "systematic")
 - Repeating the same information across multiple paragraphs
 - Over-explaining benefits that are obvious from the change itself
-- **Any co-author lines or AI attribution (no "Co-Authored-By" trailer)**
+- References to previous commits unless directly relevant
+
+Keep it professional, factual, and focused on meaningful changes.
+
+**Example:**
+
+Good:
+
+```
+Limit file size for image uploads
+
+Large image uploads were failing because of server timeouts. This
+commit adds validation to reject files over 5MB and displays an
+error message to users when uploads fail.
+```
+
+Bad:
+
+```
+Improve file upload functionality with enhanced validation
+
+The existing file upload system had issues with large files causing
+failures. This commit implements comprehensive validation that checks
+file size limits, adds error handling for oversized files, creates
+user-friendly error messages, and improves the overall upload
+experience by providing better feedback to users.
+```
 
 ## Key Requirements
 
-- **NO CONFIRMATION PROMPT** - commit automatically
-- **NO CO-AUTHOR LINE** - no "Co-Authored-By: Claude" or similar
 - NEVER update git config
 - NEVER use interactive git commands (-i flag)
-- Use HEREDOC format for commit messages:
+- Use HEREDOC format for commit messages to ensure proper formatting:
 
 ```bash
 git commit -m "$(cat <<'EOF'
@@ -87,11 +129,24 @@ EOF
 )"
 ```
 
+- Only commit staged/modified files, never create empty commits
 - If pre-commit hooks modify files, amend the commit to include them
+- Do NOT push unless explicitly requested (or in automated mode on ralph/* branches)
+- Never include any co-author trailers, AI attribution, or references to Claude
+  Code in commit messages unless explicitly asked to do so
+- Write commit messages as if they were written entirely by the human developer
 - Use `--no-gpg-sign` flag if GPG signing fails (common in CI/container envs)
-- Push automatically only on `ralph/*` branches
 
-## Example Commit
+## Automated Mode
+
+When `COMMIT_AUTO_MODE=true` is set (typically by orchestrators like ralph-advanced):
+
+1. **No confirmation prompt** - commits automatically
+2. **No co-author line** - no "Co-Authored-By: Claude" or similar
+3. **Auto-push on ralph/* branches** - pushes to origin if branch name matches
+4. **Concise messages** - skips the two-pass refinement
+
+Example in automated mode:
 
 ```bash
 git add -A
