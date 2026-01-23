@@ -23,7 +23,10 @@
       "Bash(git checkout:*)",
       "Bash(git pull:*)",
       "Bash(python3:*)",
-      "Bash(xargs cat:*)"
+      "Bash(xargs cat:*)",
+      "Bash(bash:*)",
+      "Bash(git check-ref-format:*)",
+      "Bash(.claude/plugins/ralph-advanced/ralph-advanced.sh:*)"
     ]
   }
 }
