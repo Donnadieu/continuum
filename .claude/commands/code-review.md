@@ -694,6 +694,30 @@ This command provides a principal engineer-level review using:
 The parallel approach catches significantly more issues than single-pass review,
 especially architectural and cross-cutting concerns.
 
+### Machine-Parseable Output (Optional)
+
+When the environment variable `CODE_REVIEW_PARSEABLE=true` is set, output this
+machine-parseable block at the end of the review for automated workflow
+integration:
+
+```
+---REVIEW_SUMMARY_START---
+REVIEW_FILE={review_file}
+CRITICAL_COUNT={count}
+HIGH_COUNT={count}
+MEDIUM_COUNT={count}
+LOW_COUNT={count}
+BLOCKING={true|false}
+---REVIEW_SUMMARY_END---
+```
+
+Where:
+- `BLOCKING=true` if CRITICAL_COUNT > 0 OR HIGH_COUNT > 0
+- `BLOCKING=false` if only MEDIUM/LOW issues found (or no issues)
+
+This output is used by orchestrators like ralph-advanced to determine whether
+remediation is required before proceeding.
+
 ### Composable Agent Benefits
 
 The review agents can dynamically delegate to utility agents when they encounter:
