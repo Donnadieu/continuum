@@ -662,13 +662,15 @@ check_prerequisites() {
     # Check for code-simplifier plugin (warn if unavailable, don't fail)
     if [[ "$SKIP_SIMPLIFY" == "false" ]]; then
         local simplifier_paths=(
+            "${RALPH_CODE_SIMPLIFIER_PATH:-}"
             ".claude/plugins/code-simplifier"
             "$HOME/.claude/plugins/code-simplifier"
+            "$HOME/.claude/plugins/cache/claude-plugins-official/code-simplifier/1.0.0"
         )
         local found_simplifier=false
 
         for path in "${simplifier_paths[@]}"; do
-            if [[ -d "$path" ]]; then
+            if [[ -n "$path" && -d "$path" ]]; then
                 found_simplifier=true
                 break
             fi
