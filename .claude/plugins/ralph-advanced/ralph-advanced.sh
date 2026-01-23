@@ -8,13 +8,14 @@
 # Usage: ./ralph-advanced.sh [OPTIONS] <input-file>
 #
 # Options:
-#   --max-iterations N     Maximum iterations per phase (default: 50)
-#   --max-review-cycles N  Maximum code review cycles (default: 5)
-#   --max-qa-cycles N      Maximum QA cycles (default: 3)
-#   --skip-simplify        Skip Phase 3 (Code Simplifier)
-#   --skip-qa              Skip Phase 5 (QA Assessment)
-#   --resume               Resume from last saved state
-#   -h, --help             Show this help message
+#   --max-iterations N       Maximum iterations per phase (default: 50)
+#   --max-review-cycles N    Maximum code review cycles (default: 5)
+#   --max-qa-cycles N        Maximum QA cycles (default: 3)
+#   --max-total-iterations N Maximum total iterations across all remediation cycles (default: 20)
+#   --skip-simplify          Skip Phase 3 (Code Simplifier)
+#   --skip-qa                Skip Phase 5 (QA Assessment)
+#   --resume                 Resume from last saved state
+#   -h, --help               Show this help message
 #
 
 set -euo pipefail
@@ -28,45 +29,165 @@ fi
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STATE_DIR="$SCRIPT_DIR/state"
+# STATE_DIR can be overridden via environment variable for test isolation
+# Tests should set RALPH_STATE_DIR to an isolated temp directory
+STATE_DIR="${RALPH_STATE_DIR:-$SCRIPT_DIR/state}"
 STATE_FILE="$STATE_DIR/orchestration.json"
+LOCK_FILE="$STATE_DIR/.orchestration.lock"
+# Lock timeout configurable via environment variable (default: 5 seconds)
+# Increase for NFS or slow systems: export RALPH_LOCK_TIMEOUT=15
+LOCK_TIMEOUT="${RALPH_LOCK_TIMEOUT:-5}"
+# M-7 FIX: Validate LOCK_TIMEOUT is a positive integer
+if ! [[ "$LOCK_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: RALPH_LOCK_TIMEOUT must be a positive integer (got: $LOCK_TIMEOUT)" >&2
+    exit 1
+fi
 PROMPTS_DIR="$SCRIPT_DIR/prompts"
+
+# State schema version for forward compatibility and migrations
+# Increment when adding new required fields or changing field semantics
+STATE_SCHEMA_VERSION="1.0"
+
+# Cleanup orphaned temp files from previous runs (e.g., after SIGKILL)
+# Called at startup to prevent disk space accumulation
+# Configurable via environment variable (default: 24 hours = 86400 seconds)
+ORPHAN_MAX_AGE_SECONDS="${RALPH_ORPHAN_MAX_AGE_SECONDS:-86400}"
+# M-11 FIX: Validate ORPHAN_MAX_AGE_SECONDS is a positive integer
+if ! [[ "$ORPHAN_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: RALPH_ORPHAN_MAX_AGE_SECONDS must be a positive integer (got: $ORPHAN_MAX_AGE_SECONDS)" >&2
+    exit 1
+fi
+
+cleanup_orphaned_temp_files() {
+    local temp_base="${TMPDIR:-/tmp}"
+    local current_time
+    current_time=$(date +%s)
+    local cleaned_count=0
+
+    # Find all ralph-advanced temp directories
+    # Use find with -maxdepth 1 to only look in the temp directory itself
+    while IFS= read -r -d '' orphan_dir; do
+        # Skip if it's our current temp dir (shouldn't exist yet at startup, but safety check)
+        if [[ -n "${RALPH_TEMP_DIR:-}" ]] && [[ "$orphan_dir" == "$RALPH_TEMP_DIR" ]]; then
+            continue
+        fi
+
+        # Get modification time of the directory
+        local dir_mtime
+        if [[ "$(uname)" == "Darwin" ]]; then
+            # macOS: use stat with -f format
+            dir_mtime=$(stat -f %m "$orphan_dir" 2>/dev/null) || continue
+        else
+            # Linux: use stat with -c format
+            dir_mtime=$(stat -c %Y "$orphan_dir" 2>/dev/null) || continue
+        fi
+
+        # Calculate age in seconds
+        local age=$((current_time - dir_mtime))
+
+        # Clean up if older than max age
+        if [[ $age -ge $ORPHAN_MAX_AGE_SECONDS ]]; then
+            local age_hours=$((age / 3600))
+            log_info "Cleaning orphaned temp directory (${age_hours}h old): $orphan_dir"
+            if rm -rf "$orphan_dir" 2>/dev/null; then
+                cleaned_count=$((cleaned_count + 1))
+            else
+                log_warn "Failed to remove orphaned directory: $orphan_dir"
+            fi
+        fi
+    done < <(find "$temp_base" -maxdepth 1 -type d -name "ralph-advanced.*" -print0 2>/dev/null)
+
+    if [[ $cleaned_count -gt 0 ]]; then
+        log_info "Cleaned $cleaned_count orphaned temp director(y/ies) from previous runs"
+    fi
+}
+
+# Create secure temporary directory with unpredictable name
+# The template ensures uniqueness and the -d flag creates a directory
+# Permissions are set to 700 (only owner can access)
+RALPH_TEMP_DIR=""
+create_secure_temp_dir() {
+    if [[ -n "$RALPH_TEMP_DIR" ]] && [[ -d "$RALPH_TEMP_DIR" ]]; then
+        return 0  # Already created
+    fi
+
+    # Use mktemp with template for unpredictable directory name
+    # XXXXXXXXXX provides 10 random characters
+    RALPH_TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ralph-advanced.XXXXXXXXXX") || {
+        log_error "Failed to create secure temporary directory"
+        exit 1
+    }
+
+    # Ensure secure permissions (owner only)
+    chmod 700 "$RALPH_TEMP_DIR" || {
+        log_error "Failed to set permissions on temporary directory"
+        rm -rf "$RALPH_TEMP_DIR" 2>/dev/null || true
+        exit 1
+    }
+}
+
+# Create a secure temporary file within the temp directory
+# Usage: local temp_file=$(create_secure_temp_file "prefix")
+create_secure_temp_file() {
+    local prefix="${1:-temp}"
+
+    # Ensure temp directory exists
+    create_secure_temp_dir
+
+    # Create temp file with unpredictable name
+    local temp_file
+    temp_file=$(mktemp "${RALPH_TEMP_DIR}/${prefix}.XXXXXXXXXX") || {
+        log_error "Failed to create secure temporary file"
+        return 1
+    }
+
+    echo "$temp_file"
+}
+
+# Mark state as failed on unexpected termination
+# Called by cleanup_on_error when exit code is non-zero
+# H-2 FIX: Create temp file in STATE_DIR (same filesystem as state file) for atomic mv
+mark_state_failed() {
+    [[ -f "$STATE_FILE" ]] || return 0
+
+    local timestamp temp_file
+    timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    # Create temp file in same directory as STATE_FILE for atomic mv operation
+    temp_file=$(mktemp "${STATE_DIR}/ralph-cleanup.XXXXXXXXXX" 2>/dev/null) || return 0
+
+    python3 - "$STATE_FILE" "$timestamp" "$temp_file" << 'PYEOF' 2>/dev/null && mv "$temp_file" "$STATE_FILE" 2>/dev/null
+import json, sys
+try:
+    with open(sys.argv[1], 'r') as f:
+        state = json.load(f)
+    if state.get('phase_status', {}).get(state.get('current_phase', '')) == 'running':
+        state['phase_status'][state['current_phase']] = 'failed'
+    state['updated_at'] = sys.argv[2]
+    state['error'] = 'Script terminated unexpectedly'
+    with open(sys.argv[3], 'w') as f:
+        json.dump(state, f, indent=4)
+except Exception: sys.exit(1)
+PYEOF
+    rm -f "$temp_file" 2>/dev/null || true
+}
 
 # Cleanup function for error trap
 cleanup_on_error() {
     local exit_code=$?
+
+    # H-7 FIX: Mark state failed WHILE still holding lock to prevent race with new instance
     if [[ $exit_code -ne 0 ]]; then
         log_error "Script exited with error code: $exit_code"
-        if [[ -f "$STATE_FILE" ]]; then
-            # Update state to reflect failure (use atomic write)
-            local timestamp
-            timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-            local temp_file
-            temp_file=$(mktemp 2>/dev/null || echo "/tmp/ralph-cleanup-$$")
-            if python3 - "$STATE_FILE" "$timestamp" "$temp_file" << 'PYEOF' 2>/dev/null
-import json
-import sys
-try:
-    state_file = sys.argv[1]
-    timestamp = sys.argv[2]
-    temp_file = sys.argv[3]
-    with open(state_file, 'r') as f:
-        state = json.load(f)
-    if state.get('phase_status', {}).get(state.get('current_phase', '')) == 'running':
-        state['phase_status'][state['current_phase']] = 'failed'
-    state['updated_at'] = timestamp
-    state['error'] = 'Script terminated unexpectedly'
-    with open(temp_file, 'w') as f:
-        json.dump(state, f, indent=4)
-except:
-    sys.exit(1)
-PYEOF
-            then
-                mv "$temp_file" "$STATE_FILE" 2>/dev/null || true
-            fi
-            rm -f "$temp_file" 2>/dev/null || true
-        fi
+        mark_state_failed
     fi
+
+    # Clean up temp directory before releasing lock
+    if [[ -n "${RALPH_TEMP_DIR:-}" ]] && [[ -d "$RALPH_TEMP_DIR" ]]; then
+        rm -rf "$RALPH_TEMP_DIR" 2>/dev/null || true
+    fi
+
+    # Release lock LAST
+    release_lock
 }
 
 trap cleanup_on_error EXIT
@@ -75,11 +196,21 @@ trap cleanup_on_error EXIT
 MAX_ITERATIONS=50
 MAX_REVIEW_CYCLES=5
 MAX_QA_CYCLES=3
+MAX_TOTAL_ITERATIONS=20
 SKIP_SIMPLIFY=false
 SKIP_QA=false
+SKIP_PERMISSIONS=false
 RESUME=false
 INPUT_FILE=""
 RESUME_PHASE=""
+
+# Phase-specific allowed tools (used when SKIP_PERMISSIONS is false)
+# These are the minimum tools needed for each phase to function
+PHASE_1_TOOLS="Read,Write,Edit,Glob,Grep,Bash,AskUserQuestion"
+PHASE_2_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
+PHASE_3_TOOLS="Read,Write,Edit,Glob,Grep,Bash"
+PHASE_4_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
+PHASE_5_TOOLS="Read,Write,Edit,Glob,Grep,Bash,WebFetch"
 
 # Phases (ordered)
 PHASES=("prd" "implement" "simplify" "review" "qa")
@@ -96,20 +227,243 @@ NC='\033[0m' # No Color
 # Utility Functions
 #------------------------------------------------------------------------------
 
+# Note: Using printf with %s for message content prevents escape sequence injection
+# and log injection attacks. The color codes are in the format string, user content
+# is safely passed as an argument which prevents interpretation of \n, \e, etc.
+
 log_info() {
-    echo -e "${BLUE}[INFO]${NC} $1"
+    printf "${BLUE}[INFO]${NC} %s\n" "$1"
 }
 
 log_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $1"
+    printf "${GREEN}[SUCCESS]${NC} %s\n" "$1"
 }
 
 log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
+    printf "${YELLOW}[WARN]${NC} %s\n" "$1"
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $1" >&2
+    printf "${RED}[ERROR]${NC} %s\n" "$1" >&2
+}
+
+#------------------------------------------------------------------------------
+# File Locking Functions
+#------------------------------------------------------------------------------
+
+# Acquire exclusive lock on state file with timeout
+# Usage: acquire_lock
+# Returns: 0 on success, 1 on timeout (another instance running)
+# H-4 FIX: Write PID and timestamp atomically after acquiring lock
+#
+# H-2 FIX NOTE: The PID:timestamp is written AFTER lock acquisition. If the process
+# crashes between acquiring the lock and writing the content, the lock file may have
+# stale/missing advisory info. This does NOT affect lock correctness - flock is the
+# authoritative mechanism. The PID:timestamp is purely for debugging purposes.
+acquire_lock() {
+    # Ensure lock directory exists
+    mkdir -p "$(dirname "$LOCK_FILE")"
+
+    # Create lock file if it doesn't exist
+    touch "$LOCK_FILE"
+
+    # Open lock file descriptor 9
+    exec 9>"$LOCK_FILE"
+
+    # Try to acquire exclusive lock with timeout
+    # flock is the AUTHORITATIVE lock mechanism - all else is advisory
+    if flock -x -w "$LOCK_TIMEOUT" 9; then
+        # H-4 FIX: Write PID and timestamp to lock file for debugging
+        # NOTE: This is ADVISORY ONLY - flock provides the actual lock guarantee
+        # Format: PID:TIMESTAMP (e.g., "12345:1706012345")
+        local lock_timestamp
+        lock_timestamp=$(date +%s)
+        echo "$$:$lock_timestamp" > "$LOCK_FILE"
+        return 0
+    else
+        return 1
+    fi
+}
+
+# Release lock (close file descriptor)
+# Usage: release_lock
+# H-3 FIX: Clear lock file content before releasing to prevent stale PID debugging confusion
+release_lock() {
+    # Truncate lock file content before releasing (prevents stale PID/timestamp in file)
+    # This is advisory cleanup - flock release is what actually unlocks
+    : > "$LOCK_FILE" 2>/dev/null || true
+    # Close file descriptor 9 if open
+    exec 9>&- 2>/dev/null || true
+}
+
+# Check if another instance is running (non-blocking lock check)
+# H-1 FIX: Improved stale lock detection with timestamp validation
+# Usage: check_instance_running
+# Returns: 0 if another instance is running, 1 if not
+#
+# H-1 FIX NOTE: This function uses flock as the AUTHORITATIVE lock check (line ~297).
+# The PID/timestamp parsing and kill -0 check below are PURELY ADVISORY for logging.
+# There is a theoretical TOCTOU window between the flock check and kill -0, but:
+#   1. The flock result is the ONLY thing that determines the return value for the
+#      "lock is held" case (we always return 0 if flock fails to acquire)
+#   2. The PID check only affects logging, not the lock decision
+#   3. In the rare PID reuse scenario, we might log incorrect info but lock is still correct
+# The stale lock detection (kill -0 fails) returns 1 because if the process is dead,
+# flock will succeed when we try to acquire, making the lock available.
+check_instance_running() {
+    # Ensure lock file exists
+    if [[ ! -f "$LOCK_FILE" ]]; then
+        return 1
+    fi
+
+    # H-1 FIX: Use flock as the AUTHORITATIVE lock check
+    # The flock syscall is atomic and doesn't have TOCTOU races
+    # Try non-blocking exclusive lock
+    if flock -xn "$LOCK_FILE" -c "exit 0" 2>/dev/null; then
+        return 1  # Lock acquired = no other instance
+    fi
+
+    # Lock is held by the kernel - flock failed to acquire
+    # IMPORTANT: At this point we KNOW someone holds the lock (flock is authoritative)
+    # The PID/timestamp check below is ADVISORY ONLY for debugging/logging purposes
+    # We trust flock's atomicity, not our PID check, for the actual lock state
+    local lock_content
+    lock_content=$(head -1 "$LOCK_FILE" 2>/dev/null)
+
+    # Parse PID:TIMESTAMP format (fallback to old PID-only format)
+    # NOTE: This info may be stale or incorrect - it's advisory only
+    local lock_pid lock_timestamp
+    if [[ "$lock_content" =~ ^([0-9]+):([0-9]+)$ ]]; then
+        lock_pid="${BASH_REMATCH[1]}"
+        lock_timestamp="${BASH_REMATCH[2]}"
+    elif [[ "$lock_content" =~ ^[0-9]+$ ]]; then
+        lock_pid="$lock_content"
+        lock_timestamp=""
+    else
+        lock_pid=""
+        lock_timestamp=""
+    fi
+
+    # ADVISORY CHECK: Try to determine if the lock holder is still alive
+    # This does NOT affect lock correctness - only provides diagnostic info
+    # There's a TOCTOU window here, but it only affects logging accuracy
+    if [[ -n "$lock_pid" ]]; then
+        if ! kill -0 "$lock_pid" 2>/dev/null; then
+            # Advisory info suggests process is dead - likely stale lock
+            # H-1 FIX: Log timestamp info if available for debugging
+            if [[ -n "$lock_timestamp" ]]; then
+                local age=$(($(date +%s) - lock_timestamp))
+                log_warn "Stale lock detected (PID $lock_pid dead, lock age: ${age}s)"
+            else
+                log_warn "Stale lock detected (PID $lock_pid no longer exists)"
+            fi
+            # The process holding the flock is dead, so acquire_lock will succeed
+            # We return 1 (no valid instance) so caller can proceed to acquire
+            return 1
+        fi
+    fi
+
+    return 0  # Lock held by live process = another instance running
+}
+
+# Execute a function while holding the state lock
+# Usage: with_state_lock <function_name> [args...]
+# Returns: Function's exit code, or 1 if lock acquisition failed
+with_state_lock() {
+    local func="$1"
+    shift
+
+    if ! acquire_lock; then
+        log_error "Could not acquire state lock within ${LOCK_TIMEOUT}s."
+        log_error "Another Ralph Advanced instance may be running."
+        log_error "If no other instance is running, remove: $LOCK_FILE"
+        return 1
+    fi
+
+    local result=0
+    "$func" "$@" || result=$?
+
+    release_lock
+    return $result
+}
+
+# H-6: Default timeout for Claude invocations (1 hour)
+CLAUDE_TIMEOUT="${CLAUDE_TIMEOUT:-3600}"
+
+# Build claude command args for a given phase
+# Usage: get_claude_args <phase_number>
+# Sets CLAUDE_ARGS array with appropriate permission flags
+get_claude_args() {
+    local phase="$1"
+    local tools_var="PHASE_${phase}_TOOLS"
+    local allowed_tools="${!tools_var:-Read,Write,Edit,Glob,Grep,Bash}"
+
+    if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
+        CLAUDE_ARGS=(--dangerously-skip-permissions)
+    else
+        CLAUDE_ARGS=(--allowedTools "$allowed_tools")
+    fi
+}
+
+# Run claude with appropriate permissions
+# Usage: run_claude <phase_number> <prompt_content>
+run_claude() {
+    local phase="$1"
+    local prompt="$2"
+    get_claude_args "$phase"
+    claude "${CLAUDE_ARGS[@]}" -p "$prompt"
+}
+
+# Run claude with timeout and capture output
+# Usage: run_claude_capture <phase_number> <prompt_content>
+# Sets CLAUDE_OUTPUT variable and prints to stdout
+run_claude_capture() {
+    local phase="$1"
+    local prompt="$2"
+    local exit_code=0
+
+    get_claude_args "$phase"
+    CLAUDE_OUTPUT=$(timeout --signal=TERM "$CLAUDE_TIMEOUT" claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
+
+    if [[ $exit_code -eq 124 ]]; then
+        log_error "Claude timed out after ${CLAUDE_TIMEOUT}s in Phase $phase"
+        log_error "Increase timeout with: export CLAUDE_TIMEOUT=7200"
+        return 1
+    fi
+
+    echo "$CLAUDE_OUTPUT"
+}
+
+# Confirm dangerous operation
+# MEDIUM FIX: Check if stdin is a terminal to prevent piped "yes" bypass
+confirm_skip_permissions() {
+    log_warn "⚠️  WARNING: --skip-permissions bypasses all permission checks!"
+    log_warn "This allows Claude to:"
+    log_warn "  - Execute ANY shell command without confirmation"
+    log_warn "  - Modify ANY file on your system"
+    log_warn "  - Make network requests without approval"
+    log_warn ""
+
+    # Security check: require interactive terminal for confirmation
+    # This prevents bypass via: yes | ./ralph-advanced.sh --skip-permissions
+    if [[ ! -t 0 ]]; then
+        log_error "Cannot confirm --skip-permissions: stdin is not a terminal"
+        log_error "For non-interactive use, consider using --allowedTools (default mode) instead"
+        exit 1
+    fi
+
+    echo -n -e "${YELLOW}Are you sure you want to proceed? [y/N]: ${NC}"
+    read -r response
+    case "$response" in
+        [yY][eE][sS]|[yY])
+            log_info "Permission bypass confirmed by user."
+            return 0
+            ;;
+        *)
+            log_error "Aborted by user."
+            exit 1
+            ;;
+    esac
 }
 
 show_help() {
@@ -119,13 +473,31 @@ Ralph Advanced - Workflow Orchestrator
 Usage: $(basename "$0") [OPTIONS] <input-file>
 
 Options:
-  --max-iterations N     Maximum iterations per phase (default: 50)
-  --max-review-cycles N  Maximum code review cycles (default: 5)
-  --max-qa-cycles N      Maximum QA cycles (default: 3)
-  --skip-simplify        Skip Phase 3 (Code Simplifier)
-  --skip-qa              Skip Phase 5 (QA Assessment)
-  --resume               Resume from last saved state
-  -h, --help             Show this help message
+  --max-iterations N       Maximum iterations per phase (default: 50)
+  --max-review-cycles N    Maximum code review cycles (default: 5)
+  --max-qa-cycles N        Maximum QA cycles (default: 3)
+  --max-total-iterations N Maximum total iterations across all remediation cycles (default: 20)
+  --skip-simplify          Skip Phase 3 (Code Simplifier)
+  --skip-qa                Skip Phase 5 (QA Assessment)
+  --skip-permissions       ⚠️  DANGEROUS: Bypass all permission checks (requires confirmation)
+  --resume                 Resume from last saved state
+  -h, --help               Show this help message
+
+Security:
+  By default, Ralph Advanced uses --allowedTools to restrict Claude to phase-specific
+  tools. This ensures Claude can only use the minimum tools needed for each phase.
+
+  The --skip-permissions flag bypasses ALL permission checks. Only use this if:
+  - You understand the security implications
+  - You trust the input file completely
+  - You're running in an isolated environment
+
+  Phase tools (when --skip-permissions is NOT used):
+  - Phase 1 (PRD):       Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
+  - Phase 2 (Implement): Read, Write, Edit, Glob, Grep, Bash, Task
+  - Phase 3 (Simplify):  Read, Write, Edit, Glob, Grep, Bash
+  - Phase 4 (Review):    Read, Write, Edit, Glob, Grep, Bash, Task
+  - Phase 5 (QA):        Read, Write, Edit, Glob, Grep, Bash, WebFetch
 
 Phases:
   1. PRD         - Convert input to prd.json via interactive questions
@@ -141,10 +513,26 @@ Resume:
   - Continues from where it left off (or retries failed phases)
   - Restores configuration (skip flags, max cycles) from saved state
 
+State Files:
+  State file location: \$PLUGIN_DIR/state/orchestration.json
+  Where \$PLUGIN_DIR is the directory containing ralph-advanced.sh
+
+  Override state directory with RALPH_STATE_DIR environment variable:
+    export RALPH_STATE_DIR=/path/to/custom/state
+    $(basename "\$0") feature.md
+
+  State directory contents:
+    orchestration.json    - Workflow state (phases, cycles, timestamps)
+    prd.json              - Active PRD (original or remediation)
+    original-prd.json     - Backup of original PRD (created on first remediation)
+    remediation-prd.json  - Generated remediation PRD from code review
+    qa-remediation-prd.json - Generated remediation PRD from QA
+
 Example:
   $(basename "$0") feature-idea.md
   $(basename "$0") --skip-simplify --max-review-cycles 3 feature.md
   $(basename "$0") --resume
+  $(basename "$0") --skip-permissions feature.md  # ⚠️  Requires confirmation
 
 EOF
 }
@@ -219,13 +607,15 @@ check_prerequisites() {
 # State Management
 #------------------------------------------------------------------------------
 
-init_state() {
+# Internal init_state implementation (called with lock held)
+_init_state_impl() {
     local input_file="$1"
     local timestamp
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
     # Use Python for safe JSON construction to prevent injection
-    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$SKIP_SIMPLIFY" "$SKIP_QA" << 'PYEOF'
+    # H-8 FIX: Add schema_version for forward compatibility
+    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" << 'PYEOF'
 import json
 import sys
 
@@ -234,10 +624,13 @@ input_file = sys.argv[2]
 timestamp = sys.argv[3]
 max_review_cycles = int(sys.argv[4])
 max_qa_cycles = int(sys.argv[5])
-skip_simplify = sys.argv[6].lower() == "true"
-skip_qa = sys.argv[7].lower() == "true"
+max_total_iterations = int(sys.argv[6])
+skip_simplify = sys.argv[7].lower() == "true"
+skip_qa = sys.argv[8].lower() == "true"
+schema_version = sys.argv[9]
 
 state = {
+    "schema_version": schema_version,
     "input_file": input_file,
     "current_phase": "prd",
     "phase_status": {
@@ -249,8 +642,10 @@ state = {
     },
     "review_cycle": 0,
     "qa_cycle": 0,
+    "total_iterations": 0,
     "max_review_cycles": max_review_cycles,
     "max_qa_cycles": max_qa_cycles,
+    "max_total_iterations": max_total_iterations,
     "skip_simplify": skip_simplify,
     "skip_qa": skip_qa,
     "feature_branch": None,
@@ -266,7 +661,12 @@ PYEOF
     log_info "Initialized state file: $STATE_FILE"
 }
 
-load_state() {
+init_state() {
+    with_state_lock _init_state_impl "$@"
+}
+
+# Internal load_state implementation (called with lock held)
+_load_state_impl() {
     if [[ ! -f "$STATE_FILE" ]]; then
         log_error "No state file found. Cannot resume."
         log_error "Start a new run without --resume flag."
@@ -308,6 +708,25 @@ try:
         print(f"INVALID:Invalid current_phase: {state.get('current_phase')}")
         sys.exit(0)
 
+    # MEDIUM FIX: Validate schema_version for forward compatibility
+    # Warn if schema_version is missing (older state files) or newer than expected
+    schema_version = state.get('schema_version')
+    if schema_version is None:
+        # Old state file without version - emit warning but continue
+        print("WARNING:State file has no schema_version (pre-1.0 format)")
+        sys.exit(0)
+
+    # Check for major version incompatibility (e.g., 2.0 vs 1.0)
+    try:
+        current_major = int(schema_version.split('.')[0])
+        expected_major = 1  # Current expected major version
+        if current_major > expected_major:
+            print(f"INVALID:State schema version {schema_version} is newer than supported (1.x)")
+            sys.exit(0)
+    except (ValueError, IndexError):
+        print(f"WARNING:Invalid schema_version format: {schema_version}")
+        sys.exit(0)
+
     print("VALID")
 except json.JSONDecodeError as e:
     print(f"INVALID:JSON parse error: {e}")
@@ -316,27 +735,51 @@ except Exception as e:
 PYEOF
 )
 
-    if [[ "$validation_result" != "VALID" ]]; then
+    # Handle validation result: VALID (ok), WARNING:* (log but continue), INVALID:* (fail)
+    if [[ "$validation_result" == "VALID" ]]; then
+        : # Valid state, continue
+    elif [[ "$validation_result" == WARNING:* ]]; then
+        # Warning is non-fatal - log it and continue with the state
+        local warning_msg="${validation_result#WARNING:}"
+        log_warn "State file warning: $warning_msg"
+        log_warn "Continuing with existing state (may need migration later)"
+    else
+        # Invalid state - must backup and fail
         local error_msg="${validation_result#INVALID:}"
         log_warn "State file is corrupted: $error_msg"
-        log_warn "Backing up corrupted state to: $STATE_FILE.corrupted"
-        cp "$STATE_FILE" "$STATE_FILE.corrupted"
+
+        # H-9 FIX: Use timestamped backups to preserve history of corruption events
+        # Previous approach: $STATE_FILE.corrupted (overwritten on each corruption)
+        # New approach: $STATE_FILE.corrupted.{timestamp} (preserves all backups)
+        local backup_timestamp
+        backup_timestamp=$(date +%Y%m%d_%H%M%S)
+        local backup_file="$STATE_FILE.corrupted.$backup_timestamp"
+        log_warn "Backing up corrupted state to: $backup_file"
+        cp "$STATE_FILE" "$backup_file"
+
         rm -f "$STATE_FILE"
         log_error "State has been reset. Please restart without --resume flag."
+        log_info "Corrupted state backup: $backup_file"
         exit 1
     fi
 
-    # Restore configuration from state
-    SKIP_SIMPLIFY=$(get_state "skip_simplify" 2>/dev/null || echo "false")
-    SKIP_QA=$(get_state "skip_qa" 2>/dev/null || echo "false")
-    MAX_REVIEW_CYCLES=$(get_state "max_review_cycles" 2>/dev/null || echo "5")
-    MAX_QA_CYCLES=$(get_state "max_qa_cycles" 2>/dev/null || echo "3")
-    INPUT_FILE=$(get_state "input_file")
+    # Restore configuration from state (use internal get to avoid nested locking)
+    SKIP_SIMPLIFY=$(_get_state_impl "skip_simplify" 2>/dev/null || echo "false")
+    SKIP_QA=$(_get_state_impl "skip_qa" 2>/dev/null || echo "false")
+    MAX_REVIEW_CYCLES=$(_get_state_impl "max_review_cycles" 2>/dev/null || echo "5")
+    MAX_QA_CYCLES=$(_get_state_impl "max_qa_cycles" 2>/dev/null || echo "3")
+    MAX_TOTAL_ITERATIONS=$(_get_state_impl "max_total_iterations" 2>/dev/null || echo "20")
+    INPUT_FILE=$(_get_state_impl "input_file")
 
     log_info "Loaded state from: $STATE_FILE"
     log_info "  Input file: $INPUT_FILE"
-    log_info "  Current phase: $(get_state 'current_phase')"
-    log_info "  Review cycle: $(get_state 'review_cycle')"
+    log_info "  Current phase: $(_get_state_impl 'current_phase')"
+    log_info "  Review cycle: $(_get_state_impl 'review_cycle')"
+    log_info "  Total iterations: $(_get_state_impl 'total_iterations' 2>/dev/null || echo '0')"
+}
+
+load_state() {
+    with_state_lock _load_state_impl
 }
 
 determine_resume_point() {
@@ -348,6 +791,26 @@ determine_resume_point() {
         log_success "Orchestration already completed."
         log_info "To start a new run, delete $STATE_FILE and run without --resume."
         exit 0
+    fi
+
+    # MEDIUM FIX: Validate total_iterations on resume to prevent immediate exit at boundary
+    # If total_iterations is already at or past max, warn and fail early before entering loop
+    local total_iterations max_total
+    total_iterations=$(get_state "total_iterations" 2>/dev/null || echo "0")
+    max_total=$(get_state "max_total_iterations" 2>/dev/null || echo "$MAX_TOTAL_ITERATIONS")
+
+    if [[ $total_iterations -ge $max_total ]]; then
+        log_error "Cannot resume: total_iterations ($total_iterations) already at or exceeds max ($max_total)"
+        log_error "Options:"
+        log_error "  1. Increase limit: edit state file and set max_total_iterations higher"
+        log_error "  2. Start fresh: delete $STATE_FILE and run without --resume"
+        exit 1
+    fi
+
+    # Warn if close to limit
+    local remaining=$((max_total - total_iterations))
+    if [[ $remaining -le 2 ]]; then
+        log_warn "Only $remaining iteration(s) remaining before hitting max ($max_total)"
     fi
 
     local phase_status
@@ -388,15 +851,21 @@ determine_resume_point() {
     esac
 }
 
-update_state() {
+# Internal update_state implementation (called with lock held)
+_update_state_impl() {
     local key="$1"
     local value="$2"
     local timestamp
     timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-    # Use atomic write pattern: write to temp file, then mv
+    # H-2 FIX: Use atomic write pattern with temp file in SAME directory as target
+    # This ensures mv is a true atomic rename (same filesystem requirement)
+    # Creating temp in TMPDIR would fail atomicity if TMPDIR is a different mount
     local temp_file
-    temp_file=$(mktemp)
+    temp_file=$(mktemp "${STATE_DIR}/orchestration.tmp.XXXXXXXXXX") || {
+        log_error "Failed to create temp file for state update"
+        return 1
+    }
 
     python3 - "$STATE_FILE" "$key" "$value" "$timestamp" "$temp_file" << 'PYEOF'
 import json
@@ -434,7 +903,12 @@ PYEOF
     mv "$temp_file" "$STATE_FILE"
 }
 
-get_state() {
+update_state() {
+    with_state_lock _update_state_impl "$@"
+}
+
+# Internal get_state implementation (called with lock held or for internal use)
+_get_state_impl() {
     local key="$1"
     python3 - "$STATE_FILE" "$key" << 'PYEOF'
 import json
@@ -455,47 +929,23 @@ print(value)
 PYEOF
 }
 
+get_state() {
+    with_state_lock _get_state_impl "$@"
+}
+
 #------------------------------------------------------------------------------
 # Phase Execution
+#
+# Return codes for phase functions:
+#   0 = Phase completed successfully
+#   1 = Phase failed (error condition)
+#   2 = Phase requires remediation (loop back to Phase 2)
+#
+# Exit code capture patterns:
+#   CORRECT: cmd || exit_code=$?       - captures non-zero exit codes
+#   CORRECT: cmd; exit_code=$?         - captures any exit code immediately
+#   WRONG:   if ! cmd; then exit_code=$?  - $? is always 0 in 'then' block
 #------------------------------------------------------------------------------
-
-run_phase() {
-    local phase="$1"
-    local prompt_file="$PROMPTS_DIR/phase${phase}-${PHASES[$((phase-1))]}.md"
-
-    log_info "Starting Phase $phase: ${PHASES[$((phase-1))]}"
-
-    # Update state
-    update_state "current_phase" "\"${PHASES[$((phase-1))]}\""
-    update_state "phase_status.${PHASES[$((phase-1))]}" "\"running\""
-
-    # Check if prompt file exists
-    if [[ ! -f "$prompt_file" ]]; then
-        # For phases without prompts yet, use a placeholder
-        log_warn "Prompt file not found: $prompt_file"
-        prompt_file=""
-    fi
-
-    # Run Claude session for this phase
-    local exit_code=0
-    if [[ -n "$prompt_file" ]]; then
-        if ! claude --dangerously-skip-permissions -p "$(cat "$prompt_file")" 2>&1; then
-            exit_code=$?
-        fi
-    else
-        log_warn "Skipping phase $phase - no prompt file available"
-    fi
-
-    if [[ $exit_code -eq 0 ]]; then
-        update_state "phase_status.${PHASES[$((phase-1))]}" "\"completed\""
-        log_success "Phase $phase completed successfully."
-    else
-        update_state "phase_status.${PHASES[$((phase-1))]}" "\"failed\""
-        update_state "error" "\"Phase $phase failed with exit code $exit_code\""
-        log_error "Phase $phase failed with exit code $exit_code"
-        return $exit_code
-    fi
-}
 
 run_phase_1_prd() {
     log_info "=== Phase 1: PRD Generation ==="
@@ -509,9 +959,11 @@ run_phase_1_prd() {
     local prompt_file="$PROMPTS_DIR/phase1-prd.md"
 
     if [[ -f "$prompt_file" ]]; then
-        if claude --dangerously-skip-permissions -p "$(cat "$prompt_file")
+        local full_prompt
+        full_prompt="$(cat "$prompt_file")
 
-Input file: $input_file"; then
+Input file: $input_file"
+        if run_claude 1 "$full_prompt"; then
             update_state "phase_status.prd" '"completed"'
             log_success "Phase 1 (PRD) completed."
         else
@@ -535,7 +987,36 @@ run_phase_2_implement() {
     local ralph_script="$SCRIPT_DIR/ralph-simple/ralph.sh"
 
     if [[ -f "$ralph_script" ]]; then
-        if bash "$ralph_script" --max-iterations "$MAX_ITERATIONS"; then
+        # Pass skip-permissions flag to ralph-simple via environment variable
+        local -a ralph_args=("--max-iterations" "$MAX_ITERATIONS")
+        local token_file=""
+        if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
+            export RALPH_SKIP_PERMISSIONS="true"
+            export RALPH_ORCHESTRATOR_PID="$$"
+            # H-1 FIX: Create cryptographic token file that only orchestrator can create
+            # This prevents bypass via environment variable spoofing
+            token_file=$(create_secure_temp_file)
+            local token
+            token=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 32)
+            echo "$token" > "$token_file"
+            chmod 600 "$token_file"
+            export RALPH_AUTH_TOKEN_FILE="$token_file"
+            export RALPH_AUTH_TOKEN="$token"
+        else
+            export RALPH_SKIP_PERMISSIONS="false"
+        fi
+        local ralph_result=0
+        if bash "$ralph_script" "${ralph_args[@]}"; then
+            ralph_result=0
+        else
+            ralph_result=$?
+        fi
+        # Clean up token file if created
+        if [[ -n "$token_file" && -f "$token_file" ]]; then
+            rm -f "$token_file"
+        fi
+        unset RALPH_AUTH_TOKEN_FILE RALPH_AUTH_TOKEN
+        if [[ $ralph_result -eq 0 ]]; then
             update_state "phase_status.implement" '"completed"'
             log_success "Phase 2 (Implementation) completed."
         else
@@ -545,20 +1026,61 @@ run_phase_2_implement() {
         fi
     else
         log_warn "Ralph Simple script not found: $ralph_script"
+        log_info "Falling back to prompt-based implementation..."
+
         # Fall back to prompt-based implementation
         local prompt_file="$PROMPTS_DIR/phase2-implement.md"
+        local prompt_content=""
+
         if [[ -f "$prompt_file" ]]; then
-            if claude --dangerously-skip-permissions -p "$(cat "$prompt_file")"; then
-                update_state "phase_status.implement" '"completed"'
-                log_success "Phase 2 (Implementation) completed."
-            else
-                update_state "phase_status.implement" '"failed"'
-                log_error "Phase 2 (Implementation) failed."
-                return 1
-            fi
+            log_info "Using prompt file: $prompt_file"
+            prompt_content=$(cat "$prompt_file")
         else
-            update_state "phase_status.implement" '"skipped"'
-            log_warn "Phase 2 skipped - no implementation script found."
+            # Explicit warning about missing prompt file
+            log_warn "Phase 2 prompt file not found: $prompt_file"
+            log_info "Using inline default prompt as fallback..."
+
+            # Inline default prompt for Phase 2 implementation
+            # This ensures the workflow doesn't silently skip implementation
+            prompt_content="# Phase 2: Implementation (Inline Fallback)
+
+You are executing Phase 2 of the Ralph Advanced workflow.
+
+## Your Task
+
+1. Read the PRD at \`state/prd.json\`
+2. Read progress at \`state/progress.txt\` (check Codebase Patterns first)
+3. Verify you're on the correct branch from PRD \`branchName\`
+4. Find the highest priority user story where \`passes: false\`
+5. Implement that single user story
+6. Run quality checks (typecheck, lint, test)
+7. Commit: \`git commit -m 'feat: [Story ID] - Story Title'\`
+8. Update PRD: set \`passes: true\` for completed story
+9. Append progress to \`state/progress.txt\`
+10. Repeat until ALL stories have \`passes: true\`
+
+## Important
+
+- Work on ONE story at a time
+- Run quality checks before committing
+- Keep changes focused and minimal
+- Follow existing code patterns
+
+## Stop Condition
+
+When ALL stories have \`passes: true\`, output:
+\`\`\`
+<promise>COMPLETE</promise>
+\`\`\`"
+        fi
+
+        if run_claude 2 "$prompt_content"; then
+            update_state "phase_status.implement" '"completed"'
+            log_success "Phase 2 (Implementation) completed."
+        else
+            update_state "phase_status.implement" '"failed"'
+            log_error "Phase 2 (Implementation) failed."
+            return 1
         fi
     fi
 }
@@ -578,7 +1100,7 @@ run_phase_3_simplify() {
     local prompt_file="$PROMPTS_DIR/phase3-simplify.md"
 
     if [[ -f "$prompt_file" ]]; then
-        if claude --dangerously-skip-permissions -p "$(cat "$prompt_file")"; then
+        if run_claude 3 "$(cat "$prompt_file")"; then
             update_state "phase_status.simplify" '"completed"'
             log_success "Phase 3 (Simplify) completed."
         else
@@ -606,18 +1128,40 @@ run_phase_4_review() {
     local max_cycles
     max_cycles=$(get_state "max_review_cycles")
 
+    # Export cycle information as environment variables for Claude subprocess
+    # These are scoped: exported before run_claude_capture, unset after completion
+    # to prevent leakage to other processes or the parent shell
+    export RALPH_REVIEW_CYCLE="$review_cycle"
+    export RALPH_MAX_REVIEW_CYCLES="$max_cycles"
+
     log_info "Review cycle $review_cycle of $max_cycles"
 
     local prompt_file="$PROMPTS_DIR/phase4-review.md"
 
     if [[ -f "$prompt_file" ]]; then
         local review_output
-        review_output=$(claude --dangerously-skip-permissions -p "$(cat "$prompt_file")" 2>&1) || true
+        run_claude_capture 4 "$(cat "$prompt_file")"
+        review_output="$CLAUDE_OUTPUT"
 
-        echo "$review_output"
+        # Unset exported variables to prevent leakage to other processes
+        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES
 
-        # Check if remediation is needed (CRITICAL/HIGH/MEDIUM findings)
-        if echo "$review_output" | grep -qE "(CRITICAL|HIGH|MEDIUM)"; then
+        # Check if remediation is needed (blocking findings)
+        # Use precise pattern matching to avoid false positives from words like:
+        # - "this is a CRITICAL feature" (not a finding)
+        # - "HIGH performance mode" (not a finding)
+        # - "MEDIUM sized text" (not a finding)
+        #
+        # Expected patterns from Phase 4 parseable output block:
+        # - BLOCKING=true                    -> blocking issues found
+        # - CRITICAL_COUNT=[1-9]            -> one or more critical issues
+        # - HIGH_COUNT=[1-9]                -> one or more high issues
+        # - REVIEW_REMEDIATION_NEEDED=true  -> explicit remediation signal
+        #
+        # Note: MEDIUM_COUNT is intentionally NOT included - only CRITICAL and HIGH are blocking.
+        # We use word boundaries via grep -w where possible, and explicit patterns
+        # for the structured output fields to ensure only parseable output triggers remediation.
+        if echo "$review_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
             if [[ $review_cycle -ge $max_cycles ]]; then
                 log_warn "Max review cycles ($max_cycles) reached. Proceeding with warnings."
                 update_state "phase_status.review" '"completed_with_warnings"'
@@ -633,6 +1177,8 @@ run_phase_4_review() {
             log_success "Phase 4 (Review) completed - no significant issues found."
         fi
     else
+        # Unset exported variables even when skipped
+        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES
         log_warn "Phase 4 prompt not found: $prompt_file"
         update_state "phase_status.review" '"skipped"'
     fi
@@ -650,24 +1196,51 @@ run_phase_5_qa() {
     update_state "current_phase" '"qa"'
     update_state "phase_status.qa" '"running"'
 
+    # Increment QA cycle counter (matching pattern from run_phase_4_review)
+    local qa_cycle
+    qa_cycle=$(get_state "qa_cycle")
+    qa_cycle=$((qa_cycle + 1))
+    update_state "qa_cycle" "$qa_cycle"
+
+    local max_cycles
+    max_cycles=$(get_state "max_qa_cycles")
+
+    # Export cycle information as environment variables for Claude subprocess
+    # These are scoped: exported before run_claude_capture, unset after completion
+    # to prevent leakage to other processes or the parent shell
+    export RALPH_QA_CYCLE="$qa_cycle"
+    export RALPH_MAX_QA_CYCLES="$max_cycles"
+
+    log_info "QA cycle $qa_cycle of $max_cycles"
+
     local prompt_file="$PROMPTS_DIR/phase5-qa.md"
 
     if [[ -f "$prompt_file" ]]; then
         local qa_output
-        qa_output=$(claude --dangerously-skip-permissions -p "$(cat "$prompt_file")" 2>&1) || true
+        run_claude_capture 5 "$(cat "$prompt_file")"
+        qa_output="$CLAUDE_OUTPUT"
 
-        echo "$qa_output"
+        # Unset exported variables to prevent leakage to other processes
+        unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
 
         # Check if QA findings need remediation
-        if echo "$qa_output" | grep -qE "(QA_FAIL|NEEDS_FIX)"; then
-            log_info "QA issues found. Looping back to Phase 2 for fixes."
-            update_state "phase_status.qa" '"needs_remediation"'
-            return 2  # Special return code for remediation loop
+        # Phase 5 outputs QA_STATUS=FAILED or QA_REMEDIATION_NEEDED=true when issues found
+        if echo "$qa_output" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
+            if [[ $qa_cycle -ge $max_cycles ]]; then
+                log_warn "Max QA cycles ($max_cycles) reached. Proceeding with warnings."
+                update_state "phase_status.qa" '"completed_with_warnings"'
+            else
+                log_info "QA issues found. Looping back to Phase 2 for fixes."
+                update_state "phase_status.qa" '"needs_remediation"'
+                return 2  # Special return code for remediation loop
+            fi
         else
             update_state "phase_status.qa" '"completed"'
             log_success "Phase 5 (QA) completed - all checks passed."
         fi
     else
+        # Unset exported variables even when skipped
+        unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
         log_warn "Phase 5 prompt not found: $prompt_file"
         update_state "phase_status.qa" '"skipped"'
     fi
@@ -685,6 +1258,7 @@ run_orchestration() {
     log_info "Max iterations: $MAX_ITERATIONS"
     log_info "Max review cycles: $MAX_REVIEW_CYCLES"
     log_info "Max QA cycles: $MAX_QA_CYCLES"
+    log_info "Max total iterations: $MAX_TOTAL_ITERATIONS"
     log_info "Skip simplify: $SKIP_SIMPLIFY"
     log_info "Skip QA: $SKIP_QA"
 
@@ -710,6 +1284,84 @@ run_orchestration() {
     fi
 
     while [[ "$continue_loop" == "true" ]]; do
+        # Track total iterations across all remediation cycles
+        local total_iterations
+        total_iterations=$(get_state "total_iterations" 2>/dev/null || echo "0")
+        total_iterations=$((total_iterations + 1))
+        update_state "total_iterations" "$total_iterations"
+
+        local max_total
+        max_total=$(get_state "max_total_iterations" 2>/dev/null || echo "$MAX_TOTAL_ITERATIONS")
+
+        log_info "Iteration $total_iterations of $max_total"
+
+        # Check if max total iterations reached
+        if [[ $total_iterations -ge $max_total ]]; then
+            log_error "Maximum total iterations ($max_total) reached."
+            log_error "The workflow has gone through too many remediation cycles."
+            log_error "This may indicate:"
+            log_error "  - Persistent issues that cannot be automatically fixed"
+            log_error "  - A complex codebase requiring manual intervention"
+            log_error "  - Review or QA criteria that are too strict"
+            log_error ""
+            log_error "Options:"
+            log_error "  1. Review the issues manually and fix them"
+            log_error "  2. Increase the limit: --max-total-iterations N"
+            log_error "  3. Skip problematic phases: --skip-qa or adjust --max-review-cycles"
+            update_state "error" "\"Maximum total iterations ($max_total) reached\""
+            return 1
+        fi
+
+        # H-3 FIX: Validate remediation PRD exists AND has valid content before Phase 2 re-entry
+        # Previously only checked file existence, which could miss corrupted or incomplete PRDs
+        if [[ $total_iterations -gt 1 ]]; then
+            local prd_file=""
+            if [[ -f "$STATE_DIR/remediation-prd.json" ]]; then
+                prd_file="$STATE_DIR/remediation-prd.json"
+            elif [[ -f "$STATE_DIR/prd.json" ]]; then
+                prd_file="$STATE_DIR/prd.json"
+            fi
+
+            if [[ -z "$prd_file" ]]; then
+                log_error "Remediation PRD not found after Phase 4/5 indicated remediation needed"
+                log_error "Expected: $STATE_DIR/remediation-prd.json or $STATE_DIR/prd.json"
+                return 1
+            fi
+
+            # Validate PRD content: must be valid JSON with user_stories array
+            local prd_validation
+            prd_validation=$(python3 - "$prd_file" << 'PYEOF'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], 'r') as f:
+        prd = json.load(f)
+
+    # Check for user_stories or stories array (common PRD formats)
+    if 'user_stories' in prd and isinstance(prd['user_stories'], list) and len(prd['user_stories']) > 0:
+        print("VALID")
+    elif 'stories' in prd and isinstance(prd['stories'], list) and len(prd['stories']) > 0:
+        print("VALID")
+    elif 'tasks' in prd and isinstance(prd['tasks'], list) and len(prd['tasks']) > 0:
+        print("VALID")
+    else:
+        print("INVALID:No user_stories, stories, or tasks array found in PRD")
+except json.JSONDecodeError as e:
+    print(f"INVALID:JSON parse error: {e}")
+except Exception as e:
+    print(f"INVALID:Error reading PRD: {e}")
+PYEOF
+)
+            if [[ "$prd_validation" != "VALID" ]]; then
+                local prd_error="${prd_validation#INVALID:}"
+                log_error "Remediation PRD is invalid: $prd_error"
+                log_error "File: $prd_file"
+                log_error "Phase 4/5 may have failed to create a valid remediation PRD"
+                return 1
+            fi
+        fi
+
         # Phase 2: Implementation (if resuming at or before implement)
         if [[ $loop_start_phase -le 1 ]]; then
             run_phase_2_implement || return 1
@@ -779,15 +1431,43 @@ parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
             --max-iterations)
+                # H-8 FIX: Check if argument is provided before validating
+                # M-1 FIX: Reject zero - must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-iterations requires a positive integer (>0)"
+                    exit 1
+                fi
                 MAX_ITERATIONS="$2"
                 shift 2
                 ;;
             --max-review-cycles)
+                # H-8 FIX: Check if argument is provided before validating
+                # M-1 FIX: Reject zero - must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-review-cycles requires a positive integer (>0)"
+                    exit 1
+                fi
                 MAX_REVIEW_CYCLES="$2"
                 shift 2
                 ;;
             --max-qa-cycles)
+                # H-8 FIX: Check if argument is provided before validating
+                # M-1 FIX: Reject zero - must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-qa-cycles requires a positive integer (>0)"
+                    exit 1
+                fi
                 MAX_QA_CYCLES="$2"
+                shift 2
+                ;;
+            --max-total-iterations)
+                # H-8 FIX: Check if argument is provided before validating
+                # M-1 FIX: Reject zero - must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-total-iterations requires a positive integer (>0)"
+                    exit 1
+                fi
+                MAX_TOTAL_ITERATIONS="$2"
                 shift 2
                 ;;
             --skip-simplify)
@@ -796,6 +1476,10 @@ parse_args() {
                 ;;
             --skip-qa)
                 SKIP_QA=true
+                shift
+                ;;
+            --skip-permissions)
+                SKIP_PERMISSIONS=true
                 shift
                 ;;
             --resume)
@@ -826,6 +1510,10 @@ parse_args() {
 main() {
     parse_args "$@"
 
+    # Clean up orphaned temp files from previous runs (e.g., after SIGKILL)
+    # This runs before creating new temp files to prevent disk space accumulation
+    cleanup_orphaned_temp_files
+
     # Validate input
     if [[ "$RESUME" == "false" && -z "$INPUT_FILE" ]]; then
         log_error "No input file specified."
@@ -836,6 +1524,18 @@ main() {
     if [[ "$RESUME" == "false" && ! -f "$INPUT_FILE" ]]; then
         log_error "Input file not found: $INPUT_FILE"
         exit 1
+    fi
+
+    # Check if another instance is already running
+    if check_instance_running; then
+        log_error "Another Ralph Advanced instance is already running."
+        log_error "Wait for it to complete or remove: $LOCK_FILE"
+        exit 1
+    fi
+
+    # Confirm dangerous permission bypass if requested
+    if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
+        confirm_skip_permissions
     fi
 
     # Check prerequisites
