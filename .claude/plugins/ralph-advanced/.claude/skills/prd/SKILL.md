@@ -12,7 +12,7 @@ Create detailed Product Requirements Documents that are clear, actionable, and s
 ## The Job
 
 1. Receive a feature description from the user
-2. Ask 3-5 essential clarifying questions (with lettered options)
+2. Ask as many clarifying questions as needed until requirements are fully understood (no artificial limit)
 3. Generate a structured PRD based on answers
 4. Save to `/tasks/prd-[feature-name].md`
 
@@ -22,7 +22,7 @@ Create detailed Product Requirements Documents that are clear, actionable, and s
 
 ## Step 1: Clarifying Questions
 
-Ask only critical questions where the initial prompt is ambiguous. Focus on:
+Ask questions until you have enough information to write specific, verifiable acceptance criteria. There is no limit on the number of questions - ask as many as needed. Focus on:
 
 - **Problem/Goal:** What problem does this solve?
 - **Core Functionality:** What are the key actions?

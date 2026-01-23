@@ -735,6 +735,104 @@ test_phase_prompts() {
 }
 
 #------------------------------------------------------------------------------
+# Test: PRD Verification (Phase 1 completion validation)
+#------------------------------------------------------------------------------
+
+test_prd_verification() {
+    echo ""
+    echo "========================================"
+    echo "Test Suite: PRD Verification"
+    echo "========================================"
+
+    setup_test_env
+
+    local script="$PLUGIN_DIR/ralph-advanced.sh"
+
+    # Test 1: run_phase_1_prd checks for state/prd.json existence
+    log_test "Testing Phase 1 verifies state/prd.json exists..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -q 'if \[\[ -f "state/prd.json" \]\]' "$script"; then
+        log_pass "Phase 1 checks for state/prd.json existence"
+    else
+        log_fail "Phase 1 should check if state/prd.json exists before marking complete"
+    fi
+
+    # Test 2: run_phase_1_prd validates JSON syntax
+    log_test "Testing Phase 1 validates JSON syntax..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -qE 'python3 -c.*json\.load.*state/prd\.json' "$script"; then
+        log_pass "Phase 1 validates state/prd.json JSON syntax"
+    else
+        log_fail "Phase 1 should validate state/prd.json JSON syntax with python3"
+    fi
+
+    # Test 3: Phase 1 fails with clear error when PRD not created
+    log_test "Testing Phase 1 fails with clear error when PRD missing..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -qE 'state/prd\.json was not created' "$script"; then
+        log_pass "Phase 1 has clear error message when PRD missing"
+    else
+        log_fail "Phase 1 should have clear error message when state/prd.json not created"
+    fi
+
+    # Test 4: Phase 1 fails with clear error when JSON invalid
+    log_test "Testing Phase 1 fails with clear error when JSON invalid..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -qE 'not valid JSON' "$script"; then
+        log_pass "Phase 1 has clear error message when JSON invalid"
+    else
+        log_fail "Phase 1 should have clear error message when state/prd.json is not valid JSON"
+    fi
+
+    # Test 5: Phase 1 sets status to 'failed' when PRD missing
+    log_test "Testing Phase 1 sets failed status when PRD missing..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    # Check that the failure case updates phase_status.prd to failed
+    if grep -B 5 'state/prd.json was not created' "$script" | grep -q 'phase_status.prd.*failed'; then
+        log_pass "Phase 1 sets status to failed when PRD missing"
+    else
+        log_fail "Phase 1 should set phase_status.prd to failed when PRD missing"
+    fi
+
+    # Test 6: Phase 1 suggests re-running after clarifying questions
+    log_test "Testing Phase 1 suggests re-running after questions..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -qE 'clarifying questions.*[Rr]e-run' "$script"; then
+        log_pass "Phase 1 suggests re-running after clarifying questions"
+    else
+        log_fail "Phase 1 should suggest re-running to continue conversation after clarifying questions"
+    fi
+
+    # Test 7: Verify the verification happens AFTER run_claude succeeds (order check)
+    log_test "Testing PRD verification happens after Claude run..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    # Get line numbers to verify order
+    local run_claude_line=$(grep -n 'if run_claude 1' "$script" | head -1 | cut -d: -f1)
+    local prd_check_line=$(grep -n 'if \[\[ -f "state/prd.json" \]\]' "$script" | head -1 | cut -d: -f1)
+    if [[ -n "$run_claude_line" && -n "$prd_check_line" ]]; then
+        if [[ $run_claude_line -lt $prd_check_line ]]; then
+            log_pass "PRD verification happens after run_claude (line $run_claude_line < $prd_check_line)"
+        else
+            log_fail "PRD verification should happen after run_claude"
+        fi
+    else
+        log_fail "Could not find run_claude or PRD verification lines"
+    fi
+
+    # Test 8: Test that valid PRD allows Phase 1 to complete
+    log_test "Testing valid PRD marks Phase 1 complete..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    # Check that after JSON validation, status is set to completed
+    if grep -A 3 'python3 -c.*json\.load.*state/prd\.json' "$script" | grep -q 'phase_status.prd.*completed'; then
+        log_pass "Valid PRD marks Phase 1 as completed"
+    else
+        log_fail "Valid PRD should mark Phase 1 as completed"
+    fi
+
+    cleanup_test_env
+}
+
+#------------------------------------------------------------------------------
 # Test: Resume Functionality
 #------------------------------------------------------------------------------
 
@@ -5811,6 +5909,7 @@ run_all_tests() {
     test_state_management
     test_cli_flags
     test_phase_prompts
+    test_prd_verification
     test_resume
     test_prerequisites
     test_skip_flags
@@ -5881,6 +5980,9 @@ run_single_test() {
             ;;
         phase-prompts)
             test_phase_prompts
+            ;;
+        prd-verification)
+            test_prd_verification
             ;;
         resume)
             test_resume
@@ -5988,6 +6090,7 @@ run_single_test() {
             echo "  - state-management"
             echo "  - cli-flags"
             echo "  - phase-prompts"
+            echo "  - prd-verification"
             echo "  - resume"
             echo "  - prerequisites"
             echo "  - skip-flags"

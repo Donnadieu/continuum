@@ -1037,8 +1037,24 @@ run_phase_1_prd() {
 
 Input file: $input_file"
         if run_claude 1 "$full_prompt"; then
-            update_state "phase_status.prd" '"completed"'
-            log_success "Phase 1 (PRD) completed."
+            # Verify PRD file was actually created
+            # Phase 1 is only complete when state/prd.json exists
+            if [[ -f "state/prd.json" ]]; then
+                # Validate JSON syntax
+                if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+                    update_state "phase_status.prd" '"completed"'
+                    log_success "Phase 1 (PRD) completed."
+                else
+                    update_state "phase_status.prd" '"failed"'
+                    log_error "Phase 1 (PRD) failed: state/prd.json is not valid JSON."
+                    return 1
+                fi
+            else
+                update_state "phase_status.prd" '"failed"'
+                log_error "Phase 1 (PRD) failed: state/prd.json was not created."
+                log_error "Claude may have asked clarifying questions. Re-run to continue the conversation."
+                return 1
+            fi
         else
             update_state "phase_status.prd" '"failed"'
             log_error "Phase 1 (PRD) failed."
