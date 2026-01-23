@@ -1321,6 +1321,68 @@ run_phase_4_qa() {
     return 0
 }
 
+run_phase_6_confirm() {
+    log_info "=== Phase 6: User Confirmation ==="
+
+    update_state "current_phase" '"confirm"'
+    update_state "phase_status.confirm" '"running"'
+
+    # Increment confirm cycle counter
+    local confirm_cycle
+    confirm_cycle=$(get_state "confirm_cycle")
+    confirm_cycle=$((confirm_cycle + 1))
+    update_state "confirm_cycle" "$confirm_cycle"
+
+    log_info "Confirmation cycle $confirm_cycle"
+
+    local prompt_file="$PROMPTS_DIR/phase6-confirm.md"
+
+    if [[ -f "$prompt_file" ]]; then
+        local confirm_output
+        run_claude_capture 6 "$(cat "$prompt_file")"
+        confirm_output="$CLAUDE_OUTPUT"
+
+        # Check for confirmation status and parse results
+        # Phase 6 outputs CONFIRM_STATUS=COMPLETE when no findings
+        # Phase 6 outputs CONFIRM_STATUS=FIXES_APPLIED when user confirmed fixes
+        # Phase 6 outputs CONFIRM_STATUS=ALL_SKIPPED when user skipped all
+        # Phase 6 outputs CONFIRM_STATUS=ALL_DEFERRED when user deferred all
+        if echo "$confirm_output" | grep -qE "CONFIRM_STATUS=COMPLETE"; then
+            log_success "Phase 6 (Confirmation) completed - no findings to address."
+            update_state "phase_status.confirm" '"completed"'
+        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=FIXES_APPLIED"; then
+            log_success "Phase 6 (Confirmation) completed - user fixes applied."
+            # Extract and save the confirmed findings count
+            local user_fixes
+            user_fixes=$(echo "$confirm_output" | grep -oE "USER_FIXES=[0-9]+" | head -1 | cut -d= -f2 || echo "0")
+            log_info "User confirmed $user_fixes fix(es)"
+            update_state "phase_status.confirm" '"completed"'
+        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=ALL_SKIPPED"; then
+            log_info "Phase 6 (Confirmation) completed - user skipped all findings."
+            update_state "phase_status.confirm" '"completed"'
+        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=ALL_DEFERRED"; then
+            log_info "Phase 6 (Confirmation) completed - user deferred all findings."
+            # Check if deferred file path was provided
+            local deferred_file
+            deferred_file=$(echo "$confirm_output" | grep -oE "DEFERRED_FILE=[^ ]+" | head -1 | cut -d= -f2 || echo "")
+            if [[ -n "$deferred_file" ]]; then
+                log_info "Deferred findings saved to: $deferred_file"
+            fi
+            update_state "phase_status.confirm" '"completed"'
+        else
+            # No specific status found - assume completed with warning
+            log_warn "Phase 6 status not clearly detected - assuming completed"
+            update_state "phase_status.confirm" '"completed_with_warnings"'
+        fi
+    else
+        log_warn "Phase 6 prompt not found: $prompt_file"
+        update_state "phase_status.confirm" '"skipped"'
+    fi
+
+    # Phase 6 always returns 0 - no remediation loops
+    return 0
+}
+
 #------------------------------------------------------------------------------
 # Main Orchestration Loop
 #------------------------------------------------------------------------------
@@ -1483,6 +1545,13 @@ PYEOF
             continue
         elif [[ $review_result -ne 0 ]]; then
             return 1
+        fi
+
+        # Phase 6: Confirmation (if resuming at or before confirm)
+        if [[ $loop_start_phase -le 5 ]]; then
+            run_phase_6_confirm || return 1
+        else
+            log_info "Skipping Phase 6 (Confirmation) - already completed"
         fi
 
         # All phases completed successfully
