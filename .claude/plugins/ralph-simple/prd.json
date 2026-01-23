@@ -1,277 +1,560 @@
 {
-    "project": "Ralph Advanced Plugin",
-    "branchName": "ralph/ralph-advanced-plugin",
-    "description": "Workflow orchestrator that chains existing tools (Ralph Simple, Code Simplifier, Code Review) into an automated development pipeline. Takes a feature idea as input and produces a fully implemented, reviewed, and QA-verified branch ready for PR.",
-    "userStories": [
-        {
-            "id": "US-001",
-            "title": "Plugin Directory Structure and Manifest",
-            "description": "As a plugin author, I need the correct directory structure and manifest so Claude Code recognizes ralph-advanced as a valid plugin.",
-            "acceptanceCriteria": [
-                "Create `.claude/plugins/ralph-advanced/` directory",
-                "Create `.claude-plugin/plugin.json` with name, version, description",
-                "Create `state/` directory with `.gitkeep`",
-                "Plugin is recognized by Claude Code when added",
-                "Typecheck passes"
-            ],
-            "priority": 1,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-002",
-            "title": "Main Orchestration Script",
-            "description": "As a user, I want a bash script that orchestrates all 5 phases so I can run the full workflow with one command.",
-            "acceptanceCriteria": [
-                "Create `ralph-advanced.sh` with phase state machine",
-                "Support CLI options: `--max-iterations`, `--max-review-cycles`, `--skip-simplify`, `--skip-qa`, `--resume`",
-                "Implement `check_prerequisites()` - warn if code-simplifier unavailable (don't fail)",
-                "Implement state persistence to `state/orchestration.json`",
-                "Each phase runs in fresh Claude session via `claude --dangerously-skip-permissions`",
-                "Script is executable (`chmod +x`)",
-                "Typecheck passes"
-            ],
-            "priority": 2,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-003",
-            "title": "Main Entry Point Command",
-            "description": "As a user, I want to run `/ralph-advanced` to start the workflow from within Claude Code.",
-            "acceptanceCriteria": [
-                "Create `commands/ralph-advanced.md`",
-                "Command accepts input file path as argument",
-                "Command invokes `ralph-advanced.sh` via bash",
-                "Provides usage instructions if no argument given",
-                "Typecheck passes"
-            ],
-            "priority": 3,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-004",
-            "title": "Modified Commit Command",
-            "description": "As a developer, I need automated commits without user prompts and without co-author attribution for clean commit history.",
-            "acceptanceCriteria": [
-                "Create `commands/commit.md`",
-                "Commit message format: title \u226450 chars, body wrapped at 72",
-                "NO co-author line (no 'Co-Authored-By: Claude')",
-                "Skip confirmation prompt - commit automatically",
-                "Use HEREDOC format for multi-line messages",
-                "Pushing allowed on `ralph/*` branches",
-                "Typecheck passes"
-            ],
-            "priority": 4,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-005",
-            "title": "Code Review Command Integration",
-            "description": "As a user, I want the 4-agent parallel code review integrated into the workflow.",
-            "acceptanceCriteria": [
-                "Create `commands/code-review.md` (or reference existing `/code-review`)",
-                "Review outputs to `tmp/code-reviews/` directory",
-                "Findings categorized by severity: CRITICAL, HIGH, MEDIUM, LOW",
-                "Command returns parseable output for Phase 4 prompt",
-                "Typecheck passes"
-            ],
-            "priority": 5,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-006",
-            "title": "PRD Skill with Unlimited Questions",
-            "description": "As a user, I want the PRD phase to ask as many questions as needed until requirements are fully understood.",
-            "acceptanceCriteria": [
-                "Create `skills/prd/SKILL.md`",
-                "Remove '3-5 questions' recommendation - allow unlimited",
-                "Use AskUserQuestion tool with one question at a time",
-                "Accept free-form answers (not just multiple choice)",
-                "Output: `state/prd.json` with user stories",
-                "Typecheck passes"
-            ],
-            "priority": 6,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-007",
-            "title": "Compound Engineering Skill",
-            "description": "As a developer, I want the compound-engineering methodology integrated for AGENTS.md updates.",
-            "acceptanceCriteria": [
-                "Create `skills/compound-engineering/SKILL.md`",
-                "Include Plan \u2192 Work \u2192 Review \u2192 Compound loop",
-                "Explicit instruction to update AGENTS.md after implementation",
-                "Reference existing compound-engineering skill patterns",
-                "Typecheck passes"
-            ],
-            "priority": 7,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-008",
-            "title": "Dev Browser Skill for QA",
-            "description": "As a QA process, I need browser automation capability to verify UI changes.",
-            "acceptanceCriteria": [
-                "Create `skills/dev-browser/SKILL.md`",
-                "Support navigation, screenshots, element interaction",
-                "Integrate with Phase 5 QA assessment",
-                "Handle cases where feature is not UI-based (skip gracefully)",
-                "Typecheck passes"
-            ],
-            "priority": 8,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-009",
-            "title": "Bundle Modified Ralph Simple",
-            "description": "As the plugin, I need a bundled copy of Ralph Simple with 2 specific modifications.",
-            "acceptanceCriteria": [
-                "Create `ralph-simple/` directory with bundled files",
-                "Include `ralph.sh` (loop script)",
-                "Include `prompt.md` with 2 modifications: Use `/commit` command (no prompt, no co-author), Mention compound-engineering for AGENTS.md updates",
-                "Include `progress.txt` template",
-                "When re-entering after code review, continue on existing branch (don't create new)",
-                "Typecheck passes"
-            ],
-            "priority": 9,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-010",
-            "title": "Phase 1 PRD Prompt",
-            "description": "As Phase 1, I need instructions for converting input to prd.json.",
-            "acceptanceCriteria": [
-                "Create `prompts/phase1-prd.md`",
-                "Invoke PRD skill with unlimited questions",
-                "Create branch `ralph/{feature}`",
-                "Output `state/prd.json` in Ralph Simple format",
-                "Include user story structure with acceptance criteria",
-                "Typecheck passes"
-            ],
-            "priority": 10,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-011",
-            "title": "Phase 3 Simplify Prompt",
-            "description": "As Phase 3, I need instructions for invoking the code-simplifier plugin.",
-            "acceptanceCriteria": [
-                "Create `prompts/phase3-simplify.md`",
-                "Check if code-simplifier is available",
-                "If unavailable: log warning and skip (don't fail)",
-                "If available: invoke plugin, run tests, commit via `/commit`",
-                "If simplification breaks tests: revert and skip",
-                "Typecheck passes"
-            ],
-            "priority": 11,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-012",
-            "title": "Phase 4 Review Prompt",
-            "description": "As Phase 4, I need instructions for running code review and handling findings.",
-            "acceptanceCriteria": [
-                "Create `prompts/phase4-review.md`",
-                "Run `/code-review` command",
-                "Parse findings by severity (CRITICAL/HIGH/MEDIUM/LOW)",
-                "If CRITICAL/HIGH/MEDIUM found: generate remediation PRD, loop back to Phase 2",
-                "Track review cycle count (max 5)",
-                "If max cycles reached: proceed with warning",
-                "Typecheck passes"
-            ],
-            "priority": 12,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-013",
-            "title": "Phase 5 QA Prompt",
-            "description": "As Phase 5, I need instructions for QA assessment and verification.",
-            "acceptanceCriteria": [
-                "Create `prompts/phase5-qa.md`",
-                "Assess if feature is QAable: UI changes? User-facing behavior?",
-                "If QAable: run verification (dev-browser, API tests)",
-                "If findings: convert to PRD, loop back to Phase 2",
-                "If not QAable or passes: mark COMPLETE",
-                "Typecheck passes"
-            ],
-            "priority": 13,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-014",
-            "title": "Remediation PRD Prompt",
-            "description": "As the review process, I need to convert code review findings into user stories for remediation.",
-            "acceptanceCriteria": [
-                "Create `prompts/remediation-prd.md`",
-                "Parse CRITICAL/HIGH/MEDIUM findings from review output",
-                "Generate mini-PRD with findings as user stories",
-                "Set priority based on severity (CRITICAL=1, HIGH=2, MEDIUM=3)",
-                "Format compatible with Ralph Simple's prd.json",
-                "Typecheck passes"
-            ],
-            "priority": 14,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-015",
-            "title": "Documentation",
-            "description": "As a user, I need clear documentation on how to use the plugin and its prerequisites.",
-            "acceptanceCriteria": [
-                "Create `AGENTS.md` with plugin architecture and agent definitions",
-                "Create `README.md` with: Installation instructions, Prerequisites (code-simplifier@claude-plugins-official - optional), Usage examples, CLI options reference, Workflow diagram",
-                "Create `prd.json.example` with sample format",
-                "Typecheck passes"
-            ],
-            "priority": 15,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-016",
-            "title": "State Management",
-            "description": "As the orchestrator, I need to persist state between phases for resume capability.",
-            "acceptanceCriteria": [
-                "Create `state/orchestration.json` schema",
-                "Track: current_phase, phase_status, review_cycle, timestamps",
-                "Implement `--resume` flag to continue from last state",
-                "Handle corrupted state gracefully (reset and warn)",
-                "Typecheck passes"
-            ],
-            "priority": 16,
-            "passes": true,
-            "notes": ""
-        },
-        {
-            "id": "US-017",
-            "title": "End-to-End Testing",
-            "description": "As a plugin author, I need to verify the complete workflow works correctly.",
-            "acceptanceCriteria": [
-                "Test Phase 1: PRD creation with multiple questions",
-                "Test Phase 2: Implementation loop completes stories",
-                "Test Phase 3: Code simplifier runs (or skips if unavailable)",
-                "Test Phase 4: Code review with remediation loop",
-                "Test Phase 5: QA assessment (UI and non-UI features)",
-                "Test `--skip-simplify` flag",
-                "Test `--skip-qa` flag",
-                "Test `--resume` flag",
-                "Typecheck passes"
-            ],
-            "priority": 17,
-            "passes": true,
-            "notes": ""
-        }
-    ]
+  "project": "Ralph Advanced Plugin Security and Quality Fixes",
+  "branchName": "ralph/advanced-plugin-security-fixes",
+  "description": "Address all Critical, High, and Medium issues from the 4-agent code review to make the ralph-advanced plugin production-ready for standard Claude Code environments.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Make Permission Bypass Opt-In",
+      "description": "As a plugin user, I want dangerous permission bypasses to be opt-in so that I don't accidentally run with elevated privileges.",
+      "acceptanceCriteria": [
+        "Add --skip-permissions CLI flag (default: false)",
+        "Remove hardcoded --dangerously-skip-permissions from all 6 locations in ralph-advanced.sh",
+        "When --skip-permissions is NOT set, use --allowedTools with phase-specific tool lists",
+        "Document security implications in README.md with clear warning",
+        "Add confirmation prompt when --skip-permissions is used",
+        "Tests pass with default (safe) configuration",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Fix Command Injection in get_json_field",
+      "description": "As a developer, I need the get_json_field function to be safe from injection so that malicious filenames cannot execute code.",
+      "acceptanceCriteria": [
+        "Refactor ralph-simple/ralph.sh line 76 to use heredoc with argument passing",
+        "Replace python3 -c pattern with sys.argv argument passing",
+        "New implementation passes file path via sys.argv not string interpolation",
+        "Add test case with filename containing Python metacharacters",
+        "Existing functionality unchanged for normal inputs",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Fix Shell Variable Injection in Test Heredocs",
+      "description": "As a developer, I need test files to use safe heredoc patterns so that paths with special characters don't cause code execution.",
+      "acceptanceCriteria": [
+        "Convert all python3 << EOF with variable interpolation to single-quoted 'EOF'",
+        "Pass variables via sys.argv instead of shell interpolation",
+        "Fix affected locations in tests/run-tests.sh",
+        "Add test with path containing quotes, backticks, and dollar signs",
+        "All existing tests still pass",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add Strict Shell Options to ralph-simple",
+      "description": "As a developer, I need ralph-simple to fail fast on errors so that unset variables and pipeline failures are caught.",
+      "acceptanceCriteria": [
+        "Change set -e to set -euo pipefail in ralph-simple/ralph.sh",
+        "Fix any unset variable references that break with -u",
+        "Ensure all pipelines handle failures correctly",
+        "Add trap for cleanup on error",
+        "Tests pass with strict options enabled",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Remove Amp-Specific Path from Phase 3",
+      "description": "As a Claude Code user, I need Phase 3 to work without Amp-specific paths so the plugin runs in standard environments.",
+      "acceptanceCriteria": [
+        "Remove $HOME/.config/amp/plugins/code-simplifier reference from prompts/phase3-simplify.md",
+        "Replace with standard Claude Code skill invocation pattern",
+        "Document how to configure custom simplifier path if needed",
+        "Phase 3 executes successfully in standard Claude Code",
+        "Add environment detection fallback if path doesn't exist",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Remove Amp-Specific Path from Phase 5",
+      "description": "As a Claude Code user, I need Phase 5 QA to work without Amp-specific paths so browser verification runs correctly.",
+      "acceptanceCriteria": [
+        "Remove $HOME/.config/amp/skills/dev-browser/server.sh reference from prompts/phase5-qa.md",
+        "Replace with standard Claude Code dev-browser skill invocation",
+        "Make browser verification conditional on skill availability",
+        "Phase 5 executes successfully in standard Claude Code",
+        "Document browser skill requirements clearly",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Add File Locking for State Management",
+      "description": "As a user running multiple instances, I need state file operations to be atomic so concurrent runs don't corrupt state.",
+      "acceptanceCriteria": [
+        "Implement flock wrapper for all state file reads in ralph-advanced.sh",
+        "Implement flock wrapper for all state file writes",
+        "Add lock timeout (5 seconds) with clear error message",
+        "Detect and report when another instance is running",
+        "Add test for concurrent access prevention",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add Total Iteration Cap",
+      "description": "As a user, I need a maximum iteration limit across all remediation cycles so the workflow cannot loop indefinitely.",
+      "acceptanceCriteria": [
+        "Add --max-total-iterations CLI flag (default: 20)",
+        "Track total iterations across review and QA cycles combined",
+        "Exit with clear error when cap reached",
+        "Include iteration count in state file",
+        "Document the cap and how to adjust it",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Fix QA Cycle Tracking",
+      "description": "As a developer, I need qa_cycle to increment correctly so cycle limits work properly.",
+      "acceptanceCriteria": [
+        "Add qa_cycle increment in run_phase_5_qa() function",
+        "Match the pattern used in run_phase_4_review() for review_cycle",
+        "Verify cycle count persists correctly in state file",
+        "Add test verifying qa_cycle increments each iteration",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Fix QA Output Parsing Mismatch",
+      "description": "As a developer, I need the orchestrator to correctly detect QA failures so remediation triggers properly.",
+      "acceptanceCriteria": [
+        "Update orchestrator grep pattern to match QA_STATUS=FAILED output",
+        "OR update Phase 5 prompt to output QA_FAIL instead",
+        "Document the expected output format in both locations",
+        "Add test verifying QA failure detection works",
+        "Verify remediation cycle triggers on QA failure",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Fix Exit Code Capture Pattern",
+      "description": "As a developer, I need exit codes captured correctly so phase success/failure is properly detected.",
+      "acceptanceCriteria": [
+        "Fix exit code capture at ralph-advanced.sh lines 482-483",
+        "Ensure $? is captured before any other command runs",
+        "Add explicit return code handling for each phase",
+        "Test that exit code 0, 1, and 2 are handled correctly",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Fix Temp Filename Predictability",
+      "description": "As a security-conscious user, I need temp filenames to be unpredictable so they cannot be targeted by attackers.",
+      "acceptanceCriteria": [
+        "Replace predictable temp filename fallback at line 45",
+        "Use mktemp with template for all temp files",
+        "Ensure temp directory has secure permissions (700)",
+        "Clean up temp files in trap handler",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Add Phase 2 Prompt Fallback",
+      "description": "As a user, I need Phase 2 to handle missing prompt files gracefully so the workflow doesn't silently skip implementation.",
+      "acceptanceCriteria": [
+        "Add explicit check for phase2-implement.md existence",
+        "Provide clear error message if prompt file missing",
+        "Optionally provide inline default prompt as fallback",
+        "Add test verifying behavior when prompt file missing",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Add Branch Name Validation",
+      "description": "As a user, I need branch names from prd.json validated so invalid names don't cause git failures.",
+      "acceptanceCriteria": [
+        "Validate branch name extracted from prd.json",
+        "Check for invalid git branch characters",
+        "Sanitize or reject invalid names with clear error",
+        "Add test with invalid branch name in prd.json",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Handle Orphaned Temp Files on SIGKILL",
+      "description": "As a user, I need temp file cleanup to be robust so disk space isn't consumed by orphaned files.",
+      "acceptanceCriteria": [
+        "Add startup check for orphaned temp files from previous runs",
+        "Clean up files older than 24 hours automatically",
+        "Log when orphaned files are cleaned",
+        "Document manual cleanup procedure",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Fix Test Isolation",
+      "description": "As a developer, I need tests to not modify real plugin state so test failures don't corrupt production data.",
+      "acceptanceCriteria": [
+        "Create isolated test directory for all state files",
+        "Never read/write to $PLUGIN_DIR/state/orchestration.json during tests",
+        "Use mktemp -d for test state directory",
+        "Clean up test directories even on test failure",
+        "Add trap handler for test cleanup",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Add Tests for Core Functions",
+      "description": "As a developer, I need direct tests for get_state() and update_state() so core functionality is verified.",
+      "acceptanceCriteria": [
+        "Add unit test for get_state() with valid state file",
+        "Add unit test for get_state() with missing state file",
+        "Add unit test for update_state() with various field types",
+        "Test atomic write behavior (temp file + mv)",
+        "Test error handling for corrupted JSON",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Add Phase 2 Prompt Existence Test",
+      "description": "As a developer, I need a test verifying phase2-implement.md exists so the fallback code path is covered.",
+      "acceptanceCriteria": [
+        "Add test asserting prompts/phase2-implement.md exists",
+        "Add test for fallback behavior when file missing",
+        "Include in plugin structure validation tests",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Fix rm -rf Safety in Tests",
+      "description": "As a developer, I need rm -rf commands in tests to be safe so unset variables don't cause catastrophic deletion.",
+      "acceptanceCriteria": [
+        "Replace rm -rf $TMP_DIR/* with safer pattern",
+        "Add explicit check that TMP_DIR is set and non-empty",
+        "Use [[ -n $TMP_DIR ]] && rm -rf $TMP_DIR/* pattern",
+        "Add test verifying safety check works",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "Add Test Timeouts",
+      "description": "As a developer, I need test timeouts so hanging tests don't block CI indefinitely.",
+      "acceptanceCriteria": [
+        "Add timeout wrapper to test execution",
+        "Default timeout: 60 seconds per test",
+        "Configurable via environment variable",
+        "Clear error message when timeout reached",
+        "Kill child processes on timeout",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-021",
+      "title": "Add Edge Case Test Fixtures",
+      "description": "As a developer, I need test fixtures with edge cases so unusual inputs are handled correctly.",
+      "acceptanceCriteria": [
+        "Add fixture with special characters in paths",
+        "Add fixture with very long branch names",
+        "Add fixture with unicode in PRD content",
+        "Add fixture with empty/minimal prd.json",
+        "Add fixture with maximum cycles reached",
+        "Typecheck passes"
+      ],
+      "priority": 21,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-022",
+      "title": "Refactor Hardcoded Test Data",
+      "description": "As a developer, I need test data centralized so changes don't require updates in multiple places.",
+      "acceptanceCriteria": [
+        "Create tests/fixtures/ directory",
+        "Move all hardcoded JSON to fixture files",
+        "Create helper function to load fixtures",
+        "Update all tests to use fixture loader",
+        "Document fixture format and usage",
+        "Typecheck passes"
+      ],
+      "priority": 22,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-023",
+      "title": "Fix README File Structure Diagram",
+      "description": "As a user, I need the README to show accurate file structure so I can navigate the plugin correctly.",
+      "acceptanceCriteria": [
+        "Update file structure diagram to match actual layout",
+        "Add missing --max-qa-cycles to CLI options table",
+        "Verify all listed paths exist",
+        "Add any missing files/directories",
+        "Typecheck passes"
+      ],
+      "priority": 23,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-024",
+      "title": "Fix AGENTS.md Code Review Path",
+      "description": "As a developer, I need AGENTS.md to show correct output paths so I know where to find review files.",
+      "acceptanceCriteria": [
+        "Change tmp/code-reviews/review-{N}.md to ${safe_branch_name}-review.md",
+        "Document the branch name sanitization logic",
+        "Add example output path",
+        "Typecheck passes"
+      ],
+      "priority": 24,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-025",
+      "title": "Document Promise Tag Format",
+      "description": "As a user, I need the <promise>COMPLETE</promise> tag documented so I understand how to signal completion.",
+      "acceptanceCriteria": [
+        "Add section to README explaining the promise tag",
+        "Document in ralph-simple/prompt.md inline",
+        "Explain when and why to use it",
+        "Show example usage",
+        "Typecheck passes"
+      ],
+      "priority": 25,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-026",
+      "title": "Document Tool Availability",
+      "description": "As a user, I need to know which tools are required so I don't encounter unexpected failures.",
+      "acceptanceCriteria": [
+        "Document AskUserQuestion tool requirement in Phase 1",
+        "List all required Claude Code tools per phase",
+        "Note which tools are optional vs required",
+        "Add compatibility section to README",
+        "Typecheck passes"
+      ],
+      "priority": 26,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-027",
+      "title": "Set Environment Variables for Cycle Tracking",
+      "description": "As a developer, I need cycle environment variables set so prompts can access them.",
+      "acceptanceCriteria": [
+        "Export RALPH_REVIEW_CYCLE before Phase 4",
+        "Export RALPH_QA_CYCLE before Phase 5",
+        "Read values from state file",
+        "Document environment variables in README",
+        "Add test verifying env vars are set",
+        "Typecheck passes"
+      ],
+      "priority": 27,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-028",
+      "title": "Fix Phase 2 Reference in Phase 1 Prompt",
+      "description": "As a user, I need Phase 1 to correctly reference Phase 2 so the workflow is clear.",
+      "acceptanceCriteria": [
+        "Add Phase 2 file reference to prompts/phase1-prd.md",
+        "Ensure transition instructions are clear",
+        "Verify phase handoff documentation is consistent",
+        "Typecheck passes"
+      ],
+      "priority": 28,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-029",
+      "title": "Document PRD Backup and Restoration",
+      "description": "As a user, I need to understand how PRD backups work so I can recover from mistakes.",
+      "acceptanceCriteria": [
+        "Document where original PRD is backed up",
+        "Document how to restore from backup",
+        "Add restoration command to README",
+        "Verify backup actually occurs in code",
+        "Typecheck passes"
+      ],
+      "priority": 29,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-030",
+      "title": "Fix Parseable Block Field Duplication",
+      "description": "As a developer, I need parseable output blocks to have unique fields so parsing is unambiguous.",
+      "acceptanceCriteria": [
+        "Audit all parseable blocks for duplicate REMEDIATION_NEEDED fields",
+        "Ensure each block has unique field names",
+        "Document the parseable block schema",
+        "Add validation for block format in tests",
+        "Typecheck passes"
+      ],
+      "priority": 30,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-031",
+      "title": "Fix ID Prefix Collision",
+      "description": "As a developer, I need finding IDs to be unique so they can be tracked across phases.",
+      "acceptanceCriteria": [
+        "Use distinct prefixes: REV-001 for review, QA-001 for QA",
+        "OR use phase prefix: P4-001, P5-001",
+        "Document ID format in relevant prompts",
+        "Ensure IDs are unique across entire workflow",
+        "Typecheck passes"
+      ],
+      "priority": 31,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-032",
+      "title": "Fix State File Location Documentation",
+      "description": "As a user, I need consistent documentation of state file location so I can debug issues.",
+      "acceptanceCriteria": [
+        "Audit all docs for state file path references",
+        "Standardize on single path format",
+        "Update README, AGENTS.md, and prompts",
+        "Add state file location to --help output",
+        "Typecheck passes"
+      ],
+      "priority": 32,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-033",
+      "title": "Document Environment Variable Fallbacks",
+      "description": "As a user, I need to know what happens when env vars are missing so I can configure correctly.",
+      "acceptanceCriteria": [
+        "Document all environment variables used",
+        "Specify default values for each",
+        "Document behavior when unset",
+        "Add to README configuration section",
+        "Typecheck passes"
+      ],
+      "priority": 33,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-034",
+      "title": "Fix Error Message Escaping",
+      "description": "As a developer, I need error messages to escape user content so log injection is prevented.",
+      "acceptanceCriteria": [
+        "Fix unescaped content in error message at line 494",
+        "Review all log_error calls for escaping",
+        "Use printf with format string instead of echo",
+        "Add test with malicious content in error path",
+        "Typecheck passes"
+      ],
+      "priority": 34,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-035",
+      "title": "Fix Grep Pattern False Positives",
+      "description": "As a developer, I need severity detection grep patterns to be precise so false positives don't trigger wrong behavior.",
+      "acceptanceCriteria": [
+        "Review grep patterns for severity detection",
+        "Use word boundaries or anchors where appropriate",
+        "Test with content that could cause false positives",
+        "Document expected patterns in comments",
+        "Typecheck passes"
+      ],
+      "priority": 35,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-036",
+      "title": "Scope Exported Environment Variables",
+      "description": "As a developer, I need environment variables scoped to prevent leakage to child processes that don't need them.",
+      "acceptanceCriteria": [
+        "Audit all export statements",
+        "Use subshells for temporary exports where possible",
+        "Unset variables after use where appropriate",
+        "Document intentionally exported variables",
+        "Typecheck passes"
+      ],
+      "priority": 36,
+      "passes": true,
+      "notes": ""
+    }
+  ]
 }
