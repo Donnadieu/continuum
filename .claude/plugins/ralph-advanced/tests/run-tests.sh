@@ -4742,22 +4742,22 @@ test_prd_backup_restoration() {
         log_pass "Phase 5 Review prompt references next phase (Schema 2.0)"
     fi
 
-    # Test 7: README documents remediation-prd.json location
-    log_test "Testing README documents remediation-prd.json..."
+    # Test 7: Schema 2.0 - README documents targeted-fix-prd.json location
+    log_test "Testing README documents targeted-fix-prd.json..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'remediation-prd.json' "$readme"; then
-        log_pass "README documents remediation-prd.json location"
+    if grep -q 'targeted-fix-prd.json' "$readme"; then
+        log_pass "README documents targeted-fix-prd.json location (Schema 2.0)"
     else
-        log_fail "README should document remediation-prd.json location"
+        log_fail "README should document targeted-fix-prd.json location"
     fi
 
-    # Test 8: README documents qa-remediation-prd.json location
-    log_test "Testing README documents qa-remediation-prd.json..."
+    # Test 8: Schema 2.0 - README documents findings files
+    log_test "Testing README documents findings files..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'qa-remediation-prd.json' "$readme"; then
-        log_pass "README documents qa-remediation-prd.json location"
+    if grep -q 'qa-findings.json' "$readme" && grep -q 'review-findings.json' "$readme"; then
+        log_pass "README documents QA and Review findings files (Schema 2.0)"
     else
-        log_fail "README should document qa-remediation-prd.json location"
+        log_fail "README should document qa-findings.json and review-findings.json"
     fi
 
     # Test 9: README has full workflow reset instructions
@@ -5728,7 +5728,7 @@ test_scoped_env_vars() {
     # Test 12: README mentions variables are scoped (not global)
     log_test "Testing README indicates variables are scoped..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -qE '\*\*Scoped\*\*|Scoped:' "$readme"; then
+    if grep -qiE '\*\*scoped\*\*|scoped:' "$readme"; then
         log_pass "README indicates variables are scoped"
     else
         log_fail "README should indicate variables are scoped"
