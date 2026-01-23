@@ -64,18 +64,69 @@ QA Assessment for: {feature name}
 
 #### For UI Features (Browser Verification)
 
-Load the dev-browser skill and execute verification:
+First, check if the dev-browser skill is available:
 
-1. Start the dev-browser server if not running:
 ```bash
-"$HOME/.config/amp/skills/dev-browser/server.sh" &
+# Check standard Claude Code skill paths
+# Also supports custom path via RALPH_DEV_BROWSER_PATH environment variable
+DEV_BROWSER_PATHS=(
+  "${RALPH_DEV_BROWSER_PATH:-}"
+  ".claude/skills/dev-browser"
+  "$HOME/.claude/skills/dev-browser"
+  ".claude/plugins/dev-browser"
+  "$HOME/.claude/plugins/dev-browser"
+)
+
+DEV_BROWSER_FOUND=false
+DEV_BROWSER_PATH=""
+for path in "${DEV_BROWSER_PATHS[@]}"; do
+  if [[ -n "$path" ]] && [[ -d "$path" ]]; then
+    echo "dev-browser: AVAILABLE at $path"
+    DEV_BROWSER_FOUND=true
+    DEV_BROWSER_PATH="$path"
+    break
+  fi
+done
+
+if [[ "$DEV_BROWSER_FOUND" != "true" ]]; then
+  echo "dev-browser: NOT_AVAILABLE"
+  echo "⚠️ dev-browser skill not found. Browser verification will be skipped."
+  echo "   Install dev-browser or set RALPH_DEV_BROWSER_PATH to enable UI verification."
+fi
 ```
 
-2. Create verification checklist from acceptance criteria
+**If dev-browser is NOT available:**
+- Log warning: `⚠️ dev-browser skill not found. Skipping browser verification.`
+- Proceed with non-browser verification methods (API testing, test execution)
+- If feature is purely UI with no other verification method, mark as SKIPPED
 
-3. Execute browser verification scripts:
+**If dev-browser is available:**
+
+1. **Option A: Using the Skill tool (Recommended)**
+
+If the `dev-browser` skill is registered in your Claude Code environment, invoke it via the Skill tool:
+
+```
+Use the Skill tool with skill: "dev-browser" to:
+1. Navigate to the feature page at http://localhost:3000/path-to-feature
+2. Verify the acceptance criteria are met
+3. Take a screenshot for evidence
+```
+
+2. **Option B: Start the server and use programmatic control**
+
+If using the skill's server directly (when available at the discovered path):
+
 ```bash
-cd "$HOME/.config/amp/skills/dev-browser" && npx tsx <<'EOF'
+# Start the dev-browser server if not running
+if [[ -f "$DEV_BROWSER_PATH/server.sh" ]]; then
+  "$DEV_BROWSER_PATH/server.sh" &
+fi
+```
+
+Then execute browser verification scripts:
+```bash
+cd "$DEV_BROWSER_PATH" && npx tsx <<'EOF'
 import { connect, waitForPageLoad } from "@/client.js";
 
 const client = await connect();
@@ -95,6 +146,17 @@ await page.screenshot({ path: "tmp/qa-evidence.png" });
 
 await client.disconnect();
 EOF
+```
+
+3. **Option C: Manual browser verification**
+
+If automated browser verification is not available, provide instructions for manual verification:
+
+```
+Manual Verification Required:
+1. Open browser to http://localhost:3000/path-to-feature
+2. Verify: {list acceptance criteria}
+3. Take screenshot and save to tmp/qa-evidence.png
 ```
 
 4. Record results for each acceptance criterion
@@ -210,7 +272,11 @@ When QA fails, convert findings to user stories:
 
 ### Step 5: Output Result Block
 
-Always output one of these machine-parseable blocks:
+Always output one of these machine-parseable blocks.
+
+**Important: The orchestrator parses these specific patterns:**
+- `QA_STATUS=FAILED` or `QA_REMEDIATION_NEEDED=true` → Triggers remediation loop to Phase 2
+- Other QA_STATUS values (COMPLETE, SKIPPED, MAX_CYCLES_REACHED) → Phase complete
 
 #### Feature Complete (QA Passed)
 
@@ -222,6 +288,7 @@ VERIFICATION_METHOD={Browser|API|Test|Manual|None}
 CHECKS_PASSED={n}
 CHECKS_FAILED=0
 SCREENSHOTS={path or N/A}
+QA_REMEDIATION_NEEDED=false
 READY_FOR_PR=true
 ---PHASE5_RESULT_END---
 ```
@@ -236,7 +303,7 @@ VERIFICATION_METHOD={method}
 CHECKS_PASSED={n}
 CHECKS_FAILED={m}
 ISSUES_FOUND={description}
-REMEDIATION_NEEDED=true
+QA_REMEDIATION_NEEDED=true
 REMEDIATION_PRD=state/qa-remediation-prd.json
 ---PHASE5_RESULT_END---
 ```
@@ -249,6 +316,7 @@ QA_STATUS=SKIPPED
 FEATURE_TYPE={type}
 VERIFICATION_METHOD=None
 REASON={why not QAable}
+QA_REMEDIATION_NEEDED=false
 READY_FOR_PR=true
 ---PHASE5_RESULT_END---
 ```
@@ -263,7 +331,7 @@ VERIFICATION_METHOD={method}
 CHECKS_PASSED={n}
 CHECKS_FAILED={m}
 ISSUES_FOUND={description}
-REMEDIATION_NEEDED=false
+QA_REMEDIATION_NEEDED=false
 WARNING=Max QA cycles reached. Proceeding with known issues.
 READY_FOR_PR=true
 ---PHASE5_RESULT_END---

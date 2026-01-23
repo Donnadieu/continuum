@@ -19,17 +19,39 @@ You are executing Phase 3 of the Ralph Advanced workflow. Your job is to simplif
 
 ### Step 1: Check Code-Simplifier Availability
 
-Check if the code-simplifier plugin is installed:
+Check if the code-simplifier plugin is installed. The plugin can be in several locations depending on your setup:
 
 ```bash
-# Check common installation paths
-if [[ -d ".claude/plugins/code-simplifier" ]] || \
-   [[ -d "$HOME/.claude/plugins/code-simplifier" ]] || \
-   [[ -d "$HOME/.config/amp/plugins/code-simplifier" ]]; then
-  echo "code-simplifier: AVAILABLE"
-else
+# Check standard Claude Code plugin paths
+# Also supports custom path via RALPH_CODE_SIMPLIFIER_PATH environment variable
+SIMPLIFIER_PATHS=(
+  "${RALPH_CODE_SIMPLIFIER_PATH:-}"
+  ".claude/plugins/code-simplifier"
+  "$HOME/.claude/plugins/code-simplifier"
+  ".claude/skills/code-simplifier"
+  "$HOME/.claude/skills/code-simplifier"
+)
+
+SIMPLIFIER_FOUND=false
+for path in "${SIMPLIFIER_PATHS[@]}"; do
+  if [[ -n "$path" ]] && [[ -d "$path" ]]; then
+    echo "code-simplifier: AVAILABLE at $path"
+    SIMPLIFIER_FOUND=true
+    break
+  fi
+done
+
+if [[ "$SIMPLIFIER_FOUND" != "true" ]]; then
   echo "code-simplifier: NOT_AVAILABLE"
 fi
+```
+
+**Environment Variable Configuration:**
+
+You can specify a custom path to the code-simplifier plugin by setting the `RALPH_CODE_SIMPLIFIER_PATH` environment variable:
+
+```bash
+export RALPH_CODE_SIMPLIFIER_PATH="/path/to/your/code-simplifier"
 ```
 
 **If NOT available:**
@@ -53,20 +75,38 @@ Only simplify code files (not configs, tests, or documentation).
 
 ### Step 3: Run Code Simplifier
 
-For each changed file, invoke the code-simplifier:
+For each changed file, invoke the code-simplifier using Claude Code's standard skill invocation:
 
-```bash
-# Run code-simplifier on changed files (uses allowed permissions from skill)
-claude -p "Simplify the code in {file} following best practices. Maintain all existing functionality."
+**Option A: Using the Skill tool (Recommended)**
+
+If the `code-simplifier` skill is registered in your Claude Code environment, invoke it via the Skill tool:
+
+```
+Use the Skill tool with skill: "code-simplifier" to simplify the code in {file}
 ```
 
-**Note:** Ensure proper permissions are configured for the code-simplifier skill in your Claude Code settings.
+**Option B: Using inline prompt**
 
-Or if code-simplifier has a dedicated command:
+If the skill is not registered, use Claude directly with a simplification prompt:
+
+```bash
+# Run simplification using Claude CLI
+claude -p "Simplify the code in {file} following best practices:
+- Remove redundant variable assignments
+- Simplify overly complex conditionals
+- Extract repeated code where appropriate
+- Maintain all existing functionality and tests must still pass"
+```
+
+**Option C: Using a custom command (if configured)**
+
+If you've configured a custom command for the code-simplifier:
 
 ```bash
 /code-simplifier {file}
 ```
+
+**Note:** The skill/command should be configured in your Claude Code settings. If using `--allowedTools`, ensure the necessary tools (Read, Write, Edit) are available.
 
 ### Step 4: Run Tests
 

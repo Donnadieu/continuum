@@ -70,8 +70,10 @@ Transform each blocking finding into a user story:
 
 #### Story ID Pattern
 
-- Code Review findings: `FIX-001`, `FIX-002`, etc.
+- Code Review findings: `REV-001`, `REV-002`, etc. (REV = REView)
 - QA findings: `QA-001`, `QA-002`, etc.
+
+**Important:** Use distinct prefixes to ensure finding IDs are unique across the entire workflow. This allows tracking findings back to their origin (Phase 4 code review vs Phase 5 QA).
 
 #### Story Structure
 
@@ -145,7 +147,7 @@ cp state/qa-remediation-prd.json state/prd.json
 **Output Story:**
 ```json
 {
-  "id": "FIX-001",
+  "id": "REV-001",
   "title": "Fix: SQL injection vulnerability in user search",
   "description": "As a developer, I need to fix the SQL injection vulnerability in user search so that malicious queries cannot compromise the database.",
   "acceptanceCriteria": [
@@ -171,7 +173,7 @@ cp state/qa-remediation-prd.json state/prd.json
 **Output Story:**
 ```json
 {
-  "id": "FIX-002",
+  "id": "REV-002",
   "title": "Fix: Add error handling for form submission",
   "description": "As a developer, I need to add proper error handling for form submissions so that users receive feedback when network errors occur.",
   "acceptanceCriteria": [
@@ -197,7 +199,7 @@ cp state/qa-remediation-prd.json state/prd.json
 **Output Story:**
 ```json
 {
-  "id": "FIX-003",
+  "id": "REV-003",
   "title": "Fix: Add error handling for OAuth token refresh",
   "description": "As a developer, I need to handle OAuth token refresh failures so that sync operations fail gracefully with clear error messages.",
   "acceptanceCriteria": [
@@ -245,7 +247,7 @@ cp state/qa-remediation-prd.json state/prd.json
 
 ## Complete PRD Example
 
-For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
+For a code review that found 1 CRITICAL and 2 HIGH issues:
 
 ```json
 {
@@ -254,7 +256,7 @@ For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
   "description": "Fix security and quality issues identified in code review cycle 1",
   "userStories": [
     {
-      "id": "FIX-001",
+      "id": "REV-001",
       "title": "Fix: SQL injection vulnerability in user search",
       "description": "As a developer, I need to fix the SQL injection vulnerability in user search so that malicious queries cannot compromise the database.",
       "acceptanceCriteria": [
@@ -268,7 +270,7 @@ For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
       "notes": "Code Review: SQL injection vulnerability in user search query"
     },
     {
-      "id": "FIX-002",
+      "id": "REV-002",
       "title": "Fix: Add error handling for form submission",
       "description": "As a developer, I need to add proper error handling for form submissions so that users receive feedback when network errors occur.",
       "acceptanceCriteria": [
@@ -281,7 +283,7 @@ For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
       "notes": "Code Review: Form submission doesn't handle network errors"
     },
     {
-      "id": "FIX-003",
+      "id": "REV-003",
       "title": "Fix: Race condition in concurrent sync operations",
       "description": "As a developer, I need to fix the race condition in sync operations so that concurrent syncs don't corrupt data.",
       "acceptanceCriteria": [
@@ -294,7 +296,7 @@ For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
       "notes": "Code Review: Race condition when multiple syncs triggered"
     },
     {
-      "id": "FIX-004",
+      "id": "REV-004",
       "title": "Fix: Add error handling for OAuth token refresh",
       "description": "As a developer, I need to handle OAuth token refresh failures gracefully.",
       "acceptanceCriteria": [
@@ -317,10 +319,10 @@ For a code review that found 1 CRITICAL, 2 HIGH, and 1 MEDIUM issue:
 - **One story per finding** - Don't combine multiple issues into one story
 - **Keep stories focused** - Fix the specific issue, don't scope creep
 - **Preserve context** - Include file:line in notes for traceability
-- **Sort by priority** - CRITICAL first, then HIGH, then MEDIUM
+- **Sort by priority** - CRITICAL first, then HIGH
 - **Always include "Typecheck passes"** - Ensures code quality baseline
-- **Don't include LOW severity** - They are advisory and don't block
-- **Use appropriate prefix** - FIX- for code review, QA- for QA findings
+- **Don't include MEDIUM/LOW severity** - They are advisory and don't block
+- **Use appropriate prefix** - REV- for code review findings, QA- for QA findings
 
 ---
 

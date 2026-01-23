@@ -131,12 +131,30 @@ A frontend story is NOT complete until browser verification passes.
 3. If not on the branch, switch to it (DO NOT create it - it should exist)
 4. Continue implementing stories
 
-## Stop Condition
+## Stop Condition: The Promise Tag
 
 After completing a user story, check if ALL stories have `passes: true`.
 
-If ALL stories are complete and passing, reply with:
+### Using `<promise>COMPLETE</promise>`
+
+The promise tag is a **structured completion signal** that tells the orchestrator the workflow is done. It must be machine-parseable (not natural language like "I'm finished").
+
+**Output the tag ONLY when:**
+- **ALL** user stories in the PRD have `passes: true`
+- All quality checks (tests, lint, typecheck) pass
+- Changes have been committed
+
+**Example:**
+```markdown
+All user stories are now implemented and passing.
+
 <promise>COMPLETE</promise>
+```
+
+**Do NOT output the tag if:**
+- Any stories still have `passes: false` (another iteration will handle them)
+- Quality checks are failing
+- Code hasn't been committed yet
 
 If there are still stories with `passes: false`, end your response normally (another iteration will pick up the next story).
 

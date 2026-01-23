@@ -32,7 +32,13 @@ This skill enables unlimited clarification questions with no artificial limit.
 
 ### Step 3: Ask Clarifying Questions
 
-Ask questions naturally through the conversation to gather requirements. You can use the `AskUserQuestion` tool for structured multi-choice questions, or simply ask open-ended questions directly in your response.
+Ask questions naturally through the conversation to gather requirements.
+
+**Tool Options:**
+- **`AskUserQuestion` tool (Recommended)**: Use for structured multi-choice questions with predefined options
+- **Direct text questions**: Ask open-ended questions directly in your response
+
+**Note:** The `AskUserQuestion` tool enables richer interaction but is optional. If unavailable, ask questions in plain text and users will respond in free-form. See README.md "Claude Code Tool Compatibility" section for details.
 
 Key areas to clarify:
 - **Problem/Goal:** What specific problem does this solve? Who benefits?
@@ -130,6 +136,22 @@ Phase 1 is complete when:
 - **Always include "Custom answer" option** - Allow free-form responses
 - **One question at a time** - Enables natural follow-up conversation
 - **Branch name must match PRD** - The `branchName` in prd.json must match the actual branch
+
+---
+
+## What Happens Next
+
+After Phase 1 is complete, the orchestrator automatically transitions to **Phase 2: Implementation**.
+
+Phase 2 will:
+1. Read the PRD you created at `state/prd.json`
+2. Implement each user story in priority order
+3. Run quality checks after each story
+4. Update `passes: true` as stories are completed
+
+**Reference:** See `prompts/phase2-implement.md` for detailed Phase 2 instructions.
+
+**Your output from Phase 1 becomes the input for Phase 2** - the quality of your PRD directly affects implementation success. Well-defined acceptance criteria lead to smoother implementation.
 
 ---
 

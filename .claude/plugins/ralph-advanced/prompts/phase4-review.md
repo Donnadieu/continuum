@@ -8,8 +8,8 @@ You are executing Phase 4 of the Ralph Advanced workflow. Your job is to run com
 
 1. Run the `/code-review` command to analyze all changes
 2. Parse the review findings by severity
-3. If CRITICAL/HIGH/MEDIUM issues found: generate remediation PRD
-4. If only LOW issues or none: mark phase complete
+3. If CRITICAL/HIGH issues found: generate remediation PRD
+4. If only MEDIUM/LOW issues or none: mark phase complete
 5. Output machine-parseable result for orchestrator
 
 ---
@@ -62,7 +62,7 @@ Extract these values:
 - Output success result block (see below)
 - Phase 4 is complete
 
-**If BLOCKING=true (CRITICAL/HIGH/MEDIUM found):**
+**If BLOCKING=true (CRITICAL/HIGH found):**
 - Check the current review cycle count from environment or state
 - If max cycles reached (typically 5): proceed with warning
 - Otherwise: generate remediation PRD and signal loop back to Phase 2
@@ -72,12 +72,12 @@ Extract these values:
 When blocking issues are found, read the full review file and generate a remediation PRD.
 
 1. Read the review file at `REVIEW_FILE` path
-2. Extract all CRITICAL, HIGH, and MEDIUM findings
+2. Extract all CRITICAL and HIGH findings
 3. Convert each finding to a user story:
 
 ```json
 {
-  "id": "FIX-001",
+  "id": "REV-001",
   "title": "Fix: {brief description}",
   "description": "As a developer, I need to fix {issue} so that {benefit}.",
   "acceptanceCriteria": [
@@ -85,7 +85,7 @@ When blocking issues are found, read the full review file and generate a remedia
     "Verify fix doesn't introduce regressions",
     "Typecheck passes"
   ],
-  "priority": {1 for CRITICAL, 2 for HIGH, 3 for MEDIUM},
+  "priority": {1 for CRITICAL, 2 for HIGH},
   "passes": false,
   "notes": "From code review: {finding detail}"
 }
@@ -132,7 +132,7 @@ CRITICAL_COUNT={n}
 HIGH_COUNT={n}
 MEDIUM_COUNT={n}
 LOW_COUNT={n}
-REMEDIATION_NEEDED=false
+REVIEW_REMEDIATION_NEEDED=false
 ---PHASE4_RESULT_END---
 ```
 
@@ -146,7 +146,7 @@ CRITICAL_COUNT={n}
 HIGH_COUNT={n}
 MEDIUM_COUNT={n}
 LOW_COUNT={n}
-REMEDIATION_NEEDED=true
+REVIEW_REMEDIATION_NEEDED=true
 REMEDIATION_PRD=state/remediation-prd.json
 ---PHASE4_RESULT_END---
 ```
@@ -161,7 +161,7 @@ CRITICAL_COUNT={n}
 HIGH_COUNT={n}
 MEDIUM_COUNT={n}
 LOW_COUNT={n}
-REMEDIATION_NEEDED=false
+REVIEW_REMEDIATION_NEEDED=false
 WARNING=Max review cycles reached. Proceeding with known issues.
 ---PHASE4_RESULT_END---
 ```
@@ -201,7 +201,7 @@ When parsing findings, understand severity levels:
 - Memory leaks
 - Race conditions
 
-**MEDIUM (Priority 3)**
+**MEDIUM (Priority 3 - not blocking)**
 - Code quality issues that could cause future problems
 - Missing error handling
 - Unhandled edge cases
@@ -217,7 +217,7 @@ When parsing findings, understand severity levels:
 
 Phase 4 is complete when ONE of these is true:
 
-- [ ] Code review passed with no blocking issues (CRITICAL/HIGH/MEDIUM)
+- [ ] Code review passed with no blocking issues (CRITICAL/HIGH)
 - [ ] Remediation PRD generated and saved for Phase 2 to process
 - [ ] Max review cycles reached (logged warning, proceeding anyway)
 
@@ -263,7 +263,7 @@ Phase 4 is complete when ONE of these is true:
 
 ```
 1. Run /code-review
-2. Output shows MEDIUM_COUNT=2, BLOCKING=true
+2. Output shows HIGH_COUNT=1, BLOCKING=true
 3. Check review_cycle = 5 (max reached)
 4. Log warning about unresolved issues
 5. Output REVIEW_STATUS=MAX_CYCLES_REACHED block
