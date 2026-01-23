@@ -159,6 +159,8 @@ All user stories are now implemented and passing.
 - Quality checks are failing
 - Code hasn't been committed yet
 
+**IMPORTANT**: Never mention the completion tag in explanations (e.g., "I should NOT output the tag" - this can trigger false completion detection). Simply end your response without the tag when more work remains.
+
 If there are still stories with `passes: false`, end your response normally (another iteration will pick up the next story).
 
 ## Important
