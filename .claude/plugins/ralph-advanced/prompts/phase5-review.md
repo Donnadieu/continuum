@@ -1,6 +1,6 @@
-# Phase 4: Code Review
+# Phase 5: Code Review
 
-You are executing Phase 4 of the Ralph Advanced workflow. Your job is to run comprehensive code review and determine if remediation is needed.
+You are executing Phase 5 of the Ralph Advanced workflow. Your job is to run comprehensive code review and save findings for Phase 6 to process.
 
 ---
 
@@ -8,9 +8,8 @@ You are executing Phase 4 of the Ralph Advanced workflow. Your job is to run com
 
 1. Run the `/code-review` command to analyze all changes
 2. Parse the review findings by severity
-3. If CRITICAL/HIGH issues found: generate remediation PRD
-4. If only MEDIUM/LOW issues or none: mark phase complete
-5. Output machine-parseable result for orchestrator
+3. Save all findings to state for Phase 6 to present to user
+4. Output machine-parseable result for orchestrator
 
 ---
 
@@ -55,135 +54,74 @@ Extract these values:
 - `LOW_COUNT`: Number of low-severity suggestions
 - `BLOCKING`: Whether blocking issues were found
 
-### Step 3: Determine Next Action
+### Step 3: Save Findings to State
 
-**If BLOCKING=false (only LOW issues or none):**
-- Log: "Code review passed. No blocking issues found."
-- Output success result block (see below)
-- Phase 4 is complete
-
-**If BLOCKING=true (CRITICAL/HIGH found):**
-- Check the current review cycle count from environment or state
-- If max cycles reached (typically 5): proceed with warning
-- Otherwise: generate remediation PRD and signal loop back to Phase 2
-
-### Step 4: Generate Remediation PRD (if needed)
-
-When blocking issues are found, read the full review file and generate a remediation PRD.
+Regardless of severity, save all findings to state for Phase 6 to present to the user:
 
 1. Read the review file at `REVIEW_FILE` path
-2. Extract all CRITICAL and HIGH findings
-3. Convert each finding to a user story:
+2. Extract all findings by severity (CRITICAL, HIGH, MEDIUM, LOW)
+3. Save to `state/review-findings.json`:
 
 ```json
 {
-  "id": "REV-001",
-  "title": "Fix: {brief description}",
-  "description": "As a developer, I need to fix {issue} so that {benefit}.",
-  "acceptanceCriteria": [
-    "Address: {specific finding}",
-    "Verify fix doesn't introduce regressions",
-    "Typecheck passes"
+  "phase": "review",
+  "timestamp": "{ISO timestamp}",
+  "review_file": "{path to full review}",
+  "findings": [
+    {
+      "id": "REV-001",
+      "severity": "{CRITICAL|HIGH|MEDIUM|LOW}",
+      "category": "{security|bug|quality|style}",
+      "title": "{brief description}",
+      "description": "{detailed description}",
+      "file": "{affected file}",
+      "line": "{line number if applicable}",
+      "suggestion": "{recommended fix}"
+    }
   ],
-  "priority": {1 for CRITICAL, 2 for HIGH},
-  "passes": false,
-  "notes": "From code review: {finding detail}"
+  "summary": {
+    "critical_count": {n},
+    "high_count": {n},
+    "medium_count": {n},
+    "low_count": {n},
+    "blocking": {true|false}
+  }
 }
 ```
 
-4. Save remediation PRD to `state/remediation-prd.json`:
+Phase 6 will present these findings to the user and ask which ones to fix.
 
-```json
-{
-  "project": "Remediation from Code Review",
-  "branchName": "{current-branch}",
-  "description": "Fix issues identified in code review cycle N",
-  "userStories": [
-    // Generated fix stories
-  ]
-}
-```
-
-5. **IMPORTANT: Backup original PRD before overwriting**:
-   - First, copy `state/prd.json` to `state/original-prd.json` (only if original-prd.json doesn't exist)
-   - This preserves the original feature PRD for recovery if remediation fails
-   - Then copy the remediation PRD to `state/prd.json` to be picked up by Phase 2
-
-   ```bash
-   # Backup original (only first time)
-   if [ ! -f state/original-prd.json ] && [ -f state/prd.json ]; then
-     cp state/prd.json state/original-prd.json
-   fi
-   # Then copy remediation
-   cp state/remediation-prd.json state/prd.json
-   ```
-
-### Step 5: Output Result Block
+### Step 4: Output Result Block
 
 Always output one of these machine-parseable blocks at the end:
 
-#### Success (No Blocking Issues)
+#### Clean Review (No Issues)
 
 ```
----PHASE4_RESULT_START---
-REVIEW_STATUS=PASSED
+---PHASE5_RESULT_START---
+REVIEW_STATUS=CLEAN
+REVIEW_FILE={path}
+CRITICAL_COUNT=0
+HIGH_COUNT=0
+MEDIUM_COUNT=0
+LOW_COUNT=0
+FINDINGS_FILE=N/A
+---PHASE5_RESULT_END---
+```
+
+#### Findings Recorded (Issues Found)
+
+```
+---PHASE5_RESULT_START---
+REVIEW_STATUS=FINDINGS
 REVIEW_FILE={path}
 CRITICAL_COUNT={n}
 HIGH_COUNT={n}
 MEDIUM_COUNT={n}
 LOW_COUNT={n}
-REVIEW_REMEDIATION_NEEDED=false
----PHASE4_RESULT_END---
+FINDINGS_FILE=state/review-findings.json
+---PHASE5_RESULT_END---
 ```
-
-#### Needs Remediation
-
-```
----PHASE4_RESULT_START---
-REVIEW_STATUS=BLOCKING
-REVIEW_FILE={path}
-CRITICAL_COUNT={n}
-HIGH_COUNT={n}
-MEDIUM_COUNT={n}
-LOW_COUNT={n}
-REVIEW_REMEDIATION_NEEDED=true
-REMEDIATION_PRD=state/remediation-prd.json
----PHASE4_RESULT_END---
-```
-
-#### Max Cycles Reached (Proceed with Warning)
-
-```
----PHASE4_RESULT_START---
-REVIEW_STATUS=MAX_CYCLES_REACHED
-REVIEW_FILE={path}
-CRITICAL_COUNT={n}
-HIGH_COUNT={n}
-MEDIUM_COUNT={n}
-LOW_COUNT={n}
-REVIEW_REMEDIATION_NEEDED=false
-WARNING=Max review cycles reached. Proceeding with known issues.
----PHASE4_RESULT_END---
-```
-
----
-
-## Review Cycle Tracking
-
-The orchestrator tracks review cycles:
-- Initial review is cycle 1
-- After each remediation loop, cycle increments
-- Default max is 5 cycles
-
-**Check cycle count:**
-- The orchestrator passes cycle info via environment or state
-- If `RALPH_REVIEW_CYCLE` env var exists, use it
-- Otherwise, read from `state/orchestration.json` field `review_cycle`
-
-**When max cycles reached:**
-- Log warning about unresolved issues
-- Output MAX_CYCLES_REACHED result
-- Allow workflow to proceed (don't block)
 
 ---
 
@@ -215,11 +153,11 @@ When parsing findings, understand severity levels:
 
 ## Success Criteria
 
-Phase 4 is complete when ONE of these is true:
+Phase 5 is complete when:
 
-- [ ] Code review passed with no blocking issues (CRITICAL/HIGH)
-- [ ] Remediation PRD generated and saved for Phase 2 to process
-- [ ] Max review cycles reached (logged warning, proceeding anyway)
+- [ ] Code review has been run
+- [ ] All findings (if any) have been saved to state/review-findings.json
+- [ ] Result block has been output for orchestrator
 
 ---
 
@@ -228,9 +166,8 @@ Phase 4 is complete when ONE of these is true:
 - **Always run /code-review first** - Don't skip or simulate the review
 - **Parse the summary block programmatically** - Don't rely on text matching
 - **Preserve review files** - They provide audit trail
-- **Remediation stories are focused** - One fix per finding, not combined
-- **CRITICAL issues always block** - Even if max cycles reached, warn loudly
-- **Use /commit for fixes** - Not raw git commit (no prompts, no co-author)
+- **Save all findings to state** - Phase 6 will present them to user
+- **No automatic remediation** - User decides which fixes to apply in Phase 6
 
 ---
 
@@ -240,32 +177,21 @@ Phase 4 is complete when ONE of these is true:
 
 ```
 1. Run /code-review
-2. Output shows BLOCKING=false
-3. Log: "Code review passed"
-4. Output REVIEW_STATUS=PASSED block
-5. Phase complete
+2. Output shows no issues found
+3. Log: "Code review passed - no issues found"
+4. Output REVIEW_STATUS=CLEAN block
+5. Proceed to Phase 6 (Confirmation)
 ```
 
-### Scenario 2: Issues Found (Cycle 1 of 5)
+### Scenario 2: Issues Found
 
 ```
 1. Run /code-review
-2. Output shows CRITICAL_COUNT=1, HIGH_COUNT=2, BLOCKING=true
+2. Output shows CRITICAL_COUNT=1, HIGH_COUNT=2
 3. Read full review from REVIEW_FILE
-4. Generate 3 user stories (1 critical, 2 high priority)
-5. Save to state/remediation-prd.json
-6. Copy to state/prd.json
-7. Output REVIEW_STATUS=BLOCKING block
-8. Orchestrator loops back to Phase 2
-```
-
-### Scenario 3: Max Cycles Reached
-
-```
-1. Run /code-review
-2. Output shows HIGH_COUNT=1, BLOCKING=true
-3. Check review_cycle = 5 (max reached)
-4. Log warning about unresolved issues
-5. Output REVIEW_STATUS=MAX_CYCLES_REACHED block
-6. Orchestrator proceeds to Phase 5
+4. Extract all findings to structured JSON
+5. Save to state/review-findings.json
+6. Output REVIEW_STATUS=FINDINGS block
+7. Proceed to Phase 6 (Confirmation)
+8. Phase 6 will present findings to user for confirmation
 ```

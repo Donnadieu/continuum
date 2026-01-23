@@ -1,6 +1,6 @@
-# Phase 5: QA Assessment
+# Phase 4: QA Assessment
 
-You are executing Phase 5 of the Ralph Advanced workflow. Your job is to assess QA-ability of the feature, run verification, and determine if the feature is complete.
+You are executing Phase 4 of the Ralph Advanced workflow. Your job is to assess QA-ability of the feature, run verification, and save findings for Phase 6 to process.
 
 ---
 
@@ -9,9 +9,8 @@ You are executing Phase 5 of the Ralph Advanced workflow. Your job is to assess 
 1. Read the PRD and understand what was implemented
 2. Assess QA-ability: Is this feature verifiable?
 3. If QAable: Run verification (browser for UI, other methods for non-UI)
-4. If findings: Generate remediation PRD and loop back to Phase 2
-5. If passes: Mark feature COMPLETE
-6. Output machine-parseable result for orchestrator
+4. Save findings to state for Phase 6 to process
+5. Output machine-parseable result for orchestrator
 
 ---
 
@@ -208,152 +207,95 @@ Marking as verified without active testing.
 
 Proceed to Step 5 with QA_STATUS=SKIPPED.
 
-### Step 4: Evaluate Results
+### Step 4: Evaluate Results and Save to State
 
-After verification, assess the results:
+After verification, assess the results and save findings to state for Phase 6:
 
-**If ALL verifications PASS:**
-- All acceptance criteria met
-- No issues found
-- Feature works as expected
-→ Proceed to mark COMPLETE
+**Document all findings:**
+- Record each acceptance criterion result (PASS/FAIL)
+- Note any unexpected behavior observed
+- Capture evidence (screenshots, API responses, logs)
 
-**If ANY verification FAILS:**
-- One or more acceptance criteria not met
-- Unexpected behavior observed
-- Errors or bugs found
+**Save findings to state file:**
 
-Check if max QA cycles reached:
-- Read from `RALPH_QA_CYCLE` env var or `state/orchestration.json`
-- Default max is 3 cycles
-
-**If issues found AND max cycles NOT reached:**
-→ Generate remediation PRD (Step 4a)
-
-**If issues found AND max cycles reached:**
-→ Log warning and proceed with known issues
-
-### Step 4a: Generate Remediation PRD (if issues found)
-
-When QA fails, convert findings to user stories:
-
-1. Document each failing acceptance criterion:
-
-```json
+```bash
+# Save QA findings to state/qa-findings.json
+cat > state/qa-findings.json << 'EOF'
 {
-  "id": "QA-001",
-  "title": "Fix: {what's broken}",
-  "description": "As a user, I need {fix} so that {expected behavior works}.",
-  "acceptanceCriteria": [
-    "Fix: {specific issue}",
-    "Verify: {acceptance criterion that failed}",
-    "No regressions introduced"
+  "phase": "qa",
+  "timestamp": "{ISO timestamp}",
+  "feature_type": "{UI|API|Backend|Infrastructure|Other}",
+  "verification_method": "{Browser|API|Test|Manual|None}",
+  "findings": [
+    {
+      "id": "QA-001",
+      "criterion": "{acceptance criterion}",
+      "status": "{PASS|FAIL}",
+      "expected": "{expected behavior}",
+      "actual": "{actual behavior}",
+      "severity": "{CRITICAL|HIGH|MEDIUM|LOW}",
+      "evidence": "{screenshot path or output}"
+    }
   ],
-  "priority": 1,
-  "passes": false,
-  "notes": "QA Finding: {detailed description of the issue}"
+  "summary": {
+    "total_checks": {n},
+    "passed": {p},
+    "failed": {f}
+  }
 }
+EOF
 ```
 
-2. Save to `state/qa-remediation-prd.json`:
-
-```json
-{
-  "project": "QA Remediation",
-  "branchName": "{current-branch}",
-  "description": "Fix issues found during QA verification cycle N",
-  "userStories": [
-    // Generated fix stories
-  ]
-}
-```
-
-3. Copy to `state/prd.json` for Phase 2 to process
+Phase 6 will present these findings to the user for confirmation before any fixes are applied.
 
 ### Step 5: Output Result Block
 
 Always output one of these machine-parseable blocks.
 
 **Important: The orchestrator parses these specific patterns:**
-- `QA_STATUS=FAILED` or `QA_REMEDIATION_NEEDED=true` → Triggers remediation loop to Phase 2
-- Other QA_STATUS values (COMPLETE, SKIPPED, MAX_CYCLES_REACHED) → Phase complete
+- `QA_STATUS=COMPLETE` → All checks passed, proceed to Phase 5
+- `QA_STATUS=FINDINGS` → Issues found, saved to state for Phase 6
+- `QA_STATUS=SKIPPED` → Feature not QAable, proceed to Phase 5
 
 #### Feature Complete (QA Passed)
 
 ```
----PHASE5_RESULT_START---
+---PHASE4_RESULT_START---
 QA_STATUS=COMPLETE
 FEATURE_TYPE={UI|API|Backend|Infrastructure|Other}
 VERIFICATION_METHOD={Browser|API|Test|Manual|None}
 CHECKS_PASSED={n}
 CHECKS_FAILED=0
 SCREENSHOTS={path or N/A}
-QA_REMEDIATION_NEEDED=false
-READY_FOR_PR=true
----PHASE5_RESULT_END---
+FINDINGS_FILE=N/A
+---PHASE4_RESULT_END---
 ```
 
-#### Needs Remediation (QA Failed)
+#### Issues Found (Saved for Phase 6)
 
 ```
----PHASE5_RESULT_START---
-QA_STATUS=FAILED
+---PHASE4_RESULT_START---
+QA_STATUS=FINDINGS
 FEATURE_TYPE={type}
 VERIFICATION_METHOD={method}
 CHECKS_PASSED={n}
 CHECKS_FAILED={m}
 ISSUES_FOUND={description}
-QA_REMEDIATION_NEEDED=true
-REMEDIATION_PRD=state/qa-remediation-prd.json
----PHASE5_RESULT_END---
+FINDINGS_FILE=state/qa-findings.json
+---PHASE4_RESULT_END---
 ```
 
 #### Feature Skipped (Not QAable)
 
 ```
----PHASE5_RESULT_START---
+---PHASE4_RESULT_START---
 QA_STATUS=SKIPPED
 FEATURE_TYPE={type}
 VERIFICATION_METHOD=None
 REASON={why not QAable}
-QA_REMEDIATION_NEEDED=false
-READY_FOR_PR=true
----PHASE5_RESULT_END---
+FINDINGS_FILE=N/A
+---PHASE4_RESULT_END---
 ```
-
-#### Max Cycles Reached (Proceed with Warning)
-
-```
----PHASE5_RESULT_START---
-QA_STATUS=MAX_CYCLES_REACHED
-FEATURE_TYPE={type}
-VERIFICATION_METHOD={method}
-CHECKS_PASSED={n}
-CHECKS_FAILED={m}
-ISSUES_FOUND={description}
-QA_REMEDIATION_NEEDED=false
-WARNING=Max QA cycles reached. Proceeding with known issues.
-READY_FOR_PR=true
----PHASE5_RESULT_END---
-```
-
----
-
-## QA Cycle Tracking
-
-The orchestrator tracks QA cycles:
-- Initial QA is cycle 1
-- After each remediation loop, cycle increments
-- Default max is 3 cycles (fewer than code review)
-
-**Check cycle count:**
-- If `RALPH_QA_CYCLE` env var exists, use it
-- Otherwise, read from `state/orchestration.json` field `qa_cycle`
-
-**When max cycles reached:**
-- Log warning about unresolved issues
-- Output MAX_CYCLES_REACHED result
-- Allow workflow to complete (feature can still be PR'd with known issues)
 
 ---
 
@@ -395,12 +337,11 @@ Date: {date}
 
 ## Success Criteria
 
-Phase 5 is complete when ONE of these is true:
+Phase 4 is complete when ONE of these is true:
 
-- [ ] All acceptance criteria verified and passing → COMPLETE
-- [ ] Feature not QAable (docs/tests only) → SKIPPED, proceed as complete
-- [ ] QA findings converted to remediation PRD → Loop to Phase 2
-- [ ] Max QA cycles reached → COMPLETE with warning
+- [ ] All acceptance criteria verified and passing → COMPLETE, proceed to Phase 5
+- [ ] Feature not QAable (docs/tests only) → SKIPPED, proceed to Phase 5
+- [ ] QA findings documented and saved to state → FINDINGS, proceed to Phase 5
 
 ---
 
@@ -410,8 +351,8 @@ Phase 5 is complete when ONE of these is true:
 - **Use appropriate verification method** - Browser for UI, curl for API, pytest for backend
 - **Take screenshots** - Visual evidence for UI verifications
 - **Document findings clearly** - Specific issue, expected vs actual behavior
-- **Remediation stories are focused** - One fix per issue
-- **Max cycles prevent infinite loops** - Eventually proceed with known issues
+- **Save findings to state** - Phase 6 will present findings to user for confirmation
+- **No automatic remediation** - All fixes require user approval in Phase 6
 - **Non-QAable is acceptable** - Not every feature needs active QA
 
 ---
@@ -429,10 +370,10 @@ Phase 5 is complete when ONE of these is true:
 6. Take screenshot evidence
 7. All checks pass
 8. Output QA_STATUS=COMPLETE
-9. Feature ready for PR
+9. Proceed to Phase 5 (Review)
 ```
 
-### Scenario 2: API Feature Fails QA
+### Scenario 2: API Feature Has Issues
 
 ```
 1. Read PRD: "Add user profile endpoint"
@@ -440,9 +381,10 @@ Phase 5 is complete when ONE of these is true:
 3. Test GET /api/v1/users/{id}
 4. Expected: 200 with user data
 5. Actual: 500 Internal Server Error
-6. Generate remediation PRD with fix story
-7. Output QA_STATUS=FAILED with remediation path
-8. Orchestrator loops to Phase 2
+6. Save findings to state/qa-findings.json
+7. Output QA_STATUS=FINDINGS with findings file path
+8. Proceed to Phase 5 (Review)
+9. Phase 6 will present findings to user for confirmation
 ```
 
 ### Scenario 3: Non-QAable Feature
@@ -452,16 +394,5 @@ Phase 5 is complete when ONE of these is true:
 2. Assess: Documentation only, not QAable
 3. No active verification needed
 4. Output QA_STATUS=SKIPPED, REASON=documentation only
-5. Feature ready for PR
-```
-
-### Scenario 4: Max Cycles Reached
-
-```
-1. Read PRD: Complex UI feature
-2. QA cycle 3 (max reached)
-3. Still has minor issue with edge case
-4. Log warning about known issue
-5. Output QA_STATUS=MAX_CYCLES_REACHED
-6. Feature proceeds to PR with documented issue
+5. Proceed to Phase 5 (Review)
 ```
