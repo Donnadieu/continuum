@@ -222,11 +222,12 @@ RESUME_PHASE=""
 PHASE_1_TOOLS="Read,Write,Edit,Glob,Grep,Bash,AskUserQuestion"
 PHASE_2_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
 PHASE_3_TOOLS="Read,Write,Edit,Glob,Grep,Bash"
-PHASE_4_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
-PHASE_5_TOOLS="Read,Write,Edit,Glob,Grep,Bash,WebFetch"
+PHASE_4_TOOLS="Read,Write,Edit,Glob,Grep,Bash,WebFetch"
+PHASE_5_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
+PHASE_6_TOOLS="Read,Write,Edit,Glob,Grep,Bash,AskUserQuestion"
 
 # Phases (ordered)
-PHASES=("prd" "implement" "simplify" "review" "qa")
+PHASES=("prd" "implement" "simplify" "qa" "review" "confirm")
 
 # Bash 3.2 compatible: function to get phase index (replaces associative array)
 get_phase_index() {
@@ -235,8 +236,9 @@ get_phase_index() {
         prd)       echo 0 ;;
         implement) echo 1 ;;
         simplify)  echo 2 ;;
-        review)    echo 3 ;;
-        qa)        echo 4 ;;
+        qa)        echo 3 ;;
+        review)    echo 4 ;;
+        confirm)   echo 5 ;;
         *)         echo -1 ;;
     esac
 }
@@ -568,7 +570,7 @@ Options:
   --max-qa-cycles N        Maximum QA cycles (default: 3)
   --max-total-iterations N Maximum total iterations across all remediation cycles (default: 20)
   --skip-simplify          Skip Phase 3 (Code Simplifier)
-  --skip-qa                Skip Phase 5 (QA Assessment)
+  --skip-qa                Skip Phase 4 (QA Assessment)
   --skip-permissions       ⚠️  DANGEROUS: Bypass all permission checks (requires confirmation)
   --resume                 Resume from last saved state
   -h, --help               Show this help message
@@ -586,15 +588,17 @@ Security:
   - Phase 1 (PRD):       Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
   - Phase 2 (Implement): Read, Write, Edit, Glob, Grep, Bash, Task
   - Phase 3 (Simplify):  Read, Write, Edit, Glob, Grep, Bash
-  - Phase 4 (Review):    Read, Write, Edit, Glob, Grep, Bash, Task
-  - Phase 5 (QA):        Read, Write, Edit, Glob, Grep, Bash, WebFetch
+  - Phase 4 (QA):        Read, Write, Edit, Glob, Grep, Bash, WebFetch
+  - Phase 5 (Review):    Read, Write, Edit, Glob, Grep, Bash, Task
+  - Phase 6 (Confirm):   Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 
 Phases:
   1. PRD         - Convert input to prd.json via interactive questions
   2. Implement   - Run Ralph Simple loop to implement user stories
   3. Simplify    - Run code-simplifier plugin (optional)
-  4. Review      - Run 4-agent code review with remediation loop
-  5. QA          - Run QA assessment and verification
+  4. QA          - Run QA assessment and verification
+  5. Review      - Run 4-agent code review
+  6. Confirm     - User confirmation of findings with targeted fixes
 
 Resume:
   When using --resume, the orchestrator:
