@@ -1133,6 +1133,7 @@ run_phase_4_review() {
     # to prevent leakage to other processes or the parent shell
     export RALPH_REVIEW_CYCLE="$review_cycle"
     export RALPH_MAX_REVIEW_CYCLES="$max_cycles"
+    export CODE_REVIEW_PARSEABLE="true"
 
     log_info "Review cycle $review_cycle of $max_cycles"
 
@@ -1144,7 +1145,7 @@ run_phase_4_review() {
         review_output="$CLAUDE_OUTPUT"
 
         # Unset exported variables to prevent leakage to other processes
-        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES
+        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES CODE_REVIEW_PARSEABLE
 
         # Check if remediation is needed (blocking findings)
         # Use precise pattern matching to avoid false positives from words like:
@@ -1178,7 +1179,7 @@ run_phase_4_review() {
         fi
     else
         # Unset exported variables even when skipped
-        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES
+        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES CODE_REVIEW_PARSEABLE
         log_warn "Phase 4 prompt not found: $prompt_file"
         update_state "phase_status.review" '"skipped"'
     fi
