@@ -747,6 +747,7 @@ state = {
     "skip_qa": skip_qa,
     "feature_branch": None,
     "confirmed_findings": [],
+    "qa_findings_file": None,
     "review_findings_file": None,
     "started_at": timestamp,
     "updated_at": timestamp,
@@ -1221,22 +1222,16 @@ run_phase_5_review() {
     update_state "current_phase" '"review"'
     update_state "phase_status.review" '"running"'
 
+    # Increment review cycle counter
     local review_cycle
     review_cycle=$(get_state "review_cycle")
     review_cycle=$((review_cycle + 1))
     update_state "review_cycle" "$review_cycle"
 
-    local max_cycles
-    max_cycles=$(get_state "max_review_cycles")
-
-    # Export cycle information as environment variables for Claude subprocess
-    # These are scoped: exported before run_claude_capture, unset after completion
-    # to prevent leakage to other processes or the parent shell
-    export RALPH_REVIEW_CYCLE="$review_cycle"
-    export RALPH_MAX_REVIEW_CYCLES="$max_cycles"
+    # Export CODE_REVIEW_PARSEABLE to get structured output from /code-review
     export CODE_REVIEW_PARSEABLE="true"
 
-    log_info "Review cycle $review_cycle of $max_cycles"
+    log_info "Review cycle $review_cycle"
 
     local prompt_file="$PROMPTS_DIR/phase5-review.md"
 
@@ -1246,44 +1241,30 @@ run_phase_5_review() {
         review_output="$CLAUDE_OUTPUT"
 
         # Unset exported variables to prevent leakage to other processes
-        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES CODE_REVIEW_PARSEABLE
+        unset CODE_REVIEW_PARSEABLE
 
-        # Check if remediation is needed (blocking findings)
-        # Use precise pattern matching to avoid false positives from words like:
-        # - "this is a CRITICAL feature" (not a finding)
-        # - "HIGH performance mode" (not a finding)
-        # - "MEDIUM sized text" (not a finding)
-        #
-        # Expected patterns from Phase 5 parseable output block:
-        # - BLOCKING=true                    -> blocking issues found
-        # - CRITICAL_COUNT=[1-9]            -> one or more critical issues
-        # - HIGH_COUNT=[1-9]                -> one or more high issues
-        # - REVIEW_REMEDIATION_NEEDED=true  -> explicit remediation signal
-        #
-        # Note: MEDIUM_COUNT is intentionally NOT included - only CRITICAL and HIGH are blocking.
-        # We use word boundaries via grep -w where possible, and explicit patterns
-        # for the structured output fields to ensure only parseable output triggers remediation.
-        if echo "$review_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-            if [[ $review_cycle -ge $max_cycles ]]; then
-                log_warn "Max review cycles ($max_cycles) reached. Proceeding with warnings."
-                update_state "phase_status.review" '"completed_with_warnings"'
-            else
-                log_info "Issues found. Generating remediation PRD and looping back to Phase 2."
-                # The phase5-review prompt should handle creating remediation PRD
-                # and the orchestrator will loop back to Phase 2
-                update_state "phase_status.review" '"needs_remediation"'
-                return 2  # Special return code for remediation loop
-            fi
+        # Check for review findings and save to state
+        # Phase 5 outputs REVIEW_STATUS=FINDINGS when issues found (saved to state/review-findings.json)
+        # Phase 5 outputs REVIEW_STATUS=CLEAN when no issues found
+        if echo "$review_output" | grep -qE "REVIEW_STATUS=FINDINGS"; then
+            log_info "Review findings saved to state. Proceeding to Phase 6 (Confirmation)."
+            # Record the findings file path in state for Phase 6
+            update_state "review_findings_file" '"state/review-findings.json"'
+            update_state "phase_status.review" '"completed_with_findings"'
+            log_success "Phase 5 (Review) completed - findings recorded for Phase 6."
         else
+            # REVIEW_STATUS=CLEAN or no issues found
             update_state "phase_status.review" '"completed"'
-            log_success "Phase 5 (Review) completed - no significant issues found."
+            log_success "Phase 5 (Review) completed - no issues found."
         fi
     else
         # Unset exported variables even when skipped
-        unset RALPH_REVIEW_CYCLE RALPH_MAX_REVIEW_CYCLES CODE_REVIEW_PARSEABLE
+        unset CODE_REVIEW_PARSEABLE
         log_warn "Phase 5 prompt not found: $prompt_file"
         update_state "phase_status.review" '"skipped"'
     fi
+
+    return 0
 }
 
 run_phase_4_qa() {
@@ -1298,22 +1279,13 @@ run_phase_4_qa() {
     update_state "current_phase" '"qa"'
     update_state "phase_status.qa" '"running"'
 
-    # Increment QA cycle counter (matching pattern from run_phase_5_review)
+    # Increment QA cycle counter
     local qa_cycle
     qa_cycle=$(get_state "qa_cycle")
     qa_cycle=$((qa_cycle + 1))
     update_state "qa_cycle" "$qa_cycle"
 
-    local max_cycles
-    max_cycles=$(get_state "max_qa_cycles")
-
-    # Export cycle information as environment variables for Claude subprocess
-    # These are scoped: exported before run_claude_capture, unset after completion
-    # to prevent leakage to other processes or the parent shell
-    export RALPH_QA_CYCLE="$qa_cycle"
-    export RALPH_MAX_QA_CYCLES="$max_cycles"
-
-    log_info "QA cycle $qa_cycle of $max_cycles"
+    log_info "QA cycle $qa_cycle"
 
     local prompt_file="$PROMPTS_DIR/phase4-qa.md"
 
@@ -1322,30 +1294,31 @@ run_phase_4_qa() {
         run_claude_capture 4 "$(cat "$prompt_file")"
         qa_output="$CLAUDE_OUTPUT"
 
-        # Unset exported variables to prevent leakage to other processes
-        unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
-
-        # Check if QA findings need remediation
-        # Phase 4 outputs QA_STATUS=FAILED or QA_REMEDIATION_NEEDED=true when issues found
-        if echo "$qa_output" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
-            if [[ $qa_cycle -ge $max_cycles ]]; then
-                log_warn "Max QA cycles ($max_cycles) reached. Proceeding with warnings."
-                update_state "phase_status.qa" '"completed_with_warnings"'
-            else
-                log_info "QA issues found. Looping back to Phase 2 for fixes."
-                update_state "phase_status.qa" '"needs_remediation"'
-                return 2  # Special return code for remediation loop
-            fi
+        # Check for QA findings and save to state
+        # Phase 4 outputs QA_STATUS=FINDINGS when issues found (saved to state/qa-findings.json)
+        # Phase 4 outputs QA_STATUS=COMPLETE when all checks pass
+        # Phase 4 outputs QA_STATUS=SKIPPED when feature is not QAable
+        if echo "$qa_output" | grep -qE "QA_STATUS=FINDINGS"; then
+            log_info "QA findings saved to state. Proceeding to Phase 5 (Review)."
+            # Record the findings file path in state for Phase 6
+            update_state "qa_findings_file" '"state/qa-findings.json"'
+            update_state "phase_status.qa" '"completed_with_findings"'
+            log_success "Phase 4 (QA) completed - findings recorded for Phase 6."
+        elif echo "$qa_output" | grep -qE "QA_STATUS=SKIPPED"; then
+            log_info "Feature not QAable - proceeding to Phase 5 (Review)."
+            update_state "phase_status.qa" '"skipped"'
+            log_success "Phase 4 (QA) completed - skipped (not QAable)."
         else
+            # QA_STATUS=COMPLETE or no issues found
             update_state "phase_status.qa" '"completed"'
             log_success "Phase 4 (QA) completed - all checks passed."
         fi
     else
-        # Unset exported variables even when skipped
-        unset RALPH_QA_CYCLE RALPH_MAX_QA_CYCLES
         log_warn "Phase 4 prompt not found: $prompt_file"
         update_state "phase_status.qa" '"skipped"'
     fi
+
+    return 0
 }
 
 #------------------------------------------------------------------------------
