@@ -80,17 +80,14 @@ Add a dark mode toggle to the application settings.
 
 ## CLI Options
 
-| Option                     | Default | Description                                                            |
-| -------------------------- | ------- | ---------------------------------------------------------------------- |
-| `--max-iterations N`       | 50      | Maximum iterations per implementation phase                            |
-| `--max-review-cycles N`    | 5       | Maximum code review cycles before proceeding                           |
-| `--max-qa-cycles N`        | 3       | Maximum QA cycles before proceeding                                    |
-| `--max-total-iterations N` | 20      | Maximum total iterations across all remediation cycles                 |
-| `--skip-simplify`          | false   | Skip Phase 3 (Code Simplifier)                                         |
-| `--skip-qa`                | false   | Skip Phase 5 (QA Assessment)                                           |
-| `--skip-permissions`       | false   | ⚠️ **DANGEROUS**: Bypass all permission checks (requires confirmation) |
-| `--resume`                 | false   | Resume from last saved state                                           |
-| `-h, --help`               | -       | Show help message                                                      |
+| Option               | Default | Description                                                            |
+| -------------------- | ------- | ---------------------------------------------------------------------- |
+| `--max-iterations N` | 50      | Maximum iterations per implementation phase                            |
+| `--skip-simplify`    | false   | Skip Phase 3 (Code Simplifier)                                         |
+| `--skip-qa`          | false   | Skip Phase 4 (QA Assessment)                                           |
+| `--skip-permissions` | false   | ⚠️ **DANGEROUS**: Bypass all permission checks (requires confirmation) |
+| `--resume`           | false   | Resume from last saved state                                           |
+| `-h, --help`         | -       | Show help message                                                      |
 
 ### Examples
 
@@ -100,9 +97,6 @@ Add a dark mode toggle to the application settings.
 
 # Faster workflow (skip optional phases)
 /ralph-advanced --skip-simplify --skip-qa feature.md
-
-# Limit review cycles for quicker completion
-/ralph-advanced --max-review-cycles 2 feature.md
 
 # Resume after interruption
 /ralph-advanced --resume
@@ -122,8 +116,9 @@ By default, Ralph Advanced runs with **restricted permissions**. Each phase has 
 | Phase 1 (PRD)       | Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion |
 | Phase 2 (Implement) | Read, Write, Edit, Glob, Grep, Bash, Task            |
 | Phase 3 (Simplify)  | Read, Write, Edit, Glob, Grep, Bash                  |
-| Phase 4 (Review)    | Read, Write, Edit, Glob, Grep, Bash, Task            |
-| Phase 5 (QA)        | Read, Write, Edit, Glob, Grep, Bash, WebFetch        |
+| Phase 4 (QA)        | Read, Write, Edit, Glob, Grep, Bash, WebFetch        |
+| Phase 5 (Review)    | Read, Write, Edit, Glob, Grep, Bash, Task            |
+| Phase 6 (Confirm)   | Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion |
 
 This ensures Claude cannot perform unexpected operations outside each phase's scope.
 
@@ -155,27 +150,31 @@ The `--skip-permissions` flag bypasses ALL permission restrictions. When enabled
 ## Workflow Phases
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                                                                 │
-│  ┌─────────┐    ┌───────────┐    ┌──────────┐    ┌──────────┐ │
-│  │ Phase 1 │───▶│  Phase 2  │───▶│ Phase 3  │───▶│ Phase 4  │ │
-│  │   PRD   │    │ Implement │    │ Simplify │    │  Review  │ │
-│  └─────────┘    └───────────┘    └──────────┘    └──────────┘ │
-│                       ▲                               │        │
-│                       │    ◀──────── if issues ───────┤        │
-│                       │                               ▼        │
-│                       │                          ┌──────────┐  │
-│                       │                          │ Phase 5  │  │
-│                       └──────── if issues ───────│    QA    │  │
-│                                                  └──────────┘  │
-│                                                        │       │
-│                                                        ▼       │
-│                                                  ┌──────────┐  │
-│                                                  │ Complete │  │
-│                                                  │ (PR Ready)│  │
-│                                                  └──────────┘  │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                                                                             │
+│  ┌─────────┐    ┌───────────┐    ┌──────────┐    ┌──────────┐    ┌───────┐ │
+│  │ Phase 1 │───▶│  Phase 2  │───▶│ Phase 3  │───▶│ Phase 4  │───▶│Phase 5│ │
+│  │   PRD   │    │ Implement │    │ Simplify │    │    QA    │    │Review │ │
+│  └─────────┘    └───────────┘    └──────────┘    └──────────┘    └───────┘ │
+│                                                                       │     │
+│                                                                       ▼     │
+│                                                                 ┌─────────┐ │
+│                                                                 │ Phase 6 │ │
+│                                                                 │ Confirm │ │
+│                                                                 └─────────┘ │
+│                                                                       │     │
+│                                                   ┌───────────────────┘     │
+│                                                   │                         │
+│                                                   ▼                         │
+│                                            ┌────────────┐                   │
+│                                            │  Complete  │                   │
+│                                            │ (PR Ready) │                   │
+│                                            └────────────┘                   │
+│                                                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Linear Flow (Schema 2.0): No automatic remediation loops.
+Findings from QA and Review are collected and presented in Phase 6 for user confirmation.
 ```
 
 ### Phase 1: PRD Generation
@@ -203,16 +202,7 @@ Simplifies code without changing behavior.
 - Reverts if tests fail after simplification
 - Custom plugin path: Set `RALPH_CODE_SIMPLIFIER_PATH` environment variable
 
-### Phase 4: Code Review
-
-Runs 4-agent parallel code review.
-
-- Agents: Backend API, Backend Infra, Frontend, Architecture
-- Findings categorized: CRITICAL, HIGH, MEDIUM, LOW
-- CRITICAL/HIGH findings trigger remediation loop (MEDIUM/LOW are non-blocking)
-- Maximum 5 cycles (configurable via `--max-review-cycles`)
-
-### Phase 5: QA Assessment (Optional)
+### Phase 4: QA Assessment (Optional)
 
 Verifies feature works as expected.
 
@@ -221,39 +211,41 @@ Verifies feature works as expected.
 - Falls back to API testing, test execution, or manual verification
 - Skips gracefully when dev-browser not installed or feature is non-QA-able
 - Custom dev-browser path: Set `RALPH_DEV_BROWSER_PATH` environment variable
+- **Findings saved to state** for Phase 6 confirmation (no automatic remediation)
+
+### Phase 5: Code Review
+
+Runs 4-agent parallel code review.
+
+- Agents: Backend API, Backend Infra, Frontend, Architecture
+- Findings categorized: CRITICAL, HIGH, MEDIUM, LOW
+- **Findings saved to state** for Phase 6 confirmation (no automatic remediation)
+
+### Phase 6: User Confirmation
+
+Presents findings from QA and Review phases for user decision.
+
+- Uses `AskUserQuestion` to present each finding
+- User can choose to: **Fix**, **Skip**, or **Defer** each finding
+- Confirmed fixes are bundled into a targeted-fix PRD
+- Single implementation pass for confirmed fixes only
+- Deferred findings saved for future attention
+- **Linear flow**: No automatic remediation loops
 
 ## Configuration
 
 ### Environment Variables
 
-| Variable                     | Default             | Description                                                                              |
-| ---------------------------- | ------------------- | ---------------------------------------------------------------------------------------- |
-| `RALPH_STATE_DIR`            | `$PLUGIN_DIR/state` | Custom state directory. Contains orchestration.json and PRD files.                       |
-| `RALPH_CODE_SIMPLIFIER_PATH` | (none)              | Custom path to code-simplifier plugin. Checked before standard locations.                |
-| `RALPH_DEV_BROWSER_PATH`     | (none)              | Custom path to dev-browser skill. Checked before standard locations.                     |
-| `RALPH_TEST_TIMEOUT`         | `60`                | Test timeout in seconds for test execution.                                              |
-| `RALPH_REVIEW_CYCLE`         | (auto)              | **Scoped**: Current review cycle number (1-based). Exported before Phase 4, unset after. |
-| `RALPH_MAX_REVIEW_CYCLES`    | (auto)              | **Scoped**: Maximum review cycles allowed. Exported before Phase 4, unset after.         |
-| `RALPH_QA_CYCLE`             | (auto)              | **Scoped**: Current QA cycle number (1-based). Exported before Phase 5, unset after.     |
-| `RALPH_MAX_QA_CYCLES`        | (auto)              | **Scoped**: Maximum QA cycles allowed. Exported before Phase 5, unset after.             |
+| Variable                     | Default             | Description                                                               |
+| ---------------------------- | ------------------- | ------------------------------------------------------------------------- |
+| `RALPH_STATE_DIR`            | `$PLUGIN_DIR/state` | Custom state directory. Contains orchestration.json and PRD files.        |
+| `RALPH_CODE_SIMPLIFIER_PATH` | (none)              | Custom path to code-simplifier plugin. Checked before standard locations. |
+| `RALPH_DEV_BROWSER_PATH`     | (none)              | Custom path to dev-browser skill. Checked before standard locations.      |
+| `RALPH_TEST_TIMEOUT`         | `60`                | Test timeout in seconds for test execution.                               |
 
-### Cycle Tracking Environment Variables
+### Scoped Environment Variables (Export Lifecycle)
 
-The orchestrator exports cycle tracking environment variables before running Phase 4 and Phase 5. These allow prompts and scripts to access the current cycle information:
-
-```bash
-# Available in Phase 4 (Code Review)
-echo "Review cycle: $RALPH_REVIEW_CYCLE of $RALPH_MAX_REVIEW_CYCLES"
-
-# Available in Phase 5 (QA)
-echo "QA cycle: $RALPH_QA_CYCLE of $RALPH_MAX_QA_CYCLES"
-```
-
-**Note:** These are automatically set by the orchestrator and read from the state file. They are read-only and should not be modified manually.
-
-#### Export Lifecycle (Scoped Variables)
-
-The cycle tracking variables are **scoped** to prevent environment pollution:
+Some environment variables are **scoped** to specific phases to prevent environment pollution:
 
 1. **Exported** before `run_claude_capture` is called
 2. **Available** to the Claude subprocess during phase execution
@@ -268,12 +260,9 @@ This scoping ensures:
 
 **Intentionally Exported Variables:**
 
-| Variable                  | Scope        | Purpose                                      |
-| ------------------------- | ------------ | -------------------------------------------- |
-| `RALPH_REVIEW_CYCLE`      | Phase 4 only | Allow review prompt to display current cycle |
-| `RALPH_MAX_REVIEW_CYCLES` | Phase 4 only | Allow review prompt to display max cycles    |
-| `RALPH_QA_CYCLE`          | Phase 5 only | Allow QA prompt to display current cycle     |
-| `RALPH_MAX_QA_CYCLES`     | Phase 5 only | Allow QA prompt to display max cycles        |
+| Variable                | Scope        | Purpose                                                |
+| ----------------------- | ------------ | ------------------------------------------------------ |
+| `CODE_REVIEW_PARSEABLE` | Phase 5 only | Request structured output from `/code-review` skill    |
 
 ### Custom Plugin Paths
 
@@ -323,12 +312,9 @@ This section documents the complete behavior when environment variables are miss
 
 These variables are automatically exported by the orchestrator. Do NOT set them manually.
 
-| Variable                  | Set Before | Value Source                   | Behavior When Read Without Export                           |
-| ------------------------- | ---------- | ------------------------------ | ----------------------------------------------------------- |
-| `RALPH_REVIEW_CYCLE`      | Phase 4    | State file `review_cycle`      | Undefined. Prompts should read from state file as fallback. |
-| `RALPH_MAX_REVIEW_CYCLES` | Phase 4    | State file `max_review_cycles` | Undefined. Use CLI default (5) as fallback.                 |
-| `RALPH_QA_CYCLE`          | Phase 5    | State file `qa_cycle`          | Undefined. Prompts should read from state file as fallback. |
-| `RALPH_MAX_QA_CYCLES`     | Phase 5    | State file `max_qa_cycles`     | Undefined. Use CLI default (3) as fallback.                 |
+| Variable                | Set Before | Value Source | Behavior When Read Without Export    |
+| ----------------------- | ---------- | ------------ | ------------------------------------ |
+| `CODE_REVIEW_PARSEABLE` | Phase 5    | Literal      | Undefined. Code review uses default. |
 
 #### Internal Variables (Not User-Configurable)
 
@@ -411,31 +397,39 @@ export RALPH_STATE_DIR=/path/to/custom/state
 /ralph-advanced feature.md
 ```
 
-### State File Contents
+### State File Contents (Schema 2.0)
 
 ```json
 {
+  "schema_version": "2.0",
   "input_file": "feature-idea.md",
   "current_phase": "review",
   "phase_status": {
     "prd": "completed",
     "implement": "completed",
     "simplify": "skipped",
+    "qa": "completed_with_findings",
     "review": "running",
-    "qa": "pending"
+    "confirm": "pending"
   },
   "review_cycle": 1,
-  "qa_cycle": 0,
-  "total_iterations": 3,
-  "max_review_cycles": 5,
-  "max_qa_cycles": 3,
-  "max_total_iterations": 20,
+  "qa_cycle": 1,
+  "confirm_cycle": 0,
+  "confirmed_findings": [],
+  "qa_findings_file": "state/qa-findings.json",
+  "review_findings_file": null,
   "started_at": "2024-01-15T10:30:00Z",
   "updated_at": "2024-01-15T11:45:00Z"
 }
 ```
 
-The `total_iterations` field tracks iterations across all remediation cycles (both review and QA). When it reaches `max_total_iterations`, the workflow exits with an error to prevent infinite loops.
+**Schema 2.0 Notes:**
+
+- `phase_status.confirm` tracks the Phase 6 User Confirmation status
+- `completed_with_findings` indicates a phase completed but has findings for Phase 6
+- `confirmed_findings` stores user decisions (fix, skip, defer) from Phase 6
+- `qa_findings_file` and `review_findings_file` track finding file locations
+- **Linear flow**: No automatic remediation loops. All findings go to Phase 6 for user confirmation.
 
 Use `--resume` to continue from where you left off if the workflow is interrupted.
 
@@ -470,9 +464,10 @@ On successful completion:
 │   ├── phase1-prd.md         # PRD generation prompt
 │   ├── phase2-implement.md   # Implementation prompt
 │   ├── phase3-simplify.md    # Simplification prompt
-│   ├── phase4-review.md      # Code review prompt
-│   ├── phase5-qa.md          # QA assessment prompt
-│   └── remediation-prd.md    # Finding → Story conversion
+│   ├── phase4-qa.md          # QA assessment prompt (Schema 2.0: QA is Phase 4)
+│   ├── phase5-review.md      # Code review prompt (Schema 2.0: Review is Phase 5)
+│   ├── phase6-confirm.md     # User confirmation prompt (Schema 2.0)
+│   └── remediation-prd.md    # Finding → Story conversion (for Phase 6)
 ├── ralph-simple/
 │   ├── ralph.sh              # Implementation loop script
 │   ├── prompt.md             # Implementation instructions
@@ -517,7 +512,7 @@ Run `bash .claude/plugins/ralph-advanced/tests/run-tests.sh` without arguments t
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Core**           | `plugin-structure`, `state-management`, `cli-flags`, `phase-prompts`, `resume`, `prerequisites`, `skip-flags`, `core-functions`                                                 |
 | **Security**       | `heredoc-injection-safety`, `ralph-simple-injection`, `ralph-simple-strict-shell`, `rm-rf-safety`, `temp-filename-security`, `error-message-escaping`, `branch-name-validation` |
-| **Remediation**    | `remediation-loop`, `total-iteration-cap`, `qa-cycle-tracking`, `qa-output-parsing`, `cycle-env-vars`, `prd-backup-restoration`                                                 |
+| **Linear Flow**    | `remediation-loop`, `total-iteration-cap`, `qa-cycle-tracking`, `qa-output-parsing`, `cycle-env-vars`, `prd-backup-restoration`, `user-confirmation-flow`                       |
 | **Infrastructure** | `file-locking`, `orphaned-temp-cleanup`, `isolation`, `exit-code-capture`, `phase2-prompt-fallback`, `test-timeouts`                                                            |
 | **Parsing**        | `parseable-block-validation`, `grep-pattern-false-positives`, `scoped-env-vars`                                                                                                 |
 | **Documentation**  | `state-file-location-docs`, `env-var-fallback-docs`                                                                                                                             |
@@ -534,7 +529,7 @@ The test suite verifies:
 - **Resume functionality**: Resume from completed, running, failed, needs_remediation states
 - **Prerequisites**: git, python3 availability and state directory access
 - **Skip flags**: `--skip-simplify` and `--skip-qa` behavior
-- **Remediation loop**: Review cycle increment, max cycles detection, remediation flow
+- **Linear flow**: Phase execution, findings collection, user confirmation flow (Schema 2.0)
 - **Security**: Injection prevention, safe temp files, branch validation, rm -rf safety
 
 ## Completion Signaling: The Promise Tag
@@ -588,10 +583,12 @@ Each phase of Ralph Advanced requires specific Claude Code tools. If a required 
 | **Phase 2: Implement** | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for code implementation                   |
 | **Phase 2: Implement** | `Task`                                          | Spawns sub-agents for parallel work                       |
 | **Phase 3: Simplify**  | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for code simplification                   |
-| **Phase 4: Review**    | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for code review                           |
-| **Phase 4: Review**    | `Task`                                          | Spawns 4 parallel review agents                           |
-| **Phase 5: QA**        | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for QA assessment                         |
-| **Phase 5: QA**        | `WebFetch`                                      | Network requests for API testing (when needed)            |
+| **Phase 4: QA**        | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for QA assessment                         |
+| **Phase 4: QA**        | `WebFetch`                                      | Network requests for API testing (when needed)            |
+| **Phase 5: Review**    | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for code review                           |
+| **Phase 5: Review**    | `Task`                                          | Spawns 4 parallel review agents                           |
+| **Phase 6: Confirm**   | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for confirmation phase                    |
+| **Phase 6: Confirm**   | `AskUserQuestion`                               | **Critical**: Presents findings for user decisions        |
 
 ### Optional Tools
 
@@ -615,8 +612,9 @@ When using default (restricted) permissions, each phase has access only to its s
 # Phase 1 tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 # Phase 2 tools: Read, Write, Edit, Glob, Grep, Bash, Task
 # Phase 3 tools: Read, Write, Edit, Glob, Grep, Bash
-# Phase 4 tools: Read, Write, Edit, Glob, Grep, Bash, Task
-# Phase 5 tools: Read, Write, Edit, Glob, Grep, Bash, WebFetch
+# Phase 4 tools: Read, Write, Edit, Glob, Grep, Bash, WebFetch (QA)
+# Phase 5 tools: Read, Write, Edit, Glob, Grep, Bash, Task (Review)
+# Phase 6 tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion (Confirm)
 ```
 
 When using `--skip-permissions`, all tools are available in all phases:
@@ -696,33 +694,17 @@ Use `--resume` to continue from the last saved state:
 /ralph-advanced --resume
 ```
 
-### Max review cycles reached
+### Too many findings in Phase 6
 
-The workflow will proceed with warnings. Increase the limit if needed:
+If Phase 6 presents many findings, you can:
 
-```bash
-/ralph-advanced --max-review-cycles 10 feature.md
-```
-
-### Max total iterations reached
-
-The workflow has gone through too many remediation cycles and will exit. This may indicate:
-
-- Persistent issues that cannot be automatically fixed
-- A complex codebase requiring manual intervention
-- Review or QA criteria that are too strict
-
-Options:
+1. **Fix important ones**: Select "Fix" for critical issues
+2. **Skip minor ones**: Select "Skip" for low-priority items
+3. **Defer for later**: Select "Defer" to save for future attention
 
 ```bash
-# Increase the total iteration limit
-/ralph-advanced --max-total-iterations 30 feature.md
-
-# Skip problematic phases
+# Skip QA to reduce findings
 /ralph-advanced --skip-qa feature.md
-
-# Or adjust per-phase limits
-/ralph-advanced --max-review-cycles 3 --max-qa-cycles 2 feature.md
 ```
 
 ### Orphaned temp files consuming disk space
@@ -743,26 +725,29 @@ rm -rf ${TMPDIR:-/tmp}/ralph-advanced.* 2>/dev/null
 
 ### PRD Backup and Restoration
 
-During remediation cycles (Phase 4 Code Review or Phase 5 QA), the workflow may generate a new PRD with fix stories. To preserve your original feature PRD, Ralph Advanced automatically backs it up.
+When Phase 6 (User Confirmation) generates a targeted-fix PRD, Ralph Advanced backs up your original feature PRD.
 
-#### How Backup Works
+#### How Backup Works (Schema 2.0)
 
-1. **First remediation cycle**: Before copying the remediation PRD to `state/prd.json`, the orchestrator backs up the original to `state/original-prd.json`
-2. **Subsequent cycles**: The backup is only created once (first time only) to preserve the original feature stories
-3. **Remediation PRDs**: Saved separately as `state/remediation-prd.json` (code review) or `state/qa-remediation-prd.json` (QA)
+1. **Phase 6**: User confirms fixes from QA and Review findings
+2. **Backup created**: Original PRD backed up to `state/original-prd.json`
+3. **Targeted fixes**: Confirmed fixes bundled into `state/targeted-fix-prd.json`
+4. **Single pass**: Implementation runs once for confirmed fixes only
 
 #### Backup Location
 
-| File                            | Purpose                                                       |
-| ------------------------------- | ------------------------------------------------------------- |
-| `state/original-prd.json`       | Backup of original feature PRD (created on first remediation) |
-| `state/prd.json`                | Active PRD (may be remediation or original)                   |
-| `state/remediation-prd.json`    | Generated fix stories from Code Review (Phase 4)              |
-| `state/qa-remediation-prd.json` | Generated fix stories from QA (Phase 5)                       |
+| File                          | Purpose                                                |
+| ----------------------------- | ------------------------------------------------------ |
+| `state/original-prd.json`     | Backup of original feature PRD (created before fixes)  |
+| `state/prd.json`              | Active PRD (original or targeted-fix)                  |
+| `state/targeted-fix-prd.json` | Generated fix stories from Phase 6 (confirmed only)    |
+| `state/qa-findings.json`      | Findings collected from Phase 4 QA                     |
+| `state/review-findings.json`  | Findings collected from Phase 5 Review                 |
+| `state/deferred-findings.json`| Findings user chose to defer for later                 |
 
 #### Restoring the Original PRD
 
-If remediation fails or you want to restart from the original feature PRD:
+To restart from the original feature PRD:
 
 ```bash
 # Check if backup exists
@@ -771,8 +756,8 @@ ls -la state/original-prd.json
 # Restore the original PRD
 cp state/original-prd.json state/prd.json
 
-# Optionally reset the state file to re-run from Phase 2
-# (Edit state/orchestration.json to set current_phase to "implement" and reset cycle counts)
+# Reset state to re-run from Phase 2
+# (Edit state/orchestration.json to set current_phase to "implement")
 ```
 
 #### Full Workflow Reset
@@ -784,8 +769,10 @@ To completely restart the workflow:
 rm -f state/orchestration.json
 rm -f state/prd.json
 rm -f state/original-prd.json
-rm -f state/remediation-prd.json
-rm -f state/qa-remediation-prd.json
+rm -f state/targeted-fix-prd.json
+rm -f state/qa-findings.json
+rm -f state/review-findings.json
+rm -f state/deferred-findings.json
 
 # Start fresh
 /ralph-advanced feature-idea.md
@@ -795,9 +782,8 @@ rm -f state/qa-remediation-prd.json
 
 If `state/original-prd.json` doesn't exist, it means:
 
-- No remediation cycle has occurred yet
+- Phase 6 hasn't run yet or had no confirmed fixes
 - The current `state/prd.json` is still the original feature PRD
-- You can safely use `state/prd.json` as the original
 
 ## License
 

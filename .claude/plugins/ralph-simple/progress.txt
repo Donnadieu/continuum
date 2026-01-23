@@ -192,3 +192,25 @@ Started: Fri Jan 23 13:53:42 UTC 2026
   - Test functions should use "Schema 2.0" comments to clarify linear flow expectations
   - 418 tests now pass with Schema 2.0 workflow
 ---
+## 2026-01-23T14:51 - US-013
+- Updated README.md documentation for Schema 2.0 workflow
+- Files changed:
+  - .claude/plugins/ralph-advanced/README.md (comprehensive update)
+- Changes:
+  - Updated CLI options: Removed --max-review-cycles, --max-qa-cycles, --max-total-iterations
+  - Updated permission model table: Added Phase 6 (Confirm), fixed Phase 4/5 order
+  - Updated workflow diagram: New 6-phase linear flow (no remediation loops)
+  - Updated phase descriptions: QA is Phase 4, Review is Phase 5, Confirm is Phase 6
+  - Updated environment variables: Removed cycle tracking exports (RALPH_REVIEW_CYCLE, etc.)
+  - Updated state file example: Schema 2.0 format with confirm phase and findings fields
+  - Updated file structure: New prompt files (phase4-qa.md, phase5-review.md, phase6-confirm.md)
+  - Updated test suite table: Renamed "Remediation" to "Linear Flow", added user-confirmation-flow
+  - Updated PRD backup section: Schema 2.0 targeted-fix workflow
+  - Updated tool compatibility: Added Phase 6 tools, fixed Phase 4/5 order
+  - Removed all references to automatic remediation loops
+- **Learnings for future iterations:**
+  - README should document Schema 2.0 linear flow prominently
+  - Phase numbers in all tables must match new order (QA=4, Review=5, Confirm=6)
+  - State file examples should show Schema 2.0 fields (schema_version, confirmed_findings, etc.)
+  - Backup/restore docs should reference targeted-fix-prd.json (not remediation-prd.json)
+---
