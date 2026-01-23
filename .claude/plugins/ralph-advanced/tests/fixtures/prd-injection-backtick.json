@@ -1,0 +1,4 @@
+{
+    "branchName": "ralph/test-`whoami`-injection",
+    "_test_purpose": "H-5 FIX: Tests backtick command substitution injection prevention"
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "input_file": "test-input.md",
+  "current_phase": "prd",
+  "phase_status": {
+    "prd": "pending",
+    "implement": "pending",
+    "simplify": "pending",
+    "review": "pending",
+    "qa": "pending"
+  },
+  "review_cycle": 0,
+  "qa_cycle": 0,
+  "max_review_cycles": 5,
+  "max_qa_cycles": 3,
+  "skip_simplify": false,
+  "skip_qa": false,
+  "total_iterations": 0,
+  "max_total_iterations": 20,
+  "feature_branch": null,
+  "started_at": "2026-01-21T12:00:00Z",
+  "updated_at": "2026-01-21T12:00:00Z",
+  "completed_at": null,
+  "error": null
+}

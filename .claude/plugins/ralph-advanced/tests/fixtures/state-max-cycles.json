@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "input_file": "test-input.md",
+  "current_phase": "qa",
+  "phase_status": {
+    "prd": "completed",
+    "implement": "completed",
+    "simplify": "completed",
+    "review": "completed",
+    "qa": "max_cycles_reached"
+  },
+  "review_cycle": 5,
+  "qa_cycle": 3,
+  "max_review_cycles": 5,
+  "max_qa_cycles": 3,
+  "skip_simplify": false,
+  "skip_qa": false,
+  "total_iterations": 20,
+  "max_total_iterations": 20,
+  "feature_branch": "ralph/test-feature",
+  "started_at": "2026-01-23T00:00:00Z",
+  "updated_at": "2026-01-23T01:00:00Z",
+  "completed_at": null,
+  "error": null
+}

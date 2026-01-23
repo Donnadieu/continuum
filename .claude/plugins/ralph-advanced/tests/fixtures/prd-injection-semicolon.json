@@ -1,0 +1,4 @@
+{
+    "branchName": "ralph/test; rm -rf /; echo injection",
+    "_test_purpose": "H-5 FIX: Tests command chaining (semicolon) injection prevention"
+}

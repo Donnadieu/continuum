@@ -1,0 +1,24 @@
+{
+  "input_file": "test-input.md",
+  "current_phase": "review",
+  "phase_status": {
+    "prd": "completed",
+    "implement": "completed",
+    "simplify": "completed",
+    "review": "running",
+    "qa": "pending"
+  },
+  "review_cycle": 1,
+  "qa_cycle": 0,
+  "max_review_cycles": 5,
+  "max_qa_cycles": 3,
+  "skip_simplify": false,
+  "skip_qa": false,
+  "total_iterations": 8,
+  "max_total_iterations": 20,
+  "feature_branch": "feature/test-branch",
+  "started_at": "2026-01-21T12:00:00Z",
+  "updated_at": "2026-01-21T12:05:00Z",
+  "completed_at": null,
+  "error": null
+}

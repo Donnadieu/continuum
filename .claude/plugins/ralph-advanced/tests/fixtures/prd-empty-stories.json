@@ -1,0 +1,6 @@
+{
+    "project": "Empty Stories Test",
+    "branchName": "ralph/empty-stories",
+    "description": "A PRD with no user stories yet - testing empty array handling",
+    "userStories": []
+}

@@ -1,0 +1,21 @@
+{
+    "project": "Test with special chars: quotes \" and 'apostrophes' here",
+    "branchName": "ralph/special-chars-test",
+    "description": "Test PRD with special characters: backslash \\ dollar $VAR backtick `echo test`",
+    "userStories": [
+        {
+            "id": "US-001",
+            "title": "Handle special characters: <>&\"'",
+            "description": "As a user, I want to test that PRD parsing handles special characters safely.",
+            "acceptanceCriteria": [
+                "Parse quotes correctly",
+                "Handle backslashes without injection",
+                "Dollar signs don't cause variable expansion",
+                "Backticks don't execute commands"
+            ],
+            "priority": 1,
+            "passes": false,
+            "notes": "Contains: \" ' \\ $ ` < > & | ; # @ !"
+        }
+    ]
+}

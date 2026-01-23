@@ -1,0 +1,23 @@
+{
+  "started_at": "2026-01-23T00:00:00Z",
+  "updated_at": "2026-01-23T00:45:00Z",
+  "current_phase": "review",
+  "review_cycle": 5,
+  "qa_cycle": 0,
+  "total_iterations": 15,
+  "max_review_cycles": 5,
+  "max_qa_cycles": 3,
+  "max_total_iterations": 20,
+  "completed_successfully": false,
+  "completed_with_warnings": false,
+  "phase_status": {
+    "prd": "completed",
+    "implement": "completed",
+    "simplify": "completed",
+    "review": "max_cycles_reached",
+    "qa": "pending"
+  },
+  "error_count": 0,
+  "last_error": null,
+  "prd_backup_path": "state/prd-backup.json"
+}

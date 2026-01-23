@@ -1,0 +1,20 @@
+{
+    "project": "Long Branch Name Test",
+    "branchName": "ralph/this-is-a-very-long-branch-name-that-tests-the-limits-of-git-branch-naming-conventions-and-filesystem-path-length-considerations-for-worktrees",
+    "description": "Test PRD with a branch name approaching typical filesystem limits",
+    "userStories": [
+        {
+            "id": "US-001",
+            "title": "Verify long branch names are handled",
+            "description": "As a developer, I want to ensure that long branch names work correctly.",
+            "acceptanceCriteria": [
+                "Branch name is extracted correctly",
+                "Git operations work with long names",
+                "File paths remain valid"
+            ],
+            "priority": 1,
+            "passes": false,
+            "notes": ""
+        }
+    ]
+}

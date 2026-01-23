@@ -1,0 +1,4 @@
+{
+    "branchName": "ralph/test-$(id)-injection",
+    "_test_purpose": "H-5 FIX: Tests dollar command substitution injection prevention"
+}

@@ -1,0 +1,35 @@
+{
+    "project": "Internationalization Support - 国際化サポート",
+    "branchName": "ralph/i18n-support",
+    "description": "Test PRD with unicode characters: 日本語 (Japanese), 한국어 (Korean), العربية (Arabic), Ελληνικά (Greek), עברית (Hebrew), ไทย (Thai), 中文 (Chinese)",
+    "userStories": [
+        {
+            "id": "US-001",
+            "title": "Support Unicode in Titles - 日本語タイトル",
+            "description": "ユーザーとして、日本語でタイトルを入力できるようにしたい。As a user, I want unicode titles to display correctly.",
+            "acceptanceCriteria": [
+                "Japanese: 日本語が表示されること",
+                "Korean: 한국어 지원",
+                "Chinese: 支持中文",
+                "Arabic: دعم العربية",
+                "Emoji support: 🎉 🚀 ✅ ❌"
+            ],
+            "priority": 1,
+            "passes": false,
+            "notes": "Mixed scripts: English, 日本語, العربية, emoji 👍"
+        },
+        {
+            "id": "US-002",
+            "title": "Handle RTL Languages - שפות מימין לשמאל",
+            "description": "As a user, I need proper right-to-left language support for Arabic and Hebrew content.",
+            "acceptanceCriteria": [
+                "Hebrew displays correctly: עברית",
+                "Arabic displays correctly: العربية",
+                "Mixed LTR and RTL text works"
+            ],
+            "priority": 2,
+            "passes": false,
+            "notes": ""
+        }
+    ]
+}

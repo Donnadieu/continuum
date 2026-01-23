@@ -1,0 +1,4 @@
+{
+    "branchName": "ralph/test | cat /etc/passwd",
+    "_test_purpose": "H-5 FIX: Tests pipe injection prevention"
+}
