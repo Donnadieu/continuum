@@ -1,199 +1,241 @@
 ---
 name: prd
-description: "Generate a Product Requirements Document (PRD) for ralph-advanced workflow. Ask unlimited clarifying questions until requirements are fully understood. Outputs state/prd.json in Ralph Simple format."
+description: "Generate a Product Requirements Document (PRD) for a new feature. Use when planning a feature, starting a new project, or when asked to create a PRD. Triggers on: create a prd, write prd for, plan this feature, requirements for, spec out."
 ---
 
-# PRD Generator for Ralph Advanced
+# PRD Generator
 
-Create detailed Product Requirements Documents through iterative questioning until requirements are crystal clear.
+Create detailed Product Requirements Documents that are clear, actionable, and suitable for implementation.
 
 ---
 
 ## The Job
 
 1. Receive a feature description from the user
-2. **Ask questions one at a time until requirements are fully understood** (no limit)
-3. Generate a structured PRD with user stories
-4. Save to `state/prd.json` in Ralph Simple format
+2. Ask 3-5 essential clarifying questions (with lettered options)
+3. Generate a structured PRD based on answers
+4. Save to `/tasks/prd-[feature-name].md`
 
 **Important:** Do NOT start implementing. Just create the PRD.
 
 ---
 
-## Step 1: Iterative Clarification
+## Step 1: Clarifying Questions
 
-### Philosophy
+Ask only critical questions where the initial prompt is ambiguous. Focus on:
 
-Ask as many questions as needed to fully understand the feature. **There is no limit.** Stop only when you have enough information to write unambiguous user stories with clear acceptance criteria.
+- **Problem/Goal:** What problem does this solve?
+- **Core Functionality:** What are the key actions?
+- **Scope/Boundaries:** What should it NOT do?
+- **Success Criteria:** How do we know it's done?
 
-### Question Strategy
+### Format Questions Like This:
 
-Use the `AskUserQuestion` tool to ask **one question at a time**. This allows:
-- Follow-up questions based on answers
-- Deeper exploration of complex areas
-- Natural conversation flow
+```
+1. What is the primary goal of this feature?
+   A. Improve user onboarding experience
+   B. Increase user retention
+   C. Reduce support burden
+   D. Other: [please specify]
 
-### Question Types
+2. Who is the target user?
+   A. New users only
+   B. Existing users only
+   C. All users
+   D. Admin users only
 
-1. **Problem/Goal Questions**
-   - What specific problem does this solve?
-   - Who experiences this problem?
-   - What happens today without this feature?
-
-2. **Scope Questions**
-   - What must be included in the first version?
-   - What should explicitly NOT be included?
-   - Are there existing patterns to follow?
-
-3. **Implementation Questions**
-   - Are there UI changes involved?
-   - What data needs to be stored?
-   - What integrations are required?
-
-4. **Acceptance Questions**
-   - How will we know it's working correctly?
-   - What edge cases need handling?
-   - What errors should be handled gracefully?
-
-### Question Format
-
-When using `AskUserQuestion`:
-
-```json
-{
-  "questions": [
-    {
-      "question": "What is the primary problem this feature solves?",
-      "header": "Problem",
-      "options": [
-        {"label": "Option A", "description": "Detailed description"},
-        {"label": "Option B", "description": "Detailed description"},
-        {"label": "Custom answer", "description": "Type your own response"}
-      ],
-      "multiSelect": false
-    }
-  ]
-}
+3. What is the scope?
+   A. Minimal viable version
+   B. Full-featured implementation
+   C. Just the backend/API
+   D. Just the UI
 ```
 
-**Important:** Always include a "Custom answer" or "Other" option to allow free-form responses. Users can type their own answer.
-
-### When to Stop Asking
-
-Stop when you can answer YES to all of these:
-- [ ] I understand the core problem being solved
-- [ ] I know what's in scope and out of scope
-- [ ] I can write specific, verifiable acceptance criteria
-- [ ] I know if there are UI changes (for browser verification)
-- [ ] Edge cases and error handling are understood
+This lets users respond with "1A, 2C, 3B" for quick iteration.
 
 ---
 
-## Step 2: Generate PRD
+## Step 2: PRD Structure
 
-### User Story Structure
+Generate the PRD with these sections:
 
+### 1. Introduction/Overview
+Brief description of the feature and the problem it solves.
+
+### 2. Goals
+Specific, measurable objectives (bullet list).
+
+### 3. User Stories
 Each story needs:
-- **id:** `US-001`, `US-002`, etc.
-- **title:** Short descriptive name
-- **description:** "As a [user], I want [feature] so that [benefit]"
-- **acceptanceCriteria:** Array of verifiable checklist items
-- **priority:** Number (1 = highest priority)
-- **passes:** Always `false` initially
-- **notes:** Empty string initially
+- **Title:** Short descriptive name
+- **Description:** "As a [user], I want [feature] so that [benefit]"
+- **Acceptance Criteria:** Verifiable checklist of what "done" means
 
-### User Story Guidelines
+Each story should be small enough to implement in one focused session.
 
-1. **Keep stories small** - Each should be completable in one focused session
-2. **Make criteria verifiable** - "Button shows confirmation" not "Works correctly"
-3. **Include type checks** - Every story should include "Typecheck passes"
-4. **Include browser verification** - For UI stories, add "Verify in browser using dev-browser skill"
+**Format:**
+```markdown
+### US-001: [Title]
+**Description:** As a [user], I want [feature] so that [benefit].
 
----
-
-## Step 3: Output Format
-
-Save to `state/prd.json`:
-
-```json
-{
-  "project": "{Feature Name}",
-  "branchName": "ralph/{feature-slug}",
-  "description": "{Brief description of the feature}",
-  "userStories": [
-    {
-      "id": "US-001",
-      "title": "{Short title}",
-      "description": "As a {user}, I want {feature} so that {benefit}.",
-      "acceptanceCriteria": [
-        "Specific verifiable criterion",
-        "Another criterion",
-        "Typecheck passes"
-      ],
-      "priority": 1,
-      "passes": false,
-      "notes": ""
-    }
-  ]
-}
+**Acceptance Criteria:**
+- [ ] Specific verifiable criterion
+- [ ] Another criterion
+- [ ] npm run typecheck passes
+- [ ] **[UI stories only]** Verify in browser using dev-browser skill
 ```
 
-### Branch Naming
+**Important:** 
+- Acceptance criteria must be verifiable, not vague. "Works correctly" is bad. "Button shows confirmation dialog before deleting" is good.
+- **For any story with UI changes:** Always include "Verify in browser using dev-browser skill" as acceptance criteria. This ensures visual verification of frontend work.
 
-- Format: `ralph/{feature-slug}`
-- Use kebab-case
-- Keep it short but descriptive
-- Examples: `ralph/task-priority`, `ralph/user-auth`, `ralph/dark-mode`
+### 4. Functional Requirements
+Numbered list of specific functionalities:
+- "FR-1: The system must allow users to..."
+- "FR-2: When a user clicks X, the system must..."
 
----
+Be explicit and unambiguous.
 
-## Example Conversation Flow
+### 5. Non-Goals (Out of Scope)
+What this feature will NOT include. Critical for managing scope.
 
-**User:** Create a PRD for adding dark mode to the app
+### 6. Design Considerations (Optional)
+- UI/UX requirements
+- Link to mockups if available
+- Relevant existing components to reuse
 
-**Assistant:** (uses AskUserQuestion)
-> What is the scope of dark mode support?
-> - System-wide (all pages and components)
-> - Specific pages only
-> - Just the main dashboard
-> - Custom answer
+### 7. Technical Considerations (Optional)
+- Known constraints or dependencies
+- Integration points with existing systems
+- Performance requirements
 
-**User:** System-wide
+### 8. Success Metrics
+How will success be measured?
+- "Reduce time to complete X by 50%"
+- "Increase conversion rate by 10%"
 
-**Assistant:** (uses AskUserQuestion)
-> How should the user toggle dark mode?
-> - System preference detection only
-> - Manual toggle in settings
-> - Both (system default with manual override)
-> - Custom answer
-
-**User:** Both
-
-**Assistant:** (uses AskUserQuestion)
-> Should dark mode preference persist across sessions?
-> - Yes, save to user profile (requires backend)
-> - Yes, save to localStorage (frontend only)
-> - No persistence needed
-> - Custom answer
-
-**User:** LocalStorage is fine
-
-**Assistant:** (uses AskUserQuestion)
-> Are there any specific components that need special attention for dark mode?
-> - Custom answer
-
-**User:** The data tables have custom styling that might need work
-
-**Assistant:** I now have enough information. Let me generate the PRD...
+### 9. Open Questions
+Remaining questions or areas needing clarification.
 
 ---
 
-## Checklist Before Saving
+## Writing for Junior Developers
 
-- [ ] Asked enough questions to understand the full scope
-- [ ] User stories are small and independently completable
-- [ ] Acceptance criteria are specific and verifiable
-- [ ] UI stories include browser verification criterion
-- [ ] All stories include "Typecheck passes"
-- [ ] Branch name follows `ralph/{feature-slug}` format
-- [ ] Saved to `state/prd.json` in correct format
+The PRD reader may be a junior developer or AI agent. Therefore:
+
+- Be explicit and unambiguous
+- Avoid jargon or explain it
+- Provide enough detail to understand purpose and core logic
+- Number requirements for easy reference
+- Use concrete examples where helpful
+
+---
+
+## Output
+
+- **Format:** Markdown (`.md`)
+- **Location:** `/tasks/`
+- **Filename:** `prd-[feature-name].md` (kebab-case)
+
+---
+
+## Example PRD
+
+```markdown
+# PRD: Task Priority System
+
+## Introduction
+
+Add priority levels to tasks so users can focus on what matters most. Tasks can be marked as high, medium, or low priority, with visual indicators and filtering to help users manage their workload effectively.
+
+## Goals
+
+- Allow assigning priority (high/medium/low) to any task
+- Provide clear visual differentiation between priority levels
+- Enable filtering and sorting by priority
+- Default new tasks to medium priority
+
+## User Stories
+
+### US-001: Add priority field to database
+**Description:** As a developer, I need to store task priority so it persists across sessions.
+
+**Acceptance Criteria:**
+- [ ] Add priority column to tasks table: 'high' | 'medium' | 'low' (default 'medium')
+- [ ] Generate and run migration successfully
+- [ ] npm run typecheck passes
+
+### US-002: Display priority indicator on task cards
+**Description:** As a user, I want to see task priority at a glance so I know what needs attention first.
+
+**Acceptance Criteria:**
+- [ ] Each task card shows colored priority badge (red=high, yellow=medium, gray=low)
+- [ ] Badge includes icon: 🔴 high, 🟡 medium, ⚪ low
+- [ ] Priority visible without hovering or clicking
+- [ ] npm run typecheck passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-003: Add priority selector to task edit
+**Description:** As a user, I want to change a task's priority when editing it.
+
+**Acceptance Criteria:**
+- [ ] Priority dropdown in task edit modal
+- [ ] Shows current priority as selected
+- [ ] Saves immediately on selection change
+- [ ] npm run typecheck passes
+- [ ] Verify in browser using dev-browser skill
+
+### US-004: Filter tasks by priority
+**Description:** As a user, I want to filter the task list to see only high-priority items when I'm focused.
+
+**Acceptance Criteria:**
+- [ ] Filter dropdown with options: All | High | Medium | Low
+- [ ] Filter persists in URL params
+- [ ] Empty state message when no tasks match filter
+- [ ] npm run typecheck passes
+- [ ] Verify in browser using dev-browser skill
+
+## Functional Requirements
+
+- FR-1: Add `priority` field to tasks table ('high' | 'medium' | 'low', default 'medium')
+- FR-2: Display colored priority badge on each task card
+- FR-3: Include priority selector in task edit modal
+- FR-4: Add priority filter dropdown to task list header
+- FR-5: Sort by priority within each status column (high → medium → low)
+
+## Non-Goals
+
+- No priority-based notifications or reminders
+- No automatic priority assignment based on due date
+- No priority inheritance for subtasks
+
+## Technical Considerations
+
+- Reuse existing badge component with color variants
+- Filter state managed via URL search params
+- Priority stored in database, not computed
+
+## Success Metrics
+
+- Users can change priority in <2 clicks
+- High-priority tasks immediately visible at top of lists
+- No regression in task list performance
+
+## Open Questions
+
+- Should priority affect task ordering within a column?
+- Should we add keyboard shortcuts for priority changes?
+```
+
+---
+
+## Checklist
+
+Before saving the PRD:
+
+- [ ] Asked clarifying questions with lettered options
+- [ ] Incorporated user's answers
+- [ ] User stories are small and specific
+- [ ] Functional requirements are numbered and unambiguous
+- [ ] Non-goals section defines clear boundaries
+- [ ] Saved to `/tasks/prd-[feature-name].md`

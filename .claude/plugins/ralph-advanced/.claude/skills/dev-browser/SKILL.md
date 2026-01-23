@@ -1,251 +1,201 @@
 ---
 name: dev-browser
-description: Browser automation for QA verification. Use this skill to verify UI changes, test user-facing features, take screenshots, and validate frontend behavior during the QA phase.
+description: Browser automation with persistent page state. Use when users ask to navigate websites, fill forms, take screenshots, extract web data, test web apps, or automate browser workflows. Trigger phrases include "go to [url]", "click on", "fill out the form", "take a screenshot", "scrape", "automate", "test the website", "log into", or any browser interaction request.
 ---
 
-# Dev Browser Skill for QA Verification
+# Dev Browser Skill
 
-Browser automation for verifying UI changes and user-facing behavior during QA assessment. This skill integrates with the Phase 5 QA process to verify frontend functionality.
+Browser automation that maintains page state across script executions. Write small, focused scripts to accomplish tasks incrementally. Once you've proven out part of a workflow and there is repeated work to be done, you can write a script to do the repeated work in a single execution.
 
-## When to Use This Skill
+## Choosing Your Approach
 
-Use dev-browser when the feature being QA'd has:
-- **UI components**: New buttons, forms, modals, pages
-- **Visual changes**: Styling updates, layout changes
-- **User interactions**: Click handlers, form submissions, navigation
-- **Frontend state**: Data display, error messages, loading states
+- **Local/source-available sites**: Read the source code first to write selectors directly
+- **Unknown page layouts**: Use `getAISnapshot()` to discover elements and `selectSnapshotRef()` to interact with them
+- **Visual feedback**: Take screenshots to see what the user sees
 
-## When to Skip This Skill
+## Setup
 
-Skip dev-browser verification when the feature:
-- Is purely backend/API changes with no UI impact
-- Is infrastructure/configuration only
-- Is documentation or tooling changes
-- Has no user-facing behavior to verify
+**IMPORTANT: Always use Standalone Mode for browser automation.** Extension Mode is rarely needed.
 
-**Important**: If the feature is not UI-based, clearly state: "Feature is not UI-based. Skipping browser verification." and proceed with the QA assessment without browser testing.
+### Standalone Mode (Default)
 
-## Prerequisites
+Launches a Chromium browser with a **persistent profile**. Login sessions, cookies, and local storage persist across browser restarts.
 
-The dev-browser server must be running. Start it before verification:
+**Start the server:**
 
 ```bash
-"$HOME/.config/amp/skills/dev-browser/server.sh" &
+~/.config/amp/skills/dev-browser/server.sh &
 ```
 
-Wait for the `Ready` message before proceeding.
+Wait for the `Ready` message before running scripts. Add `--headless` flag if user requests headless mode.
 
-## QA Verification Workflow
+**Key points:**
+- Profile stored at `~/.config/amp/skills/dev-browser/profiles/browser-data`
+- Once logged in, future sessions remain authenticated
+- Use this mode for local dev testing with auth (localhost:3000, etc.)
 
-### 1. Assess QA-ability
+### Extension Mode (Rarely Used)
 
-Before any browser automation, determine if the feature is QAable:
-
-```
-Is this feature QAable via browser?
-- Does it have UI changes? (buttons, forms, pages, etc.)
-- Does it have user-facing behavior? (interactions, displays, etc.)
-- Can we navigate to a URL to verify it?
-
-If NO to all: Skip browser verification and proceed with other QA methods.
-If YES to any: Continue with browser verification.
-```
-
-### 2. Plan Verification Steps
-
-Create a verification checklist based on the acceptance criteria:
-
-```markdown
-## Verification Checklist
-- [ ] Navigate to feature URL
-- [ ] Verify UI elements are present
-- [ ] Test user interactions
-- [ ] Check expected behavior
-- [ ] Take screenshot for evidence
-```
-
-### 3. Execute Browser Verification
-
-Run small, focused scripts to verify each item:
+Connects to user's existing Chrome browser. **Only use when explicitly requested** - the user must install a browser extension.
 
 ```bash
-cd "$HOME/.config/amp/skills/dev-browser" && npx tsx <<'EOF'
+cd ~/.config/amp/skills/dev-browser && npm i && npm run start-extension &
+```
+
+Download link: https://github.com/SawyerHood/dev-browser/releases
+
+## Writing Scripts
+
+> **Run all scripts from the dev-browser directory.** The `@/` import alias requires this directory's config.
+
+Execute scripts inline using heredocs:
+
+```bash
+cd ~/.config/amp/skills/dev-browser && npx tsx <<'EOF'
 import { connect, waitForPageLoad } from "@/client.js";
 
 const client = await connect();
-const page = await client.page("qa-verification");
+const page = await client.page("example"); // descriptive name like "cnn-homepage"
 await page.setViewportSize({ width: 1280, height: 800 });
 
-// Navigate to the feature
-await page.goto("http://localhost:3000/feature-path");
+await page.goto("https://example.com");
 await waitForPageLoad(page);
 
-// Verify element exists
-const element = await page.$(".feature-element");
-console.log({ elementFound: !!element });
-
-// Take screenshot for evidence
-await page.screenshot({ path: "tmp/qa-verification.png" });
-
-console.log({ url: page.url(), title: await page.title() });
+console.log({ title: await page.title(), url: page.url() });
 await client.disconnect();
 EOF
 ```
 
-### 4. Record Findings
+**Write to `tmp/` files only when** the script needs reuse, is complex, or user explicitly requests it.
 
-After verification, document the results:
+### Key Principles
 
-```markdown
-## QA Verification Results
-- **Feature URL**: http://localhost:3000/path
-- **Elements Verified**: [list of verified UI elements]
-- **Interactions Tested**: [list of tested interactions]
-- **Screenshots**: tmp/qa-verification.png
-- **Status**: PASS / FAIL
-- **Issues Found**: [list any issues]
+1. **Small scripts**: Each script does ONE thing (navigate, click, fill, check)
+2. **Evaluate state**: Log/return state at the end to decide next steps
+3. **Descriptive page names**: Use `"checkout"`, `"login"`, not `"main"`
+4. **Disconnect to exit**: `await client.disconnect()` - pages persist on server
+5. **Plain JS in evaluate**: `page.evaluate()` runs in browser - no TypeScript syntax
+
+## Workflow Loop
+
+Follow this pattern for complex tasks:
+
+1. **Write a script** to perform one action
+2. **Run it** and observe the output
+3. **Evaluate** - did it work? What's the current state?
+4. **Decide** - is the task complete or do we need another script?
+5. **Repeat** until task is done
+
+### No TypeScript in Browser Context
+
+Code passed to `page.evaluate()` runs in the browser, which doesn't understand TypeScript:
+
+```typescript
+// ✅ Correct: plain JavaScript
+const text = await page.evaluate(() => {
+  return document.body.innerText;
+});
+
+// ❌ Wrong: TypeScript syntax will fail at runtime
+const text = await page.evaluate(() => {
+  const el: HTMLElement = document.body; // Type annotation breaks in browser!
+  return el.innerText;
+});
 ```
 
-## Common Verification Patterns
+## Scraping Data
 
-### Verify Element Presence
+For scraping large datasets, intercept and replay network requests rather than scrolling the DOM. See [references/scraping.md](references/scraping.md) for the complete guide covering request capture, schema discovery, and paginated API replay.
+
+## Client API
 
 ```typescript
 const client = await connect();
-const page = await client.page("qa");
+const page = await client.page("name"); // Get or create named page
+const pages = await client.list(); // List all page names
+await client.close("name"); // Close a page
+await client.disconnect(); // Disconnect (pages persist)
 
-await page.goto("http://localhost:3000/path");
-await waitForPageLoad(page);
-
-// Check if element exists
-const button = await page.$("button.submit");
-const form = await page.$("form.user-form");
-const message = await page.$(".success-message");
-
-console.log({
-  buttonExists: !!button,
-  formExists: !!form,
-  messageExists: !!message,
-});
-
-await client.disconnect();
+// ARIA Snapshot methods
+const snapshot = await client.getAISnapshot("name"); // Get accessibility tree
+const element = await client.selectSnapshotRef("name", "e5"); // Get element by ref
 ```
 
-### Verify Text Content
+The `page` object is a standard Playwright Page.
+
+## Waiting
 
 ```typescript
-const text = await page.textContent(".feature-header");
-console.log({ headerText: text });
+import { waitForPageLoad } from "@/client.js";
 
-// Check for expected content
-const hasExpectedText = text?.includes("Expected Title");
-console.log({ hasExpectedText });
+await waitForPageLoad(page); // After navigation
+await page.waitForSelector(".results"); // For specific elements
+await page.waitForURL("**/success"); // For specific URL
 ```
 
-### Test Click Interaction
+## Inspecting Page State
+
+### Screenshots
 
 ```typescript
-// Click a button and verify result
-await page.click("button.submit");
-await page.waitForSelector(".result-message");
-
-const result = await page.textContent(".result-message");
-console.log({ resultAfterClick: result });
+await page.screenshot({ path: "tmp/screenshot.png" });
+await page.screenshot({ path: "tmp/full.png", fullPage: true });
 ```
 
-### Test Form Submission
+### ARIA Snapshot (Element Discovery)
 
-```typescript
-// Fill and submit form
-await page.fill("input[name='email']", "test@example.com");
-await page.fill("input[name='password']", "testpassword");
-await page.click("button[type='submit']");
+Use `getAISnapshot()` to discover page elements. Returns YAML-formatted accessibility tree:
 
-// Wait for response
-await page.waitForSelector(".success-message");
-const success = await page.textContent(".success-message");
-console.log({ formSubmitResult: success });
+```yaml
+- banner:
+  - link "Hacker News" [ref=e1]
+  - navigation:
+    - link "new" [ref=e2]
+- main:
+  - list:
+    - listitem:
+      - link "Article Title" [ref=e8]
+      - link "328 comments" [ref=e9]
+- contentinfo:
+  - textbox [ref=e10]
+    - /placeholder: "Search"
 ```
 
-### Take Evidence Screenshots
+**Interpreting refs:**
+
+- `[ref=eN]` - Element reference for interaction (visible, clickable elements only)
+- `[checked]`, `[disabled]`, `[expanded]` - Element states
+- `[level=N]` - Heading level
+- `/url:`, `/placeholder:` - Element properties
+
+**Interacting with refs:**
 
 ```typescript
-// Screenshot specific element
-const element = await page.$(".feature-section");
-await element?.screenshot({ path: "tmp/feature-section.png" });
+const snapshot = await client.getAISnapshot("hackernews");
+console.log(snapshot); // Find the ref you need
 
-// Full page screenshot
-await page.screenshot({ path: "tmp/full-page.png", fullPage: true });
-```
-
-## Using ARIA Snapshots for Unknown Pages
-
-When you don't know the exact selectors, use ARIA snapshots to discover elements:
-
-```typescript
-const snapshot = await client.getAISnapshot("qa");
-console.log(snapshot);
-
-// Find element by ref in snapshot
-const element = await client.selectSnapshotRef("qa", "e5");
+const element = await client.selectSnapshotRef("hackernews", "e2");
 await element.click();
 ```
 
-## Error Handling
+## Error Recovery
 
-If verification fails:
+Page state persists after failures. Debug with:
 
-```typescript
-try {
-  await page.goto("http://localhost:3000/path");
-  await waitForPageLoad(page);
+```bash
+cd ~/.config/amp/skills/dev-browser && npx tsx <<'EOF'
+import { connect } from "@/client.js";
 
-  const element = await page.waitForSelector(".expected-element", { timeout: 5000 });
-  console.log({ status: "PASS", elementFound: !!element });
-} catch (error) {
-  console.log({
-    status: "FAIL",
-    error: error.message,
-    screenshot: "tmp/failure.png"
-  });
-  await page.screenshot({ path: "tmp/failure.png" });
-}
+const client = await connect();
+const page = await client.page("hackernews");
+
+await page.screenshot({ path: "tmp/debug.png" });
+console.log({
+  url: page.url(),
+  title: await page.title(),
+  bodyText: await page.textContent("body").then((t) => t?.slice(0, 200)),
+});
+
+await client.disconnect();
+EOF
 ```
-
-## Integration with Phase 5 QA
-
-This skill is invoked during Phase 5 QA assessment. The workflow:
-
-1. **Phase 5 prompt** determines if feature is QAable
-2. If QAable, **invoke dev-browser skill** for verification
-3. **Execute verification scripts** for each acceptance criterion
-4. **Document findings** with screenshots as evidence
-5. If issues found, **convert to remediation PRD** and loop back to Phase 2
-6. If all verifications pass, **mark feature COMPLETE**
-
-## Output Format
-
-After verification, output should include:
-
-```
----QA_BROWSER_VERIFICATION_START---
-QA_STATUS={PASS|FAIL|SKIPPED}
-FEATURE_TYPE={UI|NON_UI}
-ELEMENTS_VERIFIED={count}
-INTERACTIONS_TESTED={count}
-SCREENSHOTS_TAKEN={paths}
-ISSUES_FOUND={count}
-ISSUE_DETAILS={description if any}
----QA_BROWSER_VERIFICATION_END---
-```
-
-This machine-parseable format allows Phase 5 to process the results and determine next steps.
-
-## Best Practices
-
-1. **Start with assessment**: Always determine if feature is QAable first
-2. **Small scripts**: One verification per script execution
-3. **Take screenshots**: Visual evidence for every verification
-4. **Document clearly**: Record what was tested and results
-5. **Handle failures gracefully**: Screenshot and log on failure
-6. **Skip when appropriate**: Non-UI features don't need browser testing
