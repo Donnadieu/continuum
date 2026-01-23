@@ -1,0 +1,31 @@
+{
+  "schema_version": "2.0",
+  "input_file": "test-input.md",
+  "current_phase": "confirm",
+  "phase_status": {
+    "prd": "completed",
+    "implement": "completed",
+    "simplify": "completed",
+    "qa": "completed_with_findings",
+    "review": "completed_with_findings",
+    "confirm": "running"
+  },
+  "review_cycle": 1,
+  "qa_cycle": 1,
+  "confirm_cycle": 1,
+  "max_review_cycles": 5,
+  "max_qa_cycles": 3,
+  "skip_simplify": false,
+  "skip_qa": false,
+  "feature_branch": "feature/test-branch",
+  "confirmed_findings": [
+    {"id": "QA-001", "decision": "fix", "severity": "HIGH", "title": "Test failure in user module"},
+    {"id": "REV-001", "decision": "skip", "severity": "LOW", "title": "Add missing comments"}
+  ],
+  "qa_findings_file": "state/qa-findings.json",
+  "review_findings_file": "state/review-findings.json",
+  "started_at": "2026-01-21T12:00:00Z",
+  "updated_at": "2026-01-21T12:15:00Z",
+  "completed_at": null,
+  "error": null
+}

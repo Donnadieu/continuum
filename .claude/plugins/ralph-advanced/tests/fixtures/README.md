@@ -23,10 +23,11 @@ State fixtures represent orchestration state at various phases of execution.
 |---------|-------------|----------|
 | `state-initial.json` | Fresh state at PRD phase | Testing initial state setup |
 | `state-implement-phase.json` | State during implementation | Testing mid-workflow state |
-| `state-review-phase.json` | State during code review | Testing review cycle logic |
-| `state-qa-phase.json` | State during QA | Testing QA cycle logic |
+| `state-qa-phase.json` | State during QA (Phase 4) | Testing QA phase logic |
+| `state-review-phase.json` | State during code review (Phase 5) | Testing review phase logic |
+| `state-confirm-phase.json` | State during user confirmation (Phase 6) | Testing confirm phase logic |
 | `state-incomplete.json` | Missing required fields | Testing validation |
-| `state-max-cycles.json` | Max total iterations reached | Testing cap enforcement |
+| `state-max-cycles.json` | Max cycles reached with warnings | Testing cycle limit handling |
 | `state-review-max.json` | Max review cycles reached | Testing cycle limits |
 
 ### PRD Fixtures
