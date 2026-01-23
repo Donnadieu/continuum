@@ -316,7 +316,7 @@ BLOCKING={true|false}
 ```
 
 Where:
-- `BLOCKING=true` if CRITICAL_COUNT > 0 OR HIGH_COUNT > 0 OR MEDIUM_COUNT > 0
+- `BLOCKING=true` if CRITICAL_COUNT > 0 OR HIGH_COUNT > 0
 - `BLOCKING=false` if only LOW issues found (or no issues)
 
 ### 7. Final User Output

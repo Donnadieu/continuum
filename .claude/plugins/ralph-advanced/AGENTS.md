@@ -79,8 +79,11 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Backend Infrastructure Specialist
   - Frontend Specialist
   - Architecture Specialist
-- **Output**: `tmp/code-reviews/review-{N}.md`
-- **Key Behavior**: Generates remediation PRD for CRITICAL/HIGH/MEDIUM findings
+- **Output**: `tmp/code-reviews/${safe_branch_name}-review.md`
+  - Branch name sanitized: slashes (`/`) replaced with dashes (`-`)
+  - Example: `ralph/my-feature` → `ralph-my-feature-review.md`
+  - Auto-increments with `-{N}` suffix if file exists
+- **Key Behavior**: Generates remediation PRD for CRITICAL/HIGH findings
 
 ### Phase 5: QA Agent (Optional)
 - **Skill**: `/dev-browser` (for UI features)
@@ -94,7 +97,7 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
 ### Remediation Agent
 - **Prompt**: `prompts/remediation-prd.md`
 - **Purpose**: Convert review/QA findings into user stories
-- **Key Behavior**: Maps severity to priority (CRITICAL=1, HIGH=2, MEDIUM=3)
+- **Key Behavior**: Maps severity to priority (CRITICAL=1, HIGH=2)
 
 ## State Machine
 
@@ -155,15 +158,34 @@ STATUS=PASSED|FAILED|SKIPPED
 ```
 
 ### Environment Variables
+- `RALPH_STATE_DIR` - Custom state directory (default: `$PLUGIN_DIR/state`). Contains orchestration.json and PRD files.
 - `RALPH_PRD_FILE` - Path to prd.json for Phase 2
 - `RALPH_CONTINUE_MODE` - Set to "true" for remediation re-entry
 - `RALPH_PROGRESS_FILE` - Path to progress.txt
-- `RALPH_REVIEW_CYCLE` - Current review cycle count
-- `RALPH_MAX_REVIEW_CYCLES` - Maximum review cycles allowed
+- `RALPH_REVIEW_CYCLE` - Current review cycle count (read-only, set by orchestrator)
+- `RALPH_MAX_REVIEW_CYCLES` - Maximum review cycles allowed (read-only, set by orchestrator)
+- `RALPH_QA_CYCLE` - Current QA cycle count (read-only, set by orchestrator)
+- `RALPH_MAX_QA_CYCLES` - Maximum QA cycles allowed (read-only, set by orchestrator)
+- `RALPH_TEST_TIMEOUT` - Test timeout in seconds (default: 60)
+- `TMPDIR` - Respected for temp directory parent location (defaults to /tmp)
+
+### Secure Temp Files
+The orchestrator uses secure temporary files to prevent symlink attacks:
+- Creates `RALPH_TEMP_DIR` using `mktemp -d` with XXXXXXXXXX template
+- All temp files created within secure directory using `create_secure_temp_file()`
+- Directory permissions set to 700 (owner-only access)
+- Cleanup handled by trap handler on EXIT
+- Never use predictable patterns like `$$` (process ID) in temp filenames
 
 ### Branch Naming
 - Feature branches: `ralph/{feature-slug}`
 - Created in Phase 1, reused in remediation loops
+
+### Branch Name Sanitization
+When used in file paths, branch names are sanitized:
+- Slashes (`/`) are replaced with dashes (`-`) using `tr '/' '-'`
+- Example: `ralph/my-feature` → `ralph-my-feature`
+- Used for diff and review file naming: `${safe_branch_name}-diff.txt`, `${safe_branch_name}-review.md`
 
 ### Commit Messages
 Format: `feat: [Story ID] - [Story Title]`
@@ -204,6 +226,13 @@ Format: `feat: [Story ID] - [Story Title]`
 | `prerequisites` | Tests git, python3 availability and state directory access |
 | `skip-flags` | Tests --skip-simplify and --skip-qa behavior |
 | `remediation-loop` | Tests review cycle increment, max cycles, and remediation flow |
+| `file-locking` | Tests flock-based state file locking for concurrent access prevention |
+| `total-iteration-cap` | Tests MAX_TOTAL_ITERATIONS cap across all remediation cycles |
+| `qa-cycle-tracking` | Tests qa_cycle increment and max_qa_cycles handling |
+| `qa-output-parsing` | Tests orchestrator grep patterns match Phase 5 output format |
+| `exit-code-capture` | Tests proper exit code capture patterns in run_phase() |
+| `temp-filename-security` | Tests secure temp file creation with unpredictable names |
+| `test-timeouts` | Tests test timeout functionality with configurable duration |
 
 ### Test Fixtures
 - `tests/fixtures/sample-input.md` - Sample feature request input
