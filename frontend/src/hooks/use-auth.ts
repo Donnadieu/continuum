@@ -95,6 +95,16 @@ export function useAuth() {
     if (error) throw error;
   };
 
+  // Password reset mutation
+  const resetPasswordMutation = useMutation({
+    mutationFn: async ({ email }: { email: string }) => {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) throw error;
+    },
+  });
+
   return {
     user,
     session,
@@ -104,10 +114,13 @@ export function useAuth() {
     signup: signupMutation.mutate,
     logout: logoutMutation.mutate,
     oauthLogin,
+    resetPassword: resetPasswordMutation.mutate,
     isLoggingIn: loginMutation.isPending,
     isSigningUp: signupMutation.isPending,
     isLoggingOut: logoutMutation.isPending,
+    isResettingPassword: resetPasswordMutation.isPending,
     loginError: loginMutation.error,
     signupError: signupMutation.error,
+    resetPasswordError: resetPasswordMutation.error,
   };
 }

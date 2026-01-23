@@ -221,18 +221,48 @@ class ResponseGenerator:
             if source_type in ("entity", "person"):
                 name = item.get("name", "Unknown")
                 entity_type = item.get("entity_type", "unknown")
-                episodes = item.get("data", {}).get("episodes", [])
-                episode_info = ""
+                entity_data = item.get("data", {})
+
+                # Build entity description
+                entity_parts = [f"[{i}] Entity: {name} (type: {entity_type})"]
+
+                # Add professional context if available
+                company = entity_data.get("current_company")
+                title = entity_data.get("current_title")
+                if company or title:
+                    prof_info = " - ".join(filter(None, [title, company]))
+                    entity_parts.append(f"   Professional: {prof_info}")
+
+                # Add email if available
+                emails = entity_data.get("emails", [])
+                if emails:
+                    entity_parts.append(f"   Email: {emails[0]}")
+
+                # Add episode summaries
+                episodes = entity_data.get("episodes", [])
                 if episodes:
                     episode_summaries = [
                         ep.get("summary", "") for ep in episodes if ep.get("summary")
                     ]
                     if episode_summaries:
-                        episode_info = f"\n   Related events: {'; '.join(episode_summaries[:3])}"
-                formatted_parts.append(
-                    f"[{i}] Entity: {name} (type: {entity_type}){episode_info}\n"
-                    f"   Source ID: {source_id}"
-                )
+                        entity_parts.append(f"   Related events: {'; '.join(episode_summaries[:3])}")
+
+                # Add evidence content (the actual email text, etc.)
+                evidence_content = item.get("evidence_content", [])
+                if evidence_content:
+                    entity_parts.append("   Source evidence:")
+                    for ev in evidence_content[:3]:  # Limit to 3 evidence items
+                        source = ev.get("source", "")
+                        text = ev.get("text", "")
+                        if text:
+                            # Truncate long text and clean up
+                            text_preview = text.replace("\n", " ").strip()[:300]
+                            if len(text) > 300:
+                                text_preview += "..."
+                            entity_parts.append(f"     {source}: \"{text_preview}\"")
+
+                entity_parts.append(f"   Source ID: {source_id}")
+                formatted_parts.append("\n".join(entity_parts))
 
             elif source_type == "relationship":
                 from_entity = item.get("from_name", "?")

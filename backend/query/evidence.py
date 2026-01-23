@@ -134,10 +134,109 @@ class EvidenceRetriever:
         user_id: str,
         entity_name: str,
     ) -> List[Dict[str, Any]]:
-        """Look up an entity by name."""
-        return await graph_queries.lookup_entity_by_name(
+        """Look up an entity by name and enrich with evidence content."""
+        entities = await graph_queries.lookup_entity_by_name(
             self._graph, user_id, entity_name
         )
+
+        # Enrich entities with actual evidence content from Storage
+        for entity in entities:
+            await self._enrich_entity_with_evidence(user_id, entity)
+
+        return entities
+
+    async def _enrich_entity_with_evidence(
+        self,
+        user_id: str,
+        entity: Dict[str, Any],
+    ) -> None:
+        """Fetch linked evidence records and add extracted_text to entity data.
+
+        Since evidence_refs are NOT indexed in Neo4j (only in Storage), we need to:
+        1. Get the person's ID from the Neo4j result
+        2. Fetch the full PersonRecord from Storage to get evidence_refs
+        3. Fetch each linked EvidenceRecord to get extracted_text
+
+        Args:
+            user_id: User ID for data isolation
+            entity: Entity dict to enrich with evidence content
+        """
+        from uuid import UUID
+
+        entity_data = entity.get("data", {})
+        entity_id = entity.get("source_id") or entity_data.get("id")
+
+        if not entity_id:
+            return
+
+        user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
+        evidence_refs = []
+
+        # Step 1: evidence_refs are NOT in Neo4j, so fetch full PersonRecord from Storage
+        try:
+            full_person = await self._memory_service.get_person(user_uuid, entity_id)
+            if full_person:
+                evidence_refs = full_person.evidence_refs or []
+                # Also add any missing data from Storage to the entity
+                if full_person.current_company and not entity_data.get("current_company"):
+                    entity_data["current_company"] = full_person.current_company
+                if full_person.current_title and not entity_data.get("current_title"):
+                    entity_data["current_title"] = full_person.current_title
+        except Exception as e:
+            logger.debug("failed_to_fetch_person_from_storage", person_id=entity_id, error=str(e))
+
+        if not evidence_refs:
+            logger.debug("no_evidence_refs_for_entity", entity_id=entity_id)
+            return
+
+        # Step 2: Fetch each linked EvidenceRecord to get extracted_text
+        evidence_texts = []
+        for ref in evidence_refs[:5]:  # Limit to 5 evidence records
+            # RefLink is stored as object with 'id' attribute or dict with 'id' key
+            if hasattr(ref, 'id'):
+                evidence_id = ref.id
+            elif isinstance(ref, dict):
+                evidence_id = ref.get("id")
+            else:
+                evidence_id = str(ref)
+
+            if not evidence_id:
+                continue
+
+            try:
+                evidence_record = await self._memory_service.get_evidence(
+                    user_uuid, evidence_id
+                )
+                if evidence_record and evidence_record.extracted_text:
+                    # Build a descriptive evidence snippet
+                    source_info = f"[{evidence_record.source_type}]"
+                    if evidence_record.occurred_at:
+                        source_info += f" ({evidence_record.occurred_at.strftime('%Y-%m-%d')})"
+
+                    evidence_texts.append({
+                        "source": source_info,
+                        "text": evidence_record.extracted_text[:500],  # Limit length
+                        "source_id": evidence_id,
+                    })
+                    logger.debug(
+                        "fetched_evidence_content",
+                        evidence_id=evidence_id,
+                        text_length=len(evidence_record.extracted_text or ""),
+                    )
+            except Exception as e:
+                logger.debug("failed_to_fetch_evidence", evidence_id=evidence_id, error=str(e))
+
+        # Step 3: Add evidence content to entity data
+        if evidence_texts:
+            entity["evidence_content"] = evidence_texts
+            entity_data["evidence_content"] = evidence_texts
+            logger.info(
+                "enriched_entity_with_evidence",
+                entity_id=entity_id,
+                evidence_count=len(evidence_texts),
+            )
+        else:
+            logger.debug("no_evidence_content_found", entity_id=entity_id, refs_count=len(evidence_refs))
 
     async def query_relationships(
         self,

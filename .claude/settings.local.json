@@ -26,7 +26,9 @@
       "Bash(xargs cat:*)",
       "Bash(bash:*)",
       "Bash(git check-ref-format:*)",
-      "Bash(.claude/plugins/ralph-advanced/ralph-advanced.sh:*)"
+      "Bash(.claude/plugins/ralph-advanced/ralph-advanced.sh:*)",
+      "Bash(uv run python:*)",
+      "Bash(uv pip install:*)"
     ]
   }
 }
