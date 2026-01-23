@@ -47,9 +47,6 @@ sync_file() {
     return 1
   fi
 
-  # Ensure target directory exists
-  mkdir -p "$(dirname "$target")"
-
   if $VERIFY_ONLY; then
     # Verify mode: check if files are identical
     if [[ ! -f "$target" ]]; then
@@ -64,7 +61,8 @@ sync_file() {
       printf "${GREEN}OK${NC}: %s\n" "$name"
     fi
   else
-    # Sync mode: copy file
+    # Sync mode: ensure target directory exists before copying
+    mkdir -p "$(dirname "$target")"
     cp "$source" "$target"
     printf "${GREEN}SYNCED${NC}: %s\n" "$name"
   fi
@@ -82,16 +80,26 @@ sync_dir() {
     return 1
   fi
 
-  # Ensure target directory exists
-  mkdir -p "$target"
+  if $VERIFY_ONLY; then
+    # Verify mode: check files without creating directories
+    for file in "$source"/*; do
+      if [[ -f "$file" ]]; then
+        local filename=$(basename "$file")
+        sync_file "$file" "$target/$filename" "$name/$filename"
+      fi
+    done
+  else
+    # Sync mode: ensure target directory exists
+    mkdir -p "$target"
 
-  # Sync all files in the directory
-  for file in "$source"/*; do
-    if [[ -f "$file" ]]; then
-      local filename=$(basename "$file")
-      sync_file "$file" "$target/$filename" "$name/$filename"
-    fi
-  done
+    # Sync all files in the directory
+    for file in "$source"/*; do
+      if [[ -f "$file" ]]; then
+        local filename=$(basename "$file")
+        sync_file "$file" "$target/$filename" "$name/$filename"
+      fi
+    done
+  fi
 }
 
 echo "Syncing Commands..."

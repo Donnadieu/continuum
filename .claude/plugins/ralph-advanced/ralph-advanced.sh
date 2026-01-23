@@ -20,12 +20,7 @@
 
 set -euo pipefail
 
-# Check Bash version (associative arrays require Bash 4+)
-if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
-    echo "Error: This script requires Bash 4.0 or higher." >&2
-    echo "Current version: $BASH_VERSION" >&2
-    exit 1
-fi
+# Bash 3.2+ compatible (no associative arrays)
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +32,24 @@ LOCK_FILE="$STATE_DIR/.orchestration.lock"
 # Lock timeout configurable via environment variable (default: 5 seconds)
 # Increase for NFS or slow systems: export RALPH_LOCK_TIMEOUT=15
 LOCK_TIMEOUT="${RALPH_LOCK_TIMEOUT:-5}"
+
+# Check if flock is available (not available on macOS by default)
+# If flock is unavailable, we use mkdir-based locking as a fallback
+if command -v flock >/dev/null 2>&1; then
+    FLOCK_AVAILABLE=1
+else
+    FLOCK_AVAILABLE=0
+fi
+
+# Check for timeout command (not available on macOS by default)
+# On macOS, gtimeout is available via: brew install coreutils
+if command -v timeout >/dev/null 2>&1; then
+    TIMEOUT_CMD="timeout"
+elif command -v gtimeout >/dev/null 2>&1; then
+    TIMEOUT_CMD="gtimeout"
+else
+    TIMEOUT_CMD=""
+fi
 # M-7 FIX: Validate LOCK_TIMEOUT is a positive integer
 if ! [[ "$LOCK_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: RALPH_LOCK_TIMEOUT must be a positive integer (got: $LOCK_TIMEOUT)" >&2
@@ -214,7 +227,19 @@ PHASE_5_TOOLS="Read,Write,Edit,Glob,Grep,Bash,WebFetch"
 
 # Phases (ordered)
 PHASES=("prd" "implement" "simplify" "review" "qa")
-declare -A PHASE_INDEX=( ["prd"]=0 ["implement"]=1 ["simplify"]=2 ["review"]=3 ["qa"]=4 )
+
+# Bash 3.2 compatible: function to get phase index (replaces associative array)
+get_phase_index() {
+    local phase="$1"
+    case "$phase" in
+        prd)       echo 0 ;;
+        implement) echo 1 ;;
+        simplify)  echo 2 ;;
+        review)    echo 3 ;;
+        qa)        echo 4 ;;
+        *)         echo -1 ;;
+    esac
+}
 
 # Colors for output
 RED='\033[0;31m'
@@ -264,23 +289,42 @@ acquire_lock() {
     # Ensure lock directory exists
     mkdir -p "$(dirname "$LOCK_FILE")"
 
-    # Create lock file if it doesn't exist
-    touch "$LOCK_FILE"
+    if [[ "$FLOCK_AVAILABLE" -eq 1 ]]; then
+        # Create lock file if it doesn't exist
+        touch "$LOCK_FILE"
 
-    # Open lock file descriptor 9
-    exec 9>"$LOCK_FILE"
+        # Open lock file descriptor 9
+        exec 9>"$LOCK_FILE"
 
-    # Try to acquire exclusive lock with timeout
-    # flock is the AUTHORITATIVE lock mechanism - all else is advisory
-    if flock -x -w "$LOCK_TIMEOUT" 9; then
-        # H-4 FIX: Write PID and timestamp to lock file for debugging
-        # NOTE: This is ADVISORY ONLY - flock provides the actual lock guarantee
-        # Format: PID:TIMESTAMP (e.g., "12345:1706012345")
-        local lock_timestamp
-        lock_timestamp=$(date +%s)
-        echo "$$:$lock_timestamp" > "$LOCK_FILE"
-        return 0
+        # Try to acquire exclusive lock with timeout
+        # flock is the AUTHORITATIVE lock mechanism - all else is advisory
+        if flock -x -w "$LOCK_TIMEOUT" 9; then
+            # H-4 FIX: Write PID and timestamp to lock file for debugging
+            # NOTE: This is ADVISORY ONLY - flock provides the actual lock guarantee
+            # Format: PID:TIMESTAMP (e.g., "12345:1706012345")
+            local lock_timestamp
+            lock_timestamp=$(date +%s)
+            echo "$$:$lock_timestamp" > "$LOCK_FILE"
+            return 0
+        else
+            return 1
+        fi
     else
+        # Fallback: mkdir-based locking for systems without flock (e.g., macOS)
+        # mkdir is atomic on POSIX systems
+        local lock_dir="${LOCK_FILE}.d"
+        local deadline=$(($(date +%s) + LOCK_TIMEOUT))
+
+        while [[ $(date +%s) -lt $deadline ]]; do
+            if mkdir "$lock_dir" 2>/dev/null; then
+                # Write PID and timestamp for debugging
+                local lock_timestamp
+                lock_timestamp=$(date +%s)
+                echo "$$:$lock_timestamp" > "$LOCK_FILE"
+                return 0
+            fi
+            sleep 0.1 2>/dev/null || sleep 1  # sleep 0.1 may not work on all systems
+        done
         return 1
     fi
 }
@@ -292,8 +336,15 @@ release_lock() {
     # Truncate lock file content before releasing (prevents stale PID/timestamp in file)
     # This is advisory cleanup - flock release is what actually unlocks
     : > "$LOCK_FILE" 2>/dev/null || true
-    # Close file descriptor 9 if open
-    exec 9>&- 2>/dev/null || true
+
+    if [[ "$FLOCK_AVAILABLE" -eq 1 ]]; then
+        # Close file descriptor 9 if open
+        exec 9>&- 2>/dev/null || true
+    else
+        # Fallback: remove lock directory for mkdir-based locking
+        local lock_dir="${LOCK_FILE}.d"
+        rmdir "$lock_dir" 2>/dev/null || true
+    fi
 }
 
 # Check if another instance is running (non-blocking lock check)
@@ -311,59 +362,90 @@ release_lock() {
 # The stale lock detection (kill -0 fails) returns 1 because if the process is dead,
 # flock will succeed when we try to acquire, making the lock available.
 check_instance_running() {
-    # Ensure lock file exists
-    if [[ ! -f "$LOCK_FILE" ]]; then
-        return 1
-    fi
-
-    # H-1 FIX: Use flock as the AUTHORITATIVE lock check
-    # The flock syscall is atomic and doesn't have TOCTOU races
-    # Try non-blocking exclusive lock
-    if flock -xn "$LOCK_FILE" -c "exit 0" 2>/dev/null; then
-        return 1  # Lock acquired = no other instance
-    fi
-
-    # Lock is held by the kernel - flock failed to acquire
-    # IMPORTANT: At this point we KNOW someone holds the lock (flock is authoritative)
-    # The PID/timestamp check below is ADVISORY ONLY for debugging/logging purposes
-    # We trust flock's atomicity, not our PID check, for the actual lock state
-    local lock_content
-    lock_content=$(head -1 "$LOCK_FILE" 2>/dev/null)
-
-    # Parse PID:TIMESTAMP format (fallback to old PID-only format)
-    # NOTE: This info may be stale or incorrect - it's advisory only
-    local lock_pid lock_timestamp
-    if [[ "$lock_content" =~ ^([0-9]+):([0-9]+)$ ]]; then
-        lock_pid="${BASH_REMATCH[1]}"
-        lock_timestamp="${BASH_REMATCH[2]}"
-    elif [[ "$lock_content" =~ ^[0-9]+$ ]]; then
-        lock_pid="$lock_content"
-        lock_timestamp=""
-    else
-        lock_pid=""
-        lock_timestamp=""
-    fi
-
-    # ADVISORY CHECK: Try to determine if the lock holder is still alive
-    # This does NOT affect lock correctness - only provides diagnostic info
-    # There's a TOCTOU window here, but it only affects logging accuracy
-    if [[ -n "$lock_pid" ]]; then
-        if ! kill -0 "$lock_pid" 2>/dev/null; then
-            # Advisory info suggests process is dead - likely stale lock
-            # H-1 FIX: Log timestamp info if available for debugging
-            if [[ -n "$lock_timestamp" ]]; then
-                local age=$(($(date +%s) - lock_timestamp))
-                log_warn "Stale lock detected (PID $lock_pid dead, lock age: ${age}s)"
-            else
-                log_warn "Stale lock detected (PID $lock_pid no longer exists)"
-            fi
-            # The process holding the flock is dead, so acquire_lock will succeed
-            # We return 1 (no valid instance) so caller can proceed to acquire
+    if [[ "$FLOCK_AVAILABLE" -eq 1 ]]; then
+        # Ensure lock file exists
+        if [[ ! -f "$LOCK_FILE" ]]; then
             return 1
         fi
-    fi
 
-    return 0  # Lock held by live process = another instance running
+        # H-1 FIX: Use flock as the AUTHORITATIVE lock check
+        # The flock syscall is atomic and doesn't have TOCTOU races
+        # Try non-blocking exclusive lock
+        if flock -xn "$LOCK_FILE" -c "exit 0" 2>/dev/null; then
+            return 1  # Lock acquired = no other instance
+        fi
+
+        # Lock is held by the kernel - flock failed to acquire
+        # IMPORTANT: At this point we KNOW someone holds the lock (flock is authoritative)
+        # The PID/timestamp check below is ADVISORY ONLY for debugging/logging purposes
+        # We trust flock's atomicity, not our PID check, for the actual lock state
+        local lock_content
+        lock_content=$(head -1 "$LOCK_FILE" 2>/dev/null)
+
+        # Parse PID:TIMESTAMP format (fallback to old PID-only format)
+        # NOTE: This info may be stale or incorrect - it's advisory only
+        local lock_pid lock_timestamp
+        if [[ "$lock_content" =~ ^([0-9]+):([0-9]+)$ ]]; then
+            lock_pid="${BASH_REMATCH[1]}"
+            lock_timestamp="${BASH_REMATCH[2]}"
+        elif [[ "$lock_content" =~ ^[0-9]+$ ]]; then
+            lock_pid="$lock_content"
+            lock_timestamp=""
+        else
+            lock_pid=""
+            lock_timestamp=""
+        fi
+
+        # ADVISORY CHECK: Try to determine if the lock holder is still alive
+        # This does NOT affect lock correctness - only provides diagnostic info
+        # There's a TOCTOU window here, but it only affects logging accuracy
+        if [[ -n "$lock_pid" ]]; then
+            if ! kill -0 "$lock_pid" 2>/dev/null; then
+                # Advisory info suggests process is dead - likely stale lock
+                # H-1 FIX: Log timestamp info if available for debugging
+                if [[ -n "$lock_timestamp" ]]; then
+                    local age=$(($(date +%s) - lock_timestamp))
+                    log_warn "Stale lock detected (PID $lock_pid dead, lock age: ${age}s)"
+                else
+                    log_warn "Stale lock detected (PID $lock_pid no longer exists)"
+                fi
+                # The process holding the flock is dead, so acquire_lock will succeed
+                # We return 1 (no valid instance) so caller can proceed to acquire
+                return 1
+            fi
+        fi
+
+        return 0  # Lock held by live process = another instance running
+    else
+        # Fallback: mkdir-based locking check
+        local lock_dir="${LOCK_FILE}.d"
+        if [[ ! -d "$lock_dir" ]]; then
+            return 1  # No lock directory = no instance running
+        fi
+
+        # Check if the lock holder is still alive via PID in lock file
+        if [[ -f "$LOCK_FILE" ]]; then
+            local lock_content
+            lock_content=$(head -1 "$LOCK_FILE" 2>/dev/null)
+            local lock_pid
+            if [[ "$lock_content" =~ ^([0-9]+):([0-9]+)$ ]]; then
+                lock_pid="${BASH_REMATCH[1]}"
+            elif [[ "$lock_content" =~ ^[0-9]+$ ]]; then
+                lock_pid="$lock_content"
+            else
+                lock_pid=""
+            fi
+
+            if [[ -n "$lock_pid" ]] && ! kill -0 "$lock_pid" 2>/dev/null; then
+                # Process is dead - stale lock, clean it up
+                log_warn "Stale lock detected (PID $lock_pid no longer exists), cleaning up"
+                rmdir "$lock_dir" 2>/dev/null || true
+                return 1
+            fi
+        fi
+
+        return 0  # Lock directory exists and process may be running
+    fi
 }
 
 # Execute a function while holding the state lock
@@ -423,12 +505,20 @@ run_claude_capture() {
     local exit_code=0
 
     get_claude_args "$phase"
-    CLAUDE_OUTPUT=$(timeout --signal=TERM "$CLAUDE_TIMEOUT" claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
 
-    if [[ $exit_code -eq 124 ]]; then
-        log_error "Claude timed out after ${CLAUDE_TIMEOUT}s in Phase $phase"
-        log_error "Increase timeout with: export CLAUDE_TIMEOUT=7200"
-        return 1
+    if [[ -n "$TIMEOUT_CMD" ]]; then
+        # Use timeout/gtimeout command
+        CLAUDE_OUTPUT=$("$TIMEOUT_CMD" --signal=TERM "$CLAUDE_TIMEOUT" claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
+
+        if [[ $exit_code -eq 124 ]]; then
+            log_error "Claude timed out after ${CLAUDE_TIMEOUT}s in Phase $phase"
+            log_error "Increase timeout with: export CLAUDE_TIMEOUT=7200"
+            return 1
+        fi
+    else
+        # Fallback: run without timeout on systems without timeout/gtimeout (e.g., macOS)
+        # Note: Install coreutils for timeout support: brew install coreutils
+        CLAUDE_OUTPUT=$(claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
     fi
 
     echo "$CLAUDE_OUTPUT"
@@ -829,7 +919,8 @@ determine_resume_point() {
             ;;
         "completed"|"completed_with_warnings"|"skipped")
             # Move to next phase
-            local phase_idx=${PHASE_INDEX[$current_phase]}
+            local phase_idx
+            phase_idx=$(get_phase_index "$current_phase")
             local next_idx=$((phase_idx + 1))
             if [[ $next_idx -ge ${#PHASES[@]} ]]; then
                 log_success "All phases completed."
@@ -1266,7 +1357,7 @@ run_orchestration() {
     # Determine starting phase
     local start_phase_idx=0
     if [[ -n "$RESUME_PHASE" ]]; then
-        start_phase_idx=${PHASE_INDEX[$RESUME_PHASE]}
+        start_phase_idx=$(get_phase_index "$RESUME_PHASE")
         log_info "Resuming from phase: $RESUME_PHASE (index: $start_phase_idx)"
     fi
 
