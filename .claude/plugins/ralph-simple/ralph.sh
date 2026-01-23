@@ -2,14 +2,36 @@
 # Ralph Wiggum - Long-running AI agent loop (Claude Code version)
 # Usage: ./ralph.sh [prd.md] [max_iterations]
 #        ./ralph.sh [max_iterations]
+#
+# ⚠️  SECURITY WARNING: This script uses --dangerously-skip-permissions
+# which bypasses Claude's permission checks. Use with caution.
 
-set -e
+set -euo pipefail
+
+# H-1 FIX: Warn users about --dangerously-skip-permissions usage
+printf '%s\n' "⚠️  WARNING: ralph-simple uses --dangerously-skip-permissions"
+printf '%s\n' "   This bypasses Claude's permission checks for all operations."
+printf '%s\n' ""
+
+# Cleanup function for error handling
+cleanup() {
+  local exit_code=$?
+  # Clean up any temp files created during this run
+  if [[ -n "${TMP_PRD_FILE:-}" ]] && [[ -f "$TMP_PRD_FILE" ]]; then
+    rm -f "$TMP_PRD_FILE"
+  fi
+  exit "$exit_code"
+}
+
+# Set trap for cleanup on error, interrupt, or termination
+trap cleanup EXIT INT TERM
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PRD_FILE="$SCRIPT_DIR/prd.json"
 
 # Parse arguments - detect if first arg is a markdown file
-if [[ "$1" == *.md ]]; then
+# Use ${1:-} to handle unset $1 safely with set -u
+if [[ "${1:-}" == *.md ]]; then
   PRD_INPUT="$1"
   MAX_ITERATIONS=${2:-10}
 else
@@ -71,7 +93,8 @@ if match:
 " <<< "$JSON_OUTPUT")
   else
     # Fallback: strip code fences and extract JSON
-    CLEANED_JSON=$(echo "$JSON_OUTPUT" | sed 's/```json//g' | sed 's/```//g' | tr -d '\n' | grep -o '{.*}')
+    # Use || true to handle case where grep doesn't find a match (pipefail would fail otherwise)
+    CLEANED_JSON=$(echo "$JSON_OUTPUT" | sed 's/```json//g' | sed 's/```//g' | tr -d '\n' | grep -o '{.*}' || true)
   fi
 
   # Write to prd.json if we got valid output
@@ -92,16 +115,28 @@ if match:
         exit 1
       fi
     elif command -v python3 > /dev/null 2>&1; then
-      if python3 -c "import json; json.load(open('$PRD_FILE'))" 2>/dev/null; then
+      # Use heredoc with sys.argv to avoid shell injection
+      if python3 - "$PRD_FILE" <<'PYEOF' 2>/dev/null
+import json
+import sys
+json.load(open(sys.argv[1]))
+PYEOF
+      then
         echo "✅ PRD converted to prd.json"
-        STORY_COUNT=$(python3 -c "import json; print(len(json.load(open('$PRD_FILE'))['userStories']))")
+        STORY_COUNT=$(python3 - "$PRD_FILE" <<'PYEOF'
+import json
+import sys
+print(len(json.load(open(sys.argv[1]))['userStories']))
+PYEOF
+)
         echo "   $STORY_COUNT user stories created"
       else
         echo "❌ prd.json is not valid JSON"
         exit 1
       fi
     else
-      if grep -q '"userStories"' "$PRD_FILE"; then
+      # grep returns exit code 1 when pattern is not found, which would trigger set -e
+      if grep -q '"userStories"' "$PRD_FILE" 2>/dev/null; then
         echo "✅ PRD converted to prd.json"
         echo "   (install jq for story count)"
       else
@@ -126,10 +161,28 @@ get_json_field() {
   if command -v jq > /dev/null 2>&1; then
     jq -r ".$field // empty" "$file" 2>/dev/null
   elif command -v python3 > /dev/null 2>&1; then
-    python3 -c "import json; print(json.load(open('$file')).get('$field', ''))" 2>/dev/null
+    # Use sys.argv to safely pass file path without shell injection
+    python3 - "$file" "$field" <<'PYEOF'
+import json
+import sys
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+    print(data.get(sys.argv[2], ''))
+except (FileNotFoundError, json.JSONDecodeError, IndexError):
+    pass
+PYEOF
   else
-    grep -o "\"$field\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$file" | head -1 | sed 's/.*: *"\([^"]*\)".*/\1/'
+    # Use || true to handle case where grep doesn't find a match (pipefail would fail otherwise)
+    grep -o "\"$field\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$file" 2>/dev/null | head -1 | sed 's/.*: *"\([^"]*\)".*/\1/' || true
   fi
+}
+
+# Validate git branch name using git's built-in validator
+# Returns 0 if valid, 1 if invalid
+validate_branch_name() {
+  local branch="$1"
+  [[ -n "$branch" ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1
 }
 
 # Archive previous run if branch changed
@@ -157,10 +210,16 @@ if [ -f "$PRD_FILE" ] && [ -f "$LAST_BRANCH_FILE" ]; then
   fi
 fi
 
-# Track current branch
+# Track current branch and validate
 if [ -f "$PRD_FILE" ]; then
   CURRENT_BRANCH=$(get_json_field "$PRD_FILE" "branchName")
   if [ -n "$CURRENT_BRANCH" ]; then
+    # Validate branch name before using it
+    if ! validate_branch_name "$CURRENT_BRANCH"; then
+      echo "❌ Invalid branch name in PRD: $CURRENT_BRANCH"
+      echo "   Run: git check-ref-format --branch 'your-branch' to test"
+      exit 1
+    fi
     echo "$CURRENT_BRANCH" > "$LAST_BRANCH_FILE"
   fi
 fi
