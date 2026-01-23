@@ -79,6 +79,23 @@ Generate a helpful response with references to the evidence. If evidence is insu
 explain what information is available and what is missing."""
 
 
+CONVERSATIONAL_PROMPT = """You are Continuum, a friendly personal knowledge assistant.
+The user's message doesn't require looking up specific facts from their knowledge base.
+Respond naturally and helpfully.
+
+Guidelines:
+- If they're greeting you, greet them back warmly and offer to help
+- If they're asking a general question you can answer, help them
+- If they're asking something that would require their personal data, let them know
+  you can help with questions about their contacts, events, notes, and other information
+  they've connected to Continuum
+- Keep responses concise and friendly
+
+User message: {query}
+
+Respond naturally:"""
+
+
 # ==============================================================================
 # Response Generator
 # ==============================================================================
@@ -114,13 +131,28 @@ class ResponseGenerator:
             QueryResult with answer and citations
         """
         if not evidence:
-            return QueryResult(
-                answer="I don't have enough information to answer that question. "
-                       "Could you provide more details or ask about something else?",
-                citations=[],
-                entities_mentioned=[],
-                confidence=0.0,
-            )
+            # Use LLM for conversational response instead of hardcoded message
+            try:
+                conversational_response = await self._llm.generate(
+                    prompt=CONVERSATIONAL_PROMPT.format(query=query),
+                    temperature=0.7,
+                    max_tokens=500,
+                )
+                return QueryResult(
+                    answer=conversational_response,
+                    citations=[],
+                    entities_mentioned=[],
+                    confidence=0.0,  # No evidence backing this response
+                )
+            except Exception as e:
+                logger.error("conversational_response_failed", error=str(e))
+                return QueryResult(
+                    answer="Hello! I'm Continuum, your personal knowledge assistant. "
+                           "How can I help you today?",
+                    citations=[],
+                    entities_mentioned=[],
+                    confidence=0.0,
+                )
 
         # Format evidence for the prompt
         formatted_evidence = self._format_evidence_for_prompt(evidence)
