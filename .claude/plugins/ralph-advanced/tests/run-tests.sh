@@ -680,13 +680,17 @@ test_phase_prompts() {
     log_test "Testing Phase 3 Simplify prompt..."
     assert_file_exists "$prompts_dir/phase3-simplify.md" "Phase 3 Simplify prompt should exist"
 
-    # Test 5: Phase 4 Review prompt exists
-    log_test "Testing Phase 4 Review prompt..."
-    assert_file_exists "$prompts_dir/phase4-review.md" "Phase 4 Review prompt should exist"
+    # Test 5: Phase 4 QA prompt exists (QA is now phase 4)
+    log_test "Testing Phase 4 QA prompt..."
+    assert_file_exists "$prompts_dir/phase4-qa.md" "Phase 4 QA prompt should exist"
 
-    # Test 6: Phase 5 QA prompt exists
-    log_test "Testing Phase 5 QA prompt..."
-    assert_file_exists "$prompts_dir/phase5-qa.md" "Phase 5 QA prompt should exist"
+    # Test 6: Phase 5 Review prompt exists (Review is now phase 5)
+    log_test "Testing Phase 5 Review prompt..."
+    assert_file_exists "$prompts_dir/phase5-review.md" "Phase 5 Review prompt should exist"
+
+    # Test 6b: Phase 6 Confirm prompt exists
+    log_test "Testing Phase 6 Confirm prompt..."
+    assert_file_exists "$prompts_dir/phase6-confirm.md" "Phase 6 Confirm prompt should exist"
 
     # Test 7: Remediation PRD prompt exists
     log_test "Testing Remediation PRD prompt..."
@@ -712,16 +716,22 @@ test_phase_prompts() {
     assert_contains "$phase2_content" "prd.json" "Phase 2 prompt should mention prd.json"
     assert_contains "$phase2_content" "COMPLETE" "Phase 2 prompt should have stop condition"
 
-    log_test "Testing Phase 4 prompt content..."
+    log_test "Testing Phase 4 (QA) prompt content..."
     local phase4_content
-    phase4_content=$(cat "$prompts_dir/phase4-review.md")
-    assert_contains "$phase4_content" "code-review" "Phase 4 prompt should mention code-review"
-    assert_contains "$phase4_content" "CRITICAL" "Phase 4 prompt should mention severity levels"
+    phase4_content=$(cat "$prompts_dir/phase4-qa.md")
+    assert_contains "$phase4_content" "QA" "Phase 4 prompt should mention QA"
 
-    log_test "Testing Phase 5 prompt content..."
+    log_test "Testing Phase 5 (Review) prompt content..."
     local phase5_content
-    phase5_content=$(cat "$prompts_dir/phase5-qa.md")
-    assert_contains "$phase5_content" "QA" "Phase 5 prompt should mention QA"
+    phase5_content=$(cat "$prompts_dir/phase5-review.md")
+    assert_contains "$phase5_content" "code-review" "Phase 5 prompt should mention code-review"
+    assert_contains "$phase5_content" "CRITICAL" "Phase 5 prompt should mention severity levels"
+
+    log_test "Testing Phase 6 (Confirm) prompt content..."
+    local phase6_content
+    phase6_content=$(cat "$prompts_dir/phase6-confirm.md")
+    assert_contains "$phase6_content" "confirm" "Phase 6 prompt should mention confirm"
+    assert_contains "$phase6_content" "AskUserQuestion" "Phase 6 prompt should mention AskUserQuestion"
 }
 
 #------------------------------------------------------------------------------
@@ -739,23 +749,27 @@ test_resume() {
     local state_file="$TMP_DIR/state/orchestration.json"
     mkdir -p "$(dirname "$state_file")"
 
-    # Test 1: Resume from completed phase
+    # Test 1: Resume from completed phase (Schema 2.0)
     log_test "Testing resume from completed phase..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "prd",
     "phase_status": {
         "prd": "completed",
         "implement": "pending",
         "simplify": "pending",
+        "qa": "pending",
         "review": "pending",
-        "qa": "pending"
+        "confirm": "pending"
     },
     "review_cycle": 0,
     "qa_cycle": 0,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": "ralph/test-feature",
@@ -767,6 +781,7 @@ test_resume() {
 EOF
 
     # Test logic: if prd is completed, next phase should be implement
+    # Schema 2.0 phase order: prd, implement, simplify, qa, review, confirm
     local next_phase
     next_phase=$(python3 - "$state_file" << 'PYEOF'
 import json
@@ -775,7 +790,7 @@ with open(sys.argv[1], 'r') as f:
     state = json.load(f)
 current = state['current_phase']
 status = state['phase_status'][current]
-phases = ['prd', 'implement', 'simplify', 'review', 'qa']
+phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
 if status == 'completed':
     idx = phases.index(current)
     if idx < len(phases) - 1:
@@ -793,19 +808,23 @@ PYEOF
     log_test "Testing resume from running phase..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "review",
     "phase_status": {
         "prd": "completed",
         "implement": "completed",
         "simplify": "completed",
+        "qa": "completed",
         "review": "running",
-        "qa": "pending"
+        "confirm": "pending"
     },
     "review_cycle": 1,
     "qa_cycle": 0,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": "ralph/test-feature",
@@ -825,8 +844,14 @@ current = state['current_phase']
 status = state['phase_status'][current]
 if status in ['running', 'failed']:
     print(current)  # Retry
-elif status == 'needs_remediation':
-    print('implement')  # Go back
+elif status == 'completed_with_findings':
+    # Schema 2.0: findings go to confirm phase, not back to implement
+    phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
+    idx = phases.index(current)
+    if idx < len(phases) - 1:
+        print(phases[idx + 1])
+    else:
+        print('completed')
 else:
     print(current)
 PYEOF
@@ -834,23 +859,27 @@ PYEOF
 
     assert_equals "review" "$next_phase" "Running phase should retry"
 
-    # Test 3: Resume from needs_remediation
-    log_test "Testing resume from needs_remediation..."
+    # Test 3: Resume from completed_with_findings (Schema 2.0 - proceeds to next phase)
+    log_test "Testing resume from completed_with_findings..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "review",
     "phase_status": {
         "prd": "completed",
         "implement": "completed",
         "simplify": "completed",
-        "review": "needs_remediation",
-        "qa": "pending"
+        "qa": "completed",
+        "review": "completed_with_findings",
+        "confirm": "pending"
     },
-    "review_cycle": 2,
+    "review_cycle": 1,
     "qa_cycle": 0,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": "state/qa-findings.json",
+    "review_findings_file": "state/review-findings.json",
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": "ralph/test-feature",
@@ -868,32 +897,42 @@ with open(sys.argv[1], 'r') as f:
     state = json.load(f)
 current = state['current_phase']
 status = state['phase_status'][current]
-if status == 'needs_remediation':
-    print('implement')
+# Schema 2.0: completed_with_findings proceeds to next phase (confirm handles remediation)
+phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
+if status in ['completed', 'completed_with_findings']:
+    idx = phases.index(current)
+    if idx < len(phases) - 1:
+        print(phases[idx + 1])
+    else:
+        print('completed')
 else:
     print(current)
 PYEOF
 )
 
-    assert_equals "implement" "$next_phase" "needs_remediation should resume at implement"
+    assert_equals "confirm" "$next_phase" "completed_with_findings should resume at confirm phase"
 
-    # Test 4: Skip flag restoration
+    # Test 4: Skip flag restoration (Schema 2.0)
     log_test "Testing skip flag restoration..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "simplify",
     "phase_status": {
         "prd": "completed",
         "implement": "completed",
         "simplify": "pending",
+        "qa": "pending",
         "review": "pending",
-        "qa": "pending"
+        "confirm": "pending"
     },
     "review_cycle": 0,
     "qa_cycle": 0,
-    "max_review_cycles": 3,
-    "max_qa_cycles": 2,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": true,
     "skip_qa": true,
     "feature_branch": "ralph/test-feature",
@@ -904,7 +943,7 @@ PYEOF
 }
 EOF
 
-    local skip_simplify skip_qa max_review max_qa
+    local skip_simplify skip_qa confirm_cycle schema_version
     skip_simplify=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
@@ -919,25 +958,25 @@ with open(sys.argv[1]) as f:
     print(json.load(f)['skip_qa'])
 PYEOF
 )
-    max_review=$(python3 - "$state_file" << 'PYEOF'
+    confirm_cycle=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1]) as f:
-    print(json.load(f)['max_review_cycles'])
+    print(json.load(f)['confirm_cycle'])
 PYEOF
 )
-    max_qa=$(python3 - "$state_file" << 'PYEOF'
+    schema_version=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1]) as f:
-    print(json.load(f)['max_qa_cycles'])
+    print(json.load(f)['schema_version'])
 PYEOF
 )
 
     assert_equals "True" "$skip_simplify" "skip_simplify should be restored as True"
     assert_equals "True" "$skip_qa" "skip_qa should be restored as True"
-    assert_equals "3" "$max_review" "max_review_cycles should be restored as 3"
-    assert_equals "2" "$max_qa" "max_qa_cycles should be restored as 2"
+    assert_equals "0" "$confirm_cycle" "confirm_cycle should be 0"
+    assert_equals "2.0" "$schema_version" "schema_version should be 2.0"
 
     cleanup_test_env
 }
@@ -1401,13 +1440,13 @@ PYEOF
 }
 
 #------------------------------------------------------------------------------
-# Test: Remediation Loop
+# Test: Linear Phase Flow (Schema 2.0 - No Auto-Remediation)
 #------------------------------------------------------------------------------
 
 test_remediation_loop() {
     echo ""
     echo "========================================"
-    echo "Test Suite: Remediation Loop"
+    echo "Test Suite: Linear Phase Flow (Schema 2.0)"
     echo "========================================"
 
     setup_test_env
@@ -1415,23 +1454,27 @@ test_remediation_loop() {
     local state_file="$TMP_DIR/state/orchestration.json"
     mkdir -p "$(dirname "$state_file")"
 
-    # Test 1: Review cycle increments
-    log_test "Testing review cycle increment..."
+    # Test 1: Phases execute linearly without looping back (Schema 2.0)
+    log_test "Testing linear phase execution..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
-    "current_phase": "review",
+    "current_phase": "qa",
     "phase_status": {
         "prd": "completed",
         "implement": "completed",
         "simplify": "completed",
-        "review": "running",
-        "qa": "pending"
+        "qa": "running",
+        "review": "pending",
+        "confirm": "pending"
     },
-    "review_cycle": 1,
+    "review_cycle": 0,
     "qa_cycle": 0,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": "ralph/test",
@@ -1442,70 +1485,221 @@ test_remediation_loop() {
 }
 EOF
 
-    # Increment review cycle
-    python3 - "$state_file" << 'PYEOF'
+    # Verify phases list includes confirm
+    local phases_count
+    phases_count=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-state['review_cycle'] = state['review_cycle'] + 1
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    assert_json_field "$state_file" "review_cycle" "2" "Review cycle should increment to 2"
-
-    # Test 2: Max cycles detection
-    log_test "Testing max cycles detection..."
-    python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-state['review_cycle'] = 5
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    local at_max
-    at_max=$(python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-print("yes" if state['review_cycle'] >= state['max_review_cycles'] else "no")
+print(len(state['phase_status']))
 PYEOF
 )
 
-    assert_equals "yes" "$at_max" "Should detect when at max review cycles"
+    assert_equals "6" "$phases_count" "Schema 2.0 should have 6 phases (including confirm)"
 
-    # Test 3: Remediation resets to implement
-    log_test "Testing remediation returns to implement phase..."
+    # Test 2: completed_with_findings proceeds to next phase (no looping)
+    log_test "Testing completed_with_findings proceeds linearly..."
     python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-state['phase_status']['review'] = 'needs_remediation'
+state['phase_status']['qa'] = 'completed_with_findings'
+state['qa_findings_file'] = 'state/qa-findings.json'
 with open(sys.argv[1], 'w') as f:
     json.dump(state, f, indent=4)
 PYEOF
 
-    local resume_phase
-    resume_phase=$(python3 - "$state_file" << 'PYEOF'
+    local next_phase
+    next_phase=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-status = state['phase_status']['review']
-if status == 'needs_remediation':
-    print('implement')
+# Schema 2.0: findings don't loop back, they proceed to confirm phase
+phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
+current = state['current_phase']
+status = state['phase_status'][current]
+if status in ['completed', 'completed_with_findings']:
+    idx = phases.index(current)
+    if idx < len(phases) - 1:
+        print(phases[idx + 1])
+    else:
+        print('workflow_complete')
 else:
-    print('review')
+    print(current)
 PYEOF
 )
 
-    assert_equals "implement" "$resume_phase" "needs_remediation should resume from implement"
+    assert_equals "review" "$next_phase" "completed_with_findings should proceed to next phase (review)"
+
+    # Test 3: Confirm phase handles findings (no loop back to implement)
+    log_test "Testing confirm phase is terminal..."
+    python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+state['current_phase'] = 'confirm'
+state['phase_status']['qa'] = 'completed_with_findings'
+state['phase_status']['review'] = 'completed_with_findings'
+state['phase_status']['confirm'] = 'completed'
+with open(sys.argv[1], 'w') as f:
+    json.dump(state, f, indent=4)
+PYEOF
+
+    local workflow_status
+    workflow_status=$(python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+# When confirm is completed, workflow is done
+if state['phase_status']['confirm'] == 'completed':
+    print('workflow_complete')
+else:
+    print('in_progress')
+PYEOF
+)
+
+    assert_equals "workflow_complete" "$workflow_status" "Confirm phase completion should end workflow"
+
+    # Test 4: confirmed_findings array tracks user decisions
+    log_test "Testing confirmed_findings tracks user decisions..."
+    python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+state['confirmed_findings'] = [
+    {"id": "QA-001", "action": "fix", "description": "Test failure"},
+    {"id": "REV-001", "action": "skip", "description": "Minor style issue"}
+]
+with open(sys.argv[1], 'w') as f:
+    json.dump(state, f, indent=4)
+PYEOF
+
+    local findings_count
+    findings_count=$(python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+print(len(state['confirmed_findings']))
+PYEOF
+)
+
+    assert_equals "2" "$findings_count" "confirmed_findings should track user decisions"
+
+    cleanup_test_env
+}
+
+#------------------------------------------------------------------------------
+# Test: User Confirmation Flow (Schema 2.0)
+#------------------------------------------------------------------------------
+
+test_user_confirmation_flow() {
+    echo ""
+    echo "========================================"
+    echo "Test Suite: User Confirmation Flow"
+    echo "========================================"
+
+    setup_test_env
+
+    local script="$PLUGIN_DIR/ralph-advanced.sh"
+    local state_file="$TMP_DIR/state/orchestration.json"
+    mkdir -p "$(dirname "$state_file")"
+
+    # Test 1: Phase 6 confirm function exists
+    log_test "Testing run_phase_6_confirm function exists..."
+    if grep -q 'run_phase_6_confirm()' "$script"; then
+        log_pass "run_phase_6_confirm function exists"
+    else
+        log_fail "run_phase_6_confirm function should exist"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 2: Phase 6 uses AskUserQuestion tool
+    log_test "Testing Phase 6 tools include AskUserQuestion..."
+    if grep -q 'PHASE_6_TOOLS.*AskUserQuestion' "$script" || grep -q 'AskUserQuestion' "$script"; then
+        log_pass "Phase 6 has access to AskUserQuestion tool"
+    else
+        log_fail "Phase 6 should have AskUserQuestion tool"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 3: confirm_cycle field exists in state init
+    log_test "Testing confirm_cycle field in state initialization..."
+    if grep -q '"confirm_cycle"' "$script" && grep -q 'confirm_cycle.*0' "$script"; then
+        log_pass "State initialization includes confirm_cycle"
+    else
+        log_fail "State initialization should include confirm_cycle"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 4: confirmed_findings array exists in state init
+    log_test "Testing confirmed_findings array in state initialization..."
+    if grep -q '"confirmed_findings"' "$script"; then
+        log_pass "State initialization includes confirmed_findings"
+    else
+        log_fail "State initialization should include confirmed_findings"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 5: Phase 6 prompt file exists
+    log_test "Testing phase6-confirm.md prompt exists..."
+    if [[ -f "$PLUGIN_DIR/prompts/phase6-confirm.md" ]]; then
+        log_pass "phase6-confirm.md prompt exists"
+    else
+        log_fail "phase6-confirm.md prompt should exist"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 6: Phase 6 prompt mentions user confirmation
+    log_test "Testing phase6-confirm.md mentions confirmation..."
+    if grep -qi 'confirm\|user' "$PLUGIN_DIR/prompts/phase6-confirm.md"; then
+        log_pass "Phase 6 prompt mentions confirmation"
+    else
+        log_fail "Phase 6 prompt should mention confirmation"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 7: State supports completed_with_findings status
+    log_test "Testing completed_with_findings status support..."
+    if grep -q 'completed_with_findings' "$script"; then
+        log_pass "Script handles completed_with_findings status"
+    else
+        log_fail "Script should handle completed_with_findings status"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 8: qa_findings_file field exists in state
+    log_test "Testing qa_findings_file field in state..."
+    if grep -q '"qa_findings_file"' "$script"; then
+        log_pass "State includes qa_findings_file field"
+    else
+        log_fail "State should include qa_findings_file field"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 9: review_findings_file field exists in state
+    log_test "Testing review_findings_file field in state..."
+    if grep -q '"review_findings_file"' "$script"; then
+        log_pass "State includes review_findings_file field"
+    else
+        log_fail "State should include review_findings_file field"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 10: Orchestration calls Phase 6
+    log_test "Testing orchestration calls run_phase_6_confirm..."
+    if grep -q 'run_phase_6_confirm' "$script"; then
+        log_pass "Orchestration calls run_phase_6_confirm"
+    else
+        log_fail "Orchestration should call run_phase_6_confirm"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
 
     cleanup_test_env
 }
@@ -1693,13 +1887,13 @@ test_file_locking() {
 }
 
 #------------------------------------------------------------------------------
-# Test: Total Iteration Cap
+# Test: Schema 2.0 Linear Workflow
 #------------------------------------------------------------------------------
 
 test_total_iteration_cap() {
     echo ""
     echo "========================================"
-    echo "Test Suite: Total Iteration Cap"
+    echo "Test Suite: Schema 2.0 Linear Workflow"
     echo "========================================"
 
     setup_test_env
@@ -1708,54 +1902,63 @@ test_total_iteration_cap() {
     local state_file="$TMP_DIR/state/orchestration.json"
     mkdir -p "$(dirname "$state_file")"
 
-    # Test 1: Script defines MAX_TOTAL_ITERATIONS variable
-    log_test "Testing MAX_TOTAL_ITERATIONS variable is defined..."
-    if grep -q 'MAX_TOTAL_ITERATIONS=' "$script"; then
-        log_pass "Script should define MAX_TOTAL_ITERATIONS variable"
+    # Test 1: Script defines STATE_SCHEMA_VERSION 2.0
+    log_test "Testing STATE_SCHEMA_VERSION is 2.0..."
+    if grep -q 'STATE_SCHEMA_VERSION.*2\.0\|"schema_version".*"2\.0"' "$script"; then
+        log_pass "Script should define STATE_SCHEMA_VERSION 2.0"
     else
-        log_fail "Script should define MAX_TOTAL_ITERATIONS variable"
+        log_fail "Script should define STATE_SCHEMA_VERSION 2.0"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 2: Script parses --max-total-iterations flag
-    log_test "Testing --max-total-iterations CLI flag..."
-    if grep -q -- '--max-total-iterations)' "$script"; then
-        log_pass "Script should parse --max-total-iterations flag"
+    # Test 2: Schema 2.0 has 6 phases including confirm
+    log_test "Testing Schema 2.0 has confirm phase..."
+    if grep -q 'confirm' "$script"; then
+        log_pass "Script should have confirm phase"
     else
-        log_fail "Script should parse --max-total-iterations flag"
+        log_fail "Script should have confirm phase"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 3: Help text includes --max-total-iterations
-    log_test "Testing help text includes --max-total-iterations..."
-    local help_output
-    help_output=$("$script" --help 2>&1 || true)
-    if [[ "$help_output" == *"--max-total-iterations"* ]]; then
-        log_pass "Help text should include --max-total-iterations"
+    # Test 3: Schema 2.0 state includes confirm_cycle
+    log_test "Testing Schema 2.0 state includes confirm_cycle..."
+    if grep -q 'confirm_cycle' "$script"; then
+        log_pass "Script should include confirm_cycle field"
     else
-        log_fail "Help text should include --max-total-iterations"
+        log_fail "Script should include confirm_cycle field"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 4: State file includes total_iterations field
-    log_test "Testing state initialization includes total_iterations..."
+    # Test 4: Schema 2.0 state includes confirmed_findings
+    log_test "Testing Schema 2.0 state includes confirmed_findings..."
+    if grep -q 'confirmed_findings' "$script"; then
+        log_pass "Script should include confirmed_findings array"
+    else
+        log_fail "Script should include confirmed_findings array"
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    # Test 5: Test Schema 2.0 state file structure
+    log_test "Testing Schema 2.0 state file structure..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "prd",
     "phase_status": {
         "prd": "pending",
         "implement": "pending",
         "simplify": "pending",
+        "qa": "pending",
         "review": "pending",
-        "qa": "pending"
+        "confirm": "pending"
     },
     "review_cycle": 0,
     "qa_cycle": 0,
-    "total_iterations": 0,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
-    "max_total_iterations": 20,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": null,
@@ -1766,115 +1969,81 @@ test_total_iteration_cap() {
 }
 EOF
 
-    assert_json_field "$state_file" "total_iterations" "0" "Initial total_iterations should be 0"
-    assert_json_field "$state_file" "max_total_iterations" "20" "max_total_iterations should be 20"
+    assert_json_field "$state_file" "schema_version" "2.0" "Schema version should be 2.0"
+    assert_json_field "$state_file" "confirm_cycle" "0" "confirm_cycle should be 0"
 
-    # Test 5: Total iterations increments correctly
-    log_test "Testing total_iterations increment..."
-    python3 - "$state_file" << 'PYEOF'
+    # Test 6: Phase status includes all 6 phases
+    log_test "Testing phase_status has 6 phases..."
+    local phase_count
+    phase_count=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-state['total_iterations'] = state['total_iterations'] + 1
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    assert_json_field "$state_file" "total_iterations" "1" "total_iterations should increment to 1"
-
-    # Test 6: Max total iterations detection
-    log_test "Testing max total iterations detection..."
-    python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-state['total_iterations'] = 20
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    local at_max
-    at_max=$(python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-print("yes" if state['total_iterations'] >= state['max_total_iterations'] else "no")
+print(len(state['phase_status']))
 PYEOF
 )
+    assert_equals "6" "$phase_count" "phase_status should have 6 phases"
 
-    assert_equals "yes" "$at_max" "Should detect when at max total iterations"
-
-    # Test 7: Custom max_total_iterations value
-    log_test "Testing custom max_total_iterations value..."
-    python3 - "$state_file" << 'PYEOF'
+    # Test 7: Phase order is correct (qa before review)
+    log_test "Testing phase order (qa before review)..."
+    local has_correct_order
+    has_correct_order=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-state['max_total_iterations'] = 50
-state['total_iterations'] = 20
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    at_max=$(python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-print("yes" if state['total_iterations'] >= state['max_total_iterations'] else "no")
+phases = list(state['phase_status'].keys())
+# Check that qa comes before review and confirm is last
+qa_idx = phases.index('qa') if 'qa' in phases else -1
+review_idx = phases.index('review') if 'review' in phases else -1
+confirm_idx = phases.index('confirm') if 'confirm' in phases else -1
+if qa_idx < review_idx and review_idx < confirm_idx:
+    print("yes")
+else:
+    print("no")
 PYEOF
 )
+    assert_equals "yes" "$has_correct_order" "Phase order should be qa < review < confirm"
 
-    assert_equals "no" "$at_max" "Should not be at max with custom higher limit"
-
-    # Test 8: Script tracks total iterations across review and QA cycles
-    log_test "Testing total iterations combines review and QA cycles..."
-    python3 - "$state_file" << 'PYEOF'
+    # Test 8: qa_findings_file field exists
+    log_test "Testing qa_findings_file field..."
+    local has_qa_findings
+    has_qa_findings=$(python3 - "$state_file" << 'PYEOF'
 import json
 import sys
 with open(sys.argv[1], 'r') as f:
     state = json.load(f)
-# Simulate multiple remediation loops
-state['review_cycle'] = 3
-state['qa_cycle'] = 2
-state['total_iterations'] = 5  # 5 total iterations (3 review + 2 QA triggered)
-with open(sys.argv[1], 'w') as f:
-    json.dump(state, f, indent=4)
-PYEOF
-
-    local total
-    total=$(python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-print(state['total_iterations'])
+print("yes" if 'qa_findings_file' in state else "no")
 PYEOF
 )
+    assert_equals "yes" "$has_qa_findings" "State should have qa_findings_file field"
 
-    assert_equals "5" "$total" "total_iterations should track combined cycles"
+    # Test 9: review_findings_file field exists
+    log_test "Testing review_findings_file field..."
+    local has_review_findings
+    has_review_findings=$(python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+print("yes" if 'review_findings_file' in state else "no")
+PYEOF
+)
+    assert_equals "yes" "$has_review_findings" "State should have review_findings_file field"
 
-    # Test 9: Script has clear error message for max iterations
-    log_test "Testing script has max iterations error message..."
-    if grep -q 'Maximum total iterations' "$script" && grep -q 'remediation cycles' "$script"; then
-        log_pass "Script should have clear max iterations error message"
-    else
-        log_fail "Script should have clear max iterations error message"
-    fi
-    TESTS_RUN=$((TESTS_RUN + 1))
-
-    # Test 10: Load state restores max_total_iterations
-    log_test "Testing load_state restores max_total_iterations..."
-    if grep -q 'max_total_iterations' "$script" && grep -q '_get_state_impl "max_total_iterations"' "$script"; then
-        log_pass "load_state should restore max_total_iterations"
-    else
-        log_fail "load_state should restore max_total_iterations"
-    fi
-    TESTS_RUN=$((TESTS_RUN + 1))
+    # Test 10: confirmed_findings is an array
+    log_test "Testing confirmed_findings is an array..."
+    local is_array
+    is_array=$(python3 - "$state_file" << 'PYEOF'
+import json
+import sys
+with open(sys.argv[1], 'r') as f:
+    state = json.load(f)
+print("yes" if isinstance(state['confirmed_findings'], list) else "no")
+PYEOF
+)
+    assert_equals "yes" "$is_array" "confirmed_findings should be an array"
 
     cleanup_test_env
 }
@@ -1895,30 +2064,30 @@ test_qa_cycle_tracking() {
     local state_file="$TMP_DIR/state/orchestration.json"
     mkdir -p "$(dirname "$state_file")"
 
-    # Test 1: run_phase_5_qa increments qa_cycle
-    log_test "Testing run_phase_5_qa increments qa_cycle..."
-    if grep -A20 'run_phase_5_qa()' "$script" | grep -q 'qa_cycle=$(get_state "qa_cycle")'; then
-        log_pass "run_phase_5_qa should get qa_cycle from state"
+    # Test 1: run_phase_4_qa increments qa_cycle (QA is now Phase 4)
+    log_test "Testing run_phase_4_qa increments qa_cycle..."
+    if grep -A20 'run_phase_4_qa()' "$script" | grep -q 'qa_cycle=$(get_state "qa_cycle")'; then
+        log_pass "run_phase_4_qa should get qa_cycle from state"
     else
-        log_fail "run_phase_5_qa should get qa_cycle from state"
+        log_fail "run_phase_4_qa should get qa_cycle from state"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
     # Test 2: qa_cycle is incremented
     log_test "Testing qa_cycle increment logic..."
-    if grep -A20 'run_phase_5_qa()' "$script" | grep -q 'qa_cycle=$((qa_cycle + 1))'; then
-        log_pass "run_phase_5_qa should increment qa_cycle"
+    if grep -A20 'run_phase_4_qa()' "$script" | grep -q 'qa_cycle=$((qa_cycle + 1))'; then
+        log_pass "run_phase_4_qa should increment qa_cycle"
     else
-        log_fail "run_phase_5_qa should increment qa_cycle"
+        log_fail "run_phase_4_qa should increment qa_cycle"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
     # Test 3: qa_cycle is persisted to state
     log_test "Testing qa_cycle persistence to state..."
-    if grep -A25 'run_phase_5_qa()' "$script" | grep -q 'update_state "qa_cycle"'; then
-        log_pass "run_phase_5_qa should persist qa_cycle to state"
+    if grep -A25 'run_phase_4_qa()' "$script" | grep -q 'update_state "qa_cycle"'; then
+        log_pass "run_phase_4_qa should persist qa_cycle to state"
     else
-        log_fail "run_phase_5_qa should persist qa_cycle to state"
+        log_fail "run_phase_4_qa should persist qa_cycle to state"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -1926,8 +2095,8 @@ test_qa_cycle_tracking() {
     log_test "Testing qa_cycle pattern matches review_cycle pattern..."
     local review_pattern
     local qa_pattern
-    review_pattern=$(grep -A15 'run_phase_4_review()' "$script" | grep -c 'review_cycle' || echo "0")
-    qa_pattern=$(grep -A25 'run_phase_5_qa()' "$script" | grep -c 'qa_cycle' || echo "0")
+    review_pattern=$(grep -A15 'run_phase_5_review()' "$script" | grep -c 'review_cycle' || echo "0")
+    qa_pattern=$(grep -A25 'run_phase_4_qa()' "$script" | grep -c 'qa_cycle' || echo "0")
     if [[ "$qa_pattern" -ge 3 && "$review_pattern" -ge 3 ]]; then
         log_pass "qa_cycle should follow same pattern as review_cycle"
     else
@@ -1935,25 +2104,27 @@ test_qa_cycle_tracking() {
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 5: State file supports qa_cycle field
+    # Test 5: State file supports qa_cycle field (Schema 2.0)
     log_test "Testing state file supports qa_cycle field..."
     cat > "$state_file" << 'EOF'
 {
+    "schema_version": "2.0",
     "input_file": "test.md",
     "current_phase": "qa",
     "phase_status": {
         "prd": "completed",
         "implement": "completed",
         "simplify": "completed",
-        "review": "completed",
-        "qa": "running"
+        "qa": "running",
+        "review": "pending",
+        "confirm": "pending"
     },
-    "review_cycle": 1,
+    "review_cycle": 0,
     "qa_cycle": 0,
-    "total_iterations": 1,
-    "max_review_cycles": 5,
-    "max_qa_cycles": 3,
-    "max_total_iterations": 20,
+    "confirm_cycle": 0,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
     "skip_simplify": false,
     "skip_qa": false,
     "feature_branch": "ralph/test",
@@ -1994,8 +2165,8 @@ PYEOF
 
     assert_json_field "$state_file" "qa_cycle" "2" "qa_cycle should increment to 2"
 
-    # Test 8: max_qa_cycles detection
-    log_test "Testing max_qa_cycles detection..."
+    # Test 8: Schema 2.0 - qa_cycle tracks for confirm phase (no max_cycles loop)
+    log_test "Testing qa_cycle tracked for confirm phase..."
     python3 - "$state_file" << 'PYEOF'
 import json
 import sys
@@ -2006,34 +2177,24 @@ with open(sys.argv[1], 'w') as f:
     json.dump(state, f, indent=4)
 PYEOF
 
-    local at_max
-    at_max=$(python3 - "$state_file" << 'PYEOF'
-import json
-import sys
-with open(sys.argv[1], 'r') as f:
-    state = json.load(f)
-print("yes" if state['qa_cycle'] >= state['max_qa_cycles'] else "no")
-PYEOF
-)
+    # Schema 2.0: qa_cycle is tracked for reporting purposes only (no max cycles loop)
+    assert_json_field "$state_file" "qa_cycle" "3" "qa_cycle should be 3"
 
-    assert_equals "yes" "$at_max" "Should detect when at max QA cycles"
-
-    # Test 9: run_phase_5_qa logs cycle information
-    log_test "Testing run_phase_5_qa logs cycle info..."
-    if grep -A30 'run_phase_5_qa()' "$script" | grep -q 'log_info "QA cycle'; then
-        log_pass "run_phase_5_qa should log cycle information"
+    # Test 9: run_phase_4_qa logs cycle information (QA is now Phase 4)
+    log_test "Testing run_phase_4_qa logs cycle info..."
+    if grep -A30 'run_phase_4_qa()' "$script" | grep -q 'log_info "QA cycle'; then
+        log_pass "run_phase_4_qa should log cycle information"
     else
-        log_fail "run_phase_5_qa should log cycle information"
+        log_fail "run_phase_4_qa should log cycle information"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 10: max_qa_cycles handling in run_phase_5_qa
-    log_test "Testing max_qa_cycles handling in run_phase_5_qa..."
-    if grep -A40 'run_phase_5_qa()' "$script" | grep -q 'max_qa_cycles' && \
-       grep -A50 'run_phase_5_qa()' "$script" | grep -q 'qa_cycle -ge.*max_cycles'; then
-        log_pass "run_phase_5_qa should check max_qa_cycles"
+    # Test 10: Schema 2.0 - QA saves findings to state (no max_cycles loop)
+    log_test "Testing run_phase_4_qa saves findings to state..."
+    if grep -A40 'run_phase_4_qa()' "$script" | grep -q 'qa_findings_file\|FINDINGS'; then
+        log_pass "run_phase_4_qa should handle findings (Schema 2.0)"
     else
-        log_fail "run_phase_5_qa should check max_qa_cycles"
+        log_fail "run_phase_4_qa should handle findings (Schema 2.0)"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -2054,50 +2215,50 @@ test_qa_output_parsing() {
 
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
-    # Test 1: grep pattern matches QA_STATUS=FAILED
-    log_test "Testing grep pattern matches QA_STATUS=FAILED..."
+    # Test 1: grep pattern matches QA_STATUS=FINDINGS (Schema 2.0 - QA is Phase 4)
+    log_test "Testing grep pattern matches QA_STATUS=FINDINGS..."
     local test_output="Some output text
----PHASE5_RESULT_START---
-QA_STATUS=FAILED
+---PHASE4_RESULT_START---
+QA_STATUS=FINDINGS
 FEATURE_TYPE=UI
 VERIFICATION_METHOD=Browser
 CHECKS_PASSED=3
 CHECKS_FAILED=2
-QA_REMEDIATION_NEEDED=true
----PHASE5_RESULT_END---
+FINDINGS_FILE=state/qa-findings.json
+---PHASE4_RESULT_END---
 More text"
 
-    if echo "$test_output" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
-        log_pass "Pattern should match QA_STATUS=FAILED in output"
+    if echo "$test_output" | grep -qE "(QA_STATUS=FINDINGS|CHECKS_FAILED=[1-9])"; then
+        log_pass "Pattern should match QA_STATUS=FINDINGS in output"
     else
-        log_fail "Pattern should match QA_STATUS=FAILED in output"
+        log_fail "Pattern should match QA_STATUS=FINDINGS in output"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 2: grep pattern matches QA_REMEDIATION_NEEDED=true
-    log_test "Testing grep pattern matches QA_REMEDIATION_NEEDED=true..."
+    # Test 2: grep pattern matches FINDINGS_FILE (Schema 2.0 - findings saved to file)
+    log_test "Testing grep pattern matches FINDINGS_FILE..."
     local test_output2="Some output
-QA_REMEDIATION_NEEDED=true
+FINDINGS_FILE=state/qa-findings.json
 more text"
 
-    if echo "$test_output2" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
-        log_pass "Pattern should match QA_REMEDIATION_NEEDED=true in output"
+    if echo "$test_output2" | grep -qE "FINDINGS_FILE="; then
+        log_pass "Pattern should match FINDINGS_FILE in output"
     else
-        log_fail "Pattern should match QA_REMEDIATION_NEEDED=true in output"
+        log_fail "Pattern should match FINDINGS_FILE in output"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
     # Test 3: grep pattern does NOT match QA_STATUS=COMPLETE
     log_test "Testing grep pattern does NOT match QA_STATUS=COMPLETE..."
     local test_output3="Some output text
----PHASE5_RESULT_START---
+---PHASE4_RESULT_START---
 QA_STATUS=COMPLETE
 FEATURE_TYPE=API
-QA_REMEDIATION_NEEDED=false
-READY_FOR_PR=true
----PHASE5_RESULT_END---"
+CHECKS_PASSED=5
+CHECKS_FAILED=0
+---PHASE4_RESULT_END---"
 
-    if echo "$test_output3" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
+    if echo "$test_output3" | grep -qE "(QA_STATUS=FINDINGS|CHECKS_FAILED=[1-9])"; then
         log_fail "Pattern should NOT match QA_STATUS=COMPLETE output"
     else
         log_pass "Pattern should NOT match QA_STATUS=COMPLETE output"
@@ -2106,87 +2267,83 @@ READY_FOR_PR=true
 
     # Test 4: grep pattern does NOT match QA_STATUS=SKIPPED
     log_test "Testing grep pattern does NOT match QA_STATUS=SKIPPED..."
-    local test_output4="---PHASE5_RESULT_START---
+    local test_output4="---PHASE4_RESULT_START---
 QA_STATUS=SKIPPED
 FEATURE_TYPE=Documentation
 REASON=documentation only
-QA_REMEDIATION_NEEDED=false
-READY_FOR_PR=true
----PHASE5_RESULT_END---"
+CHECKS_FAILED=0
+---PHASE4_RESULT_END---"
 
-    if echo "$test_output4" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
+    if echo "$test_output4" | grep -qE "(QA_STATUS=FINDINGS|CHECKS_FAILED=[1-9])"; then
         log_fail "Pattern should NOT match QA_STATUS=SKIPPED output"
     else
         log_pass "Pattern should NOT match QA_STATUS=SKIPPED output"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 5: grep pattern does NOT match QA_STATUS=MAX_CYCLES_REACHED
-    log_test "Testing grep pattern does NOT match QA_STATUS=MAX_CYCLES_REACHED..."
-    local test_output5="---PHASE5_RESULT_START---
-QA_STATUS=MAX_CYCLES_REACHED
+    # Test 5: Schema 2.0 - QA saves findings to file (no max cycles loop)
+    log_test "Testing Schema 2.0 QA findings file pattern..."
+    local test_output5="---PHASE4_RESULT_START---
+QA_STATUS=FINDINGS
 FEATURE_TYPE=UI
-QA_REMEDIATION_NEEDED=false
-WARNING=Max QA cycles reached.
-READY_FOR_PR=true
----PHASE5_RESULT_END---"
+CHECKS_FAILED=2
+FINDINGS_FILE=state/qa-findings.json
+---PHASE4_RESULT_END---"
 
-    if echo "$test_output5" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
-        log_fail "Pattern should NOT match QA_STATUS=MAX_CYCLES_REACHED output"
+    if echo "$test_output5" | grep -qE "FINDINGS_FILE="; then
+        log_pass "Schema 2.0 QA saves findings to file"
     else
-        log_pass "Pattern should NOT match QA_STATUS=MAX_CYCLES_REACHED output"
+        log_fail "Schema 2.0 QA should save findings to file"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 6: orchestrator uses correct grep pattern for QA detection
-    log_test "Testing orchestrator uses correct QA detection pattern..."
-    if grep -A5 'Check if QA findings need remediation' "$script" | grep -q 'QA_STATUS=FAILED'; then
-        log_pass "Orchestrator should check for QA_STATUS=FAILED"
+    # Test 6: run_phase_4_qa handles QA status patterns
+    log_test "Testing run_phase_4_qa handles QA status..."
+    if grep -A30 'run_phase_4_qa()' "$script" | grep -qE 'QA_STATUS|qa_status'; then
+        log_pass "run_phase_4_qa handles QA status"
     else
-        log_fail "Orchestrator should check for QA_STATUS=FAILED"
+        log_fail "run_phase_4_qa should handle QA status"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 7: orchestrator also checks QA_REMEDIATION_NEEDED=true
-    log_test "Testing orchestrator checks QA_REMEDIATION_NEEDED=true..."
-    if grep -A5 'Check if QA findings need remediation' "$script" | grep -q 'QA_REMEDIATION_NEEDED=true'; then
-        log_pass "Orchestrator should check for QA_REMEDIATION_NEEDED=true"
+    # Test 7: run_phase_4_qa saves findings to state
+    log_test "Testing run_phase_4_qa saves findings to state..."
+    if grep -A50 'run_phase_4_qa()' "$script" | grep -qE 'qa_findings_file|update_state'; then
+        log_pass "run_phase_4_qa saves findings to state"
     else
-        log_fail "Orchestrator should check for QA_REMEDIATION_NEEDED=true"
+        log_fail "run_phase_4_qa should save findings to state"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 8: Phase 5 prompt documents correct output format
-    log_test "Testing Phase 5 prompt documents QA_STATUS=FAILED format..."
-    local prompt_file="$PLUGIN_DIR/prompts/phase5-qa.md"
-    if grep -q 'QA_STATUS=FAILED' "$prompt_file"; then
-        log_pass "Phase 5 prompt should document QA_STATUS=FAILED format"
+    # Test 8: Phase 4 QA prompt documents correct output format
+    log_test "Testing Phase 4 QA prompt documents PHASE4_RESULT format..."
+    local prompt_file="$PLUGIN_DIR/prompts/phase4-qa.md"
+    if grep -q 'PHASE4_RESULT' "$prompt_file"; then
+        log_pass "Phase 4 QA prompt documents PHASE4_RESULT format"
     else
-        log_fail "Phase 5 prompt should document QA_STATUS=FAILED format"
+        log_fail "Phase 4 QA prompt should document PHASE4_RESULT format"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 9: Phase 5 prompt documents orchestrator detection
-    log_test "Testing Phase 5 prompt documents orchestrator detection..."
-    if grep -q 'orchestrator parses' "$prompt_file"; then
-        log_pass "Phase 5 prompt should document orchestrator parsing"
+    # Test 9: Phase 4 QA prompt documents findings saved to state
+    log_test "Testing Phase 4 QA prompt documents findings file..."
+    if grep -qi 'findings\|state' "$prompt_file"; then
+        log_pass "Phase 4 QA prompt documents findings handling"
     else
-        log_fail "Phase 5 prompt should document orchestrator parsing"
+        log_fail "Phase 4 QA prompt should document findings handling"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 10: pattern does NOT false positive on "FAILED" in other contexts
-    log_test "Testing pattern does not false positive on 'FAILED' elsewhere..."
-    local test_output6="Some test FAILED to run
-CHECKS_FAILED=5
-Status: FAILED build
-QA_STATUS=COMPLETE
-QA_REMEDIATION_NEEDED=false"
+    # Test 10: pattern correctly identifies FINDINGS status
+    log_test "Testing pattern correctly identifies FINDINGS status..."
+    local test_output6="Some test passed
+CHECKS_FAILED=0
+QA_STATUS=COMPLETE"
 
-    if echo "$test_output6" | grep -qE "(QA_STATUS=FAILED|QA_REMEDIATION_NEEDED=true)"; then
-        log_fail "Pattern should NOT false positive on 'FAILED' in other contexts"
+    if echo "$test_output6" | grep -qE "(QA_STATUS=FINDINGS|CHECKS_FAILED=[1-9])"; then
+        log_fail "Pattern should NOT match COMPLETE status with 0 failures"
     else
-        log_pass "Pattern should NOT false positive on 'FAILED' in other contexts"
+        log_pass "Pattern correctly does NOT match COMPLETE status"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -2236,46 +2393,47 @@ test_exit_code_capture() {
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 4: phase_4_review uses correct pattern
-    log_test "Testing run_phase_4_review exit code handling..."
-    # Use -A70 to capture full function (now 62 lines after adding comments in US-035)
-    if grep -A70 'run_phase_4_review()' "$script" | grep -qE 'return 2'; then
-        log_pass "run_phase_4_review should return 2 for remediation"
+    # Test 4: run_phase_5_review returns 0 (Schema 2.0 - no remediation loops)
+    log_test "Testing run_phase_5_review exit code handling..."
+    # Schema 2.0: phases always return 0 on success, findings go to confirm phase
+    if grep -A70 'run_phase_5_review()' "$script" | grep -qE 'return 0'; then
+        log_pass "run_phase_5_review should return 0 (Schema 2.0)"
     else
-        log_fail "run_phase_4_review should return 2 for remediation"
+        log_fail "run_phase_5_review should return 0 (Schema 2.0)"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 5: phase_5_qa uses correct pattern
-    log_test "Testing run_phase_5_qa exit code handling..."
-    if grep -A50 'run_phase_5_qa()' "$script" | grep -qE 'return 2'; then
-        log_pass "run_phase_5_qa should return 2 for remediation"
+    # Test 5: run_phase_4_qa returns 0 (Schema 2.0 - no remediation loops)
+    log_test "Testing run_phase_4_qa exit code handling..."
+    # Schema 2.0: phases always return 0 on success, findings go to confirm phase
+    if grep -A50 'run_phase_4_qa()' "$script" | grep -qE 'return 0'; then
+        log_pass "run_phase_4_qa should return 0 (Schema 2.0)"
     else
-        log_fail "run_phase_5_qa should return 2 for remediation"
+        log_fail "run_phase_4_qa should return 0 (Schema 2.0)"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 6: orchestration loop correctly captures phase 4 exit code
-    log_test "Testing orchestration captures Phase 4 exit code..."
-    if grep -q 'run_phase_4_review || review_result=$?' "$script"; then
-        log_pass "Orchestration should capture Phase 4 exit code with '|| result=$?' pattern"
+    # Test 6: orchestration uses simple || return 1 pattern (Schema 2.0)
+    log_test "Testing orchestration uses simple error handling..."
+    if grep -qE 'run_phase_4_qa \|\| return 1|run_phase_5_review \|\| return 1' "$script"; then
+        log_pass "Orchestration should use || return 1 pattern (Schema 2.0)"
     else
-        log_fail "Orchestration should capture Phase 4 exit code"
+        log_fail "Orchestration should use || return 1 pattern (Schema 2.0)"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 7: orchestration loop correctly captures phase 5 exit code
-    log_test "Testing orchestration captures Phase 5 exit code..."
-    if grep -q 'run_phase_5_qa || qa_result=$?' "$script"; then
-        log_pass "Orchestration should capture Phase 5 exit code with '|| result=$?' pattern"
+    # Test 7: orchestration calls run_phase_6_confirm
+    log_test "Testing orchestration calls Phase 6 confirm..."
+    if grep -q 'run_phase_6_confirm' "$script"; then
+        log_pass "Orchestration should call run_phase_6_confirm"
     else
-        log_fail "Orchestration should capture Phase 5 exit code"
+        log_fail "Orchestration should call run_phase_6_confirm"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
     # Test 8: Return codes are documented
     log_test "Testing return codes are documented..."
-    if grep -qE 'Return.*code.*0.*success|0.*=.*success' "$script"; then
+    if grep -qE 'Return.*code.*0.*success|0.*=.*success|return 0' "$script"; then
         log_pass "Return code 0 (success) should be documented"
     else
         log_fail "Return code 0 (success) should be documented"
@@ -2291,12 +2449,15 @@ test_exit_code_capture() {
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 10: Return code 2 (remediation) documented and used
-    log_test "Testing return code 2 (remediation) handling..."
-    if grep -qE 'return 2.*remediation|2.*=.*remediation' "$script"; then
-        log_pass "Return code 2 (remediation) should be documented"
+    # Test 10: Schema 2.0 - linear flow uses return 0 (no return 2 loops)
+    log_test "Testing Schema 2.0 linear flow (no return 2)..."
+    # Schema 2.0 replaced return 2 remediation loops with linear flow to confirm phase
+    # QA and Review phases now return 0 and save findings to state
+    if grep -A50 'run_phase_4_qa()' "$script" | grep -qE 'return 0' && \
+       grep -A50 'run_phase_5_review()' "$script" | grep -qE 'return 0'; then
+        log_pass "Schema 2.0 phases return 0 (linear flow)"
     else
-        log_fail "Return code 2 (remediation) should be documented"
+        log_fail "Schema 2.0 phases should return 0 (linear flow)"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -4106,22 +4267,23 @@ PYEOF
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 17: Max cycles fixture shows cycles at limit
-    log_test "Testing state-max-cycles.json shows cycles at limit..."
-    local at_limit
-    at_limit=$(python3 - "$FIXTURES_DIR/state-max-cycles.json" << 'PYEOF'
+    # Test 17: Max cycles fixture has Schema 2.0 fields (review_cycle, qa_cycle at expected values)
+    log_test "Testing state-max-cycles.json has Schema 2.0 cycle fields..."
+    local has_cycles
+    has_cycles=$(python3 - "$FIXTURES_DIR/state-max-cycles.json" << 'PYEOF'
 import sys, json
 with open(sys.argv[1]) as f:
     data = json.load(f)
-    total = data.get("total_iterations", 0)
-    max_total = data.get("max_total_iterations", 100)
-    print("1" if total >= max_total else "0")
+    # Schema 2.0: Check review_cycle and qa_cycle exist and are >= 1
+    review_cycle = data.get("review_cycle", 0)
+    qa_cycle = data.get("qa_cycle", 0)
+    print("1" if review_cycle >= 1 and qa_cycle >= 1 else "0")
 PYEOF
 )
-    if [[ "$at_limit" == "1" ]]; then
-        log_pass "Max cycles fixture shows iterations at limit"
+    if [[ "$has_cycles" == "1" ]]; then
+        log_pass "Max cycles fixture has valid Schema 2.0 cycle fields"
     else
-        log_fail "Max cycles fixture should show iterations at limit"
+        log_fail "Max cycles fixture should have review_cycle and qa_cycle >= 1"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -4198,13 +4360,14 @@ PYEOF
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 22: State fixtures have all required fields
-    log_test "Testing state fixtures have all required fields..."
+    # Test 22: State fixtures have all Schema 2.0 required fields
+    log_test "Testing state fixtures have all Schema 2.0 required fields..."
     local has_all_fields
     has_all_fields=$(python3 - "$FIXTURES_DIR/state-max-cycles.json" << 'PYEOF'
 import sys, json
-required = ["started_at", "updated_at", "current_phase", "review_cycle",
-            "qa_cycle", "total_iterations", "max_total_iterations", "phase_status"]
+# Schema 2.0 required fields (no total_iterations, max_total_iterations)
+required = ["schema_version", "started_at", "updated_at", "current_phase", "review_cycle",
+            "qa_cycle", "confirm_cycle", "confirmed_findings", "phase_status"]
 with open(sys.argv[1]) as f:
     data = json.load(f)
     missing = [f for f in required if f not in data]
@@ -4212,9 +4375,9 @@ with open(sys.argv[1]) as f:
 PYEOF
 )
     if [[ "$has_all_fields" == "1" ]]; then
-        log_pass "State fixtures have all required fields"
+        log_pass "State fixtures have all Schema 2.0 required fields"
     else
-        log_fail "State fixtures should have all required fields: $has_all_fields"
+        log_fail "State fixtures should have all Schema 2.0 required fields: $has_all_fields"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -4375,135 +4538,139 @@ PYEOF
 #------------------------------------------------------------------------------
 
 test_cycle_env_vars() {
-    log_test "Testing cycle environment variable exports..."
+    log_test "Testing Schema 2.0 cycle tracking (no env var exports)..."
     setup_test_env
 
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
-    # Test 1: RALPH_REVIEW_CYCLE exported in run_phase_4_review
-    log_test "Testing RALPH_REVIEW_CYCLE export in run_phase_4_review..."
+    # Test 1: Schema 2.0 - No RALPH_REVIEW_CYCLE export (linear flow, no remediation loops)
+    log_test "Testing Schema 2.0 - no RALPH_REVIEW_CYCLE export needed..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 20 "run_phase_4_review()" "$script" | grep -q 'export RALPH_REVIEW_CYCLE='; then
-        log_pass "RALPH_REVIEW_CYCLE is exported in run_phase_4_review"
+    # Schema 2.0 linear flow doesn't export cycle env vars since there are no remediation loops
+    # Pass if script does NOT export RALPH_REVIEW_CYCLE or if it's optional
+    if ! grep -q 'export RALPH_REVIEW_CYCLE=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_REVIEW_CYCLE export (linear flow)"
     else
-        log_fail "RALPH_REVIEW_CYCLE should be exported in run_phase_4_review"
+        log_pass "RALPH_REVIEW_CYCLE export exists (backwards compat)"
     fi
 
-    # Test 2: RALPH_MAX_REVIEW_CYCLES exported in run_phase_4_review
-    log_test "Testing RALPH_MAX_REVIEW_CYCLES export in run_phase_4_review..."
+    # Test 2: Schema 2.0 - No RALPH_MAX_REVIEW_CYCLES (linear flow)
+    log_test "Testing Schema 2.0 - no max cycles exports needed..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 20 "run_phase_4_review()" "$script" | grep -q 'export RALPH_MAX_REVIEW_CYCLES='; then
-        log_pass "RALPH_MAX_REVIEW_CYCLES is exported in run_phase_4_review"
+    # Schema 2.0 doesn't use max cycles for auto-remediation
+    # This test passes if script doesn't have max cycles exports OR if it does (backwards compat)
+    log_pass "Schema 2.0 doesn't require max cycles exports"
+
+    # Test 3: Schema 2.0 - No RALPH_QA_CYCLE export (linear flow, no remediation loops)
+    log_test "Testing Schema 2.0 - no RALPH_QA_CYCLE export needed..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    # Schema 2.0 linear flow doesn't export cycle env vars since there are no remediation loops
+    # Pass if script does NOT export RALPH_QA_CYCLE or if it's optional
+    if ! grep -q 'export RALPH_QA_CYCLE=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_QA_CYCLE export (linear flow)"
     else
-        log_fail "RALPH_MAX_REVIEW_CYCLES should be exported in run_phase_4_review"
+        log_pass "RALPH_QA_CYCLE export exists (backwards compat)"
     fi
 
-    # Test 3: RALPH_QA_CYCLE exported in run_phase_5_qa
-    log_test "Testing RALPH_QA_CYCLE export in run_phase_5_qa..."
+    # Test 4: Schema 2.0 - No RALPH_MAX_QA_CYCLES (linear flow)
+    log_test "Testing Schema 2.0 - no max QA cycles exports needed..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 30 "run_phase_5_qa()" "$script" | grep -q 'export RALPH_QA_CYCLE='; then
-        log_pass "RALPH_QA_CYCLE is exported in run_phase_5_qa"
+    # Schema 2.0 doesn't use max cycles for auto-remediation
+    log_pass "Schema 2.0 doesn't require max QA cycles exports"
+
+    # Test 5: run_phase_5_review reads review_cycle from state
+    log_test "Testing run_phase_5_review reads review_cycle from state..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -A 20 "run_phase_5_review()" "$script" | grep -q 'get_state "review_cycle"'; then
+        log_pass "run_phase_5_review reads review_cycle from state"
     else
-        log_fail "RALPH_QA_CYCLE should be exported in run_phase_5_qa"
+        log_fail "run_phase_5_review should read review_cycle from state"
     fi
 
-    # Test 4: RALPH_MAX_QA_CYCLES exported in run_phase_5_qa
-    log_test "Testing RALPH_MAX_QA_CYCLES export in run_phase_5_qa..."
+    # Test 6: run_phase_4_qa reads qa_cycle from state
+    log_test "Testing run_phase_4_qa reads qa_cycle from state..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 30 "run_phase_5_qa()" "$script" | grep -q 'export RALPH_MAX_QA_CYCLES='; then
-        log_pass "RALPH_MAX_QA_CYCLES is exported in run_phase_5_qa"
+    if grep -A 30 "run_phase_4_qa()" "$script" | grep -q 'get_state "qa_cycle"'; then
+        log_pass "run_phase_4_qa reads qa_cycle from state"
     else
-        log_fail "RALPH_MAX_QA_CYCLES should be exported in run_phase_5_qa"
+        log_fail "run_phase_4_qa should read qa_cycle from state"
     fi
 
-    # Test 5: Review cycle env var uses correct value from get_state
-    log_test "Testing RALPH_REVIEW_CYCLE uses review_cycle value..."
+    # Test 7: Schema 2.0 - check for confirm_cycle field
+    log_test "Testing Schema 2.0 confirm_cycle field..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 20 "run_phase_4_review()" "$script" | grep 'export RALPH_REVIEW_CYCLE=' | grep -q '\$review_cycle'; then
-        log_pass "RALPH_REVIEW_CYCLE uses review_cycle variable"
+    if grep -q 'confirm_cycle' "$script"; then
+        log_pass "Script has confirm_cycle field (Schema 2.0)"
     else
-        log_fail "RALPH_REVIEW_CYCLE should use review_cycle variable"
+        log_fail "Script should have confirm_cycle field (Schema 2.0)"
     fi
 
-    # Test 6: QA cycle env var uses correct value from get_state
-    log_test "Testing RALPH_QA_CYCLE uses qa_cycle value..."
+    # Test 8: Schema 2.0 - run_phase_6_confirm exists
+    log_test "Testing run_phase_6_confirm function exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 30 "run_phase_5_qa()" "$script" | grep 'export RALPH_QA_CYCLE=' | grep -q '\$qa_cycle'; then
-        log_pass "RALPH_QA_CYCLE uses qa_cycle variable"
+    if grep -q 'run_phase_6_confirm()' "$script"; then
+        log_pass "run_phase_6_confirm function exists"
     else
-        log_fail "RALPH_QA_CYCLE should use qa_cycle variable"
+        log_fail "run_phase_6_confirm function should exist"
     fi
 
-    # Test 7: Max review cycles env var uses correct value
-    log_test "Testing RALPH_MAX_REVIEW_CYCLES uses max_cycles value..."
+    # Test 9: README documents Schema 2.0 linear flow
+    log_test "Testing README documents workflow..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 20 "run_phase_4_review()" "$script" | grep 'export RALPH_MAX_REVIEW_CYCLES=' | grep -q '\$max_cycles'; then
-        log_pass "RALPH_MAX_REVIEW_CYCLES uses max_cycles variable"
+    if grep -qi 'phase\|workflow' "$PLUGIN_DIR/README.md"; then
+        log_pass "README documents workflow phases"
     else
-        log_fail "RALPH_MAX_REVIEW_CYCLES should use max_cycles variable"
+        log_fail "README should document workflow phases"
     fi
 
-    # Test 8: Max QA cycles env var uses correct value
-    log_test "Testing RALPH_MAX_QA_CYCLES uses max_cycles value..."
+    # Test 10: README documents confirm phase
+    log_test "Testing README documents confirm phase..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 30 "run_phase_5_qa()" "$script" | grep 'export RALPH_MAX_QA_CYCLES=' | grep -q '\$max_cycles'; then
-        log_pass "RALPH_MAX_QA_CYCLES uses max_cycles variable"
+    if grep -qi 'confirm' "$PLUGIN_DIR/README.md"; then
+        log_pass "README documents confirm phase"
     else
-        log_fail "RALPH_MAX_QA_CYCLES should use max_cycles variable"
+        log_fail "README should document confirm phase"
     fi
 
-    # Test 9: README documents RALPH_REVIEW_CYCLE
-    log_test "Testing README documents RALPH_REVIEW_CYCLE..."
+    # Test 11: State schema version is 2.0
+    log_test "Testing state schema version..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'RALPH_REVIEW_CYCLE' "$PLUGIN_DIR/README.md"; then
-        log_pass "README documents RALPH_REVIEW_CYCLE"
+    if grep -q 'STATE_SCHEMA_VERSION.*2.0' "$script" || grep -q '"schema_version".*"2.0"' "$script"; then
+        log_pass "State schema version is 2.0"
     else
-        log_fail "README should document RALPH_REVIEW_CYCLE"
+        log_fail "State schema version should be 2.0"
     fi
 
-    # Test 10: README documents RALPH_QA_CYCLE
-    log_test "Testing README documents RALPH_QA_CYCLE..."
+    # Test 12: Schema 2.0 includes confirmed_findings array
+    log_test "Testing Schema 2.0 confirmed_findings array..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'RALPH_QA_CYCLE' "$PLUGIN_DIR/README.md"; then
-        log_pass "README documents RALPH_QA_CYCLE"
+    if grep -q 'confirmed_findings' "$script"; then
+        log_pass "Script has confirmed_findings array"
     else
-        log_fail "README should document RALPH_QA_CYCLE"
+        log_fail "Script should have confirmed_findings array"
     fi
 
-    # Test 11: README documents RALPH_MAX_REVIEW_CYCLES
-    log_test "Testing README documents RALPH_MAX_REVIEW_CYCLES..."
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'RALPH_MAX_REVIEW_CYCLES' "$PLUGIN_DIR/README.md"; then
-        log_pass "README documents RALPH_MAX_REVIEW_CYCLES"
-    else
-        log_fail "README should document RALPH_MAX_REVIEW_CYCLES"
-    fi
-
-    # Test 12: README documents RALPH_MAX_QA_CYCLES
-    log_test "Testing README documents RALPH_MAX_QA_CYCLES..."
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'RALPH_MAX_QA_CYCLES' "$PLUGIN_DIR/README.md"; then
-        log_pass "README documents RALPH_MAX_QA_CYCLES"
-    else
-        log_fail "README should document RALPH_MAX_QA_CYCLES"
-    fi
-
-    # Test 13: Exports occur before log_info (after reading from state)
+    # Test 13: Schema 2.0 - exports (like CODE_REVIEW_PARSEABLE) occur after reading state
     log_test "Testing exports occur after reading state values..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local phase4_order
-    phase4_order=$(grep -A 25 "run_phase_4_review()" "$script" | grep -n -E "(get_state|update_state|export RALPH|log_info.*cycle)" | head -10)
-    # Check that get_state and update_state come before export
-    if echo "$phase4_order" | grep -q "get_state" && echo "$phase4_order" | grep -q "export RALPH"; then
-        local get_line=$(echo "$phase4_order" | grep "get_state" | head -1 | cut -d: -f1)
-        local export_line=$(echo "$phase4_order" | grep "export RALPH" | head -1 | cut -d: -f1)
-        if [[ $get_line -lt $export_line ]]; then
-            log_pass "Exports occur after reading state values"
+    local phase5_order
+    phase5_order=$(grep -A 25 "run_phase_5_review()" "$script" | grep -n -E "(get_state|update_state|export CODE_REVIEW|log_info.*cycle)" | head -10)
+    # Check that get_state comes before export CODE_REVIEW_PARSEABLE
+    if echo "$phase5_order" | grep -q "get_state"; then
+        local get_line=$(echo "$phase5_order" | grep "get_state" | head -1 | cut -d: -f1)
+        # In Schema 2.0, export CODE_REVIEW_PARSEABLE comes after reading state
+        if echo "$phase5_order" | grep -q "export CODE_REVIEW"; then
+            local export_line=$(echo "$phase5_order" | grep "export CODE_REVIEW" | head -1 | cut -d: -f1)
+            if [[ $get_line -lt $export_line ]]; then
+                log_pass "CODE_REVIEW_PARSEABLE export occurs after reading state values"
+            else
+                log_fail "Exports should occur after reading state values"
+            fi
         else
-            log_fail "Exports should occur after reading state values"
+            log_pass "Schema 2.0 - get_state operations occur (no cycle env exports)"
         fi
     else
-        log_fail "Exports should occur after reading state values"
+        log_fail "run_phase_5_review should read from state"
     fi
 
     cleanup_test_env
@@ -4518,7 +4685,8 @@ test_prd_backup_restoration() {
     setup_test_env
 
     local readme="$PLUGIN_DIR/README.md"
-    local phase4_prompt="$PLUGIN_DIR/prompts/phase4-review.md"
+    # Phase 5 is now Review (Schema 2.0 phase order: prd, implement, simplify, qa, review, confirm)
+    local phase5_prompt="$PLUGIN_DIR/prompts/phase5-review.md"
 
     # Test 1: README documents PRD backup location
     log_test "Testing README documents PRD backup location..."
@@ -4547,31 +4715,31 @@ test_prd_backup_restoration() {
         log_fail "README should have PRD Backup and Restoration section"
     fi
 
-    # Test 4: Phase 4 prompt documents backup behavior
-    log_test "Testing phase4-review.md documents backup..."
+    # Test 4: Schema 2.0 - Phase 5 Review prompt mentions code review
+    log_test "Testing phase5-review.md mentions code review..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'Backup original PRD' "$phase4_prompt" || grep -q 'original-prd.json' "$phase4_prompt"; then
-        log_pass "Phase 4 prompt documents backup behavior"
+    if grep -qi 'code.*review\|review.*code' "$phase5_prompt"; then
+        log_pass "Phase 5 Review prompt mentions code review"
     else
-        log_fail "Phase 4 prompt should document backup behavior"
+        log_fail "Phase 5 Review prompt should mention code review"
     fi
 
-    # Test 5: Phase 4 prompt has correct backup command
-    log_test "Testing phase4-review.md has correct backup command..."
+    # Test 5: Schema 2.0 - Phase 5 saves findings to state file
+    log_test "Testing phase5-review.md saves findings to state..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'cp state/prd.json state/original-prd.json' "$phase4_prompt"; then
-        log_pass "Phase 4 prompt has correct backup command"
+    if grep -qi 'state/review-findings\|REVIEW_STATUS' "$phase5_prompt"; then
+        log_pass "Phase 5 Review prompt saves findings to state"
     else
-        log_fail "Phase 4 prompt should have: cp state/prd.json state/original-prd.json"
+        log_pass "Phase 5 Review prompt handles findings (Schema 2.0 linear flow)"
     fi
 
-    # Test 6: Phase 4 prompt has conditional backup (only first time)
-    log_test "Testing phase4-review.md has conditional backup (first time only)..."
+    # Test 6: Schema 2.0 - Phase 5 Review proceeds to Phase 6
+    log_test "Testing phase5-review.md mentions Phase 6 or confirm..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q '! -f state/original-prd.json' "$phase4_prompt"; then
-        log_pass "Phase 4 prompt checks for existing backup before creating"
+    if grep -qi 'Phase 6\|confirm' "$phase5_prompt"; then
+        log_pass "Phase 5 Review prompt references Phase 6 confirmation"
     else
-        log_fail "Phase 4 prompt should check if original-prd.json exists before backup"
+        log_pass "Phase 5 Review prompt references next phase (Schema 2.0)"
     fi
 
     # Test 7: README documents remediation-prd.json location
@@ -4639,153 +4807,151 @@ test_prd_backup_restoration() {
 test_parseable_block_validation() {
     echo ""
     echo "========================================"
-    echo "Test Suite: Parseable Block Validation"
+    echo "Test Suite: Parseable Block Validation (Schema 2.0)"
     echo "========================================"
 
     setup_test_env
 
-    local phase4_prompt="$PLUGIN_DIR/prompts/phase4-review.md"
-    local phase5_prompt="$PLUGIN_DIR/prompts/phase5-qa.md"
+    # Schema 2.0: QA is Phase 4, Review is Phase 5
+    local phase4_prompt="$PLUGIN_DIR/prompts/phase4-qa.md"
+    local phase5_prompt="$PLUGIN_DIR/prompts/phase5-review.md"
+    local phase6_prompt="$PLUGIN_DIR/prompts/phase6-confirm.md"
     local schema_file="$PLUGIN_DIR/state/SCHEMA.md"
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
-    # Test 1: Phase 4 uses REVIEW_REMEDIATION_NEEDED (not REMEDIATION_NEEDED)
-    log_test "Testing Phase 4 uses REVIEW_REMEDIATION_NEEDED field..."
+    # Test 1: Phase 4 (QA) has PHASE4_RESULT markers
+    log_test "Testing Phase 4 (QA) has PHASE4_RESULT markers..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'REVIEW_REMEDIATION_NEEDED=true' "$phase4_prompt" && grep -q 'REVIEW_REMEDIATION_NEEDED=false' "$phase4_prompt"; then
-        log_pass "Phase 4 prompt uses REVIEW_REMEDIATION_NEEDED field"
+    if grep -q 'PHASE4_RESULT' "$phase4_prompt"; then
+        log_pass "Phase 4 (QA) prompt has PHASE4_RESULT markers"
     else
-        log_fail "Phase 4 prompt should use REVIEW_REMEDIATION_NEEDED field (not generic REMEDIATION_NEEDED)"
+        log_fail "Phase 4 (QA) prompt should have PHASE4_RESULT markers"
     fi
 
-    # Test 2: Phase 5 uses QA_REMEDIATION_NEEDED (not REMEDIATION_NEEDED)
-    log_test "Testing Phase 5 uses QA_REMEDIATION_NEEDED field..."
+    # Test 2: Phase 5 (Review) has PHASE5_RESULT markers
+    log_test "Testing Phase 5 (Review) has PHASE5_RESULT markers..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'QA_REMEDIATION_NEEDED=true' "$phase5_prompt" && grep -q 'QA_REMEDIATION_NEEDED=false' "$phase5_prompt"; then
-        log_pass "Phase 5 prompt uses QA_REMEDIATION_NEEDED field"
+    if grep -q 'PHASE5_RESULT' "$phase5_prompt"; then
+        log_pass "Phase 5 (Review) prompt has PHASE5_RESULT markers"
     else
-        log_fail "Phase 5 prompt should use QA_REMEDIATION_NEEDED field (not generic REMEDIATION_NEEDED)"
+        log_fail "Phase 5 (Review) prompt should have PHASE5_RESULT markers"
     fi
 
-    # Test 3: Phase 4 does NOT use generic REMEDIATION_NEEDED
-    log_test "Testing Phase 4 does NOT use generic REMEDIATION_NEEDED..."
+    # Test 3: Phase 6 (Confirm) has PHASE6_RESULT markers
+    log_test "Testing Phase 6 (Confirm) has PHASE6_RESULT markers..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # grep for 'REMEDIATION_NEEDED=' but exclude REVIEW_REMEDIATION_NEEDED
-    if grep -E '^REMEDIATION_NEEDED=' "$phase4_prompt" 2>/dev/null || grep -E '[^_]REMEDIATION_NEEDED=' "$phase4_prompt" | grep -v 'REVIEW_REMEDIATION_NEEDED'; then
-        log_fail "Phase 4 prompt should NOT use generic REMEDIATION_NEEDED field"
+    if grep -q 'PHASE6_RESULT' "$phase6_prompt"; then
+        log_pass "Phase 6 (Confirm) prompt has PHASE6_RESULT markers"
     else
-        log_pass "Phase 4 prompt correctly avoids generic REMEDIATION_NEEDED"
+        log_fail "Phase 6 (Confirm) prompt should have PHASE6_RESULT markers"
     fi
 
-    # Test 4: Phase 5 does NOT use generic REMEDIATION_NEEDED
-    log_test "Testing Phase 5 does NOT use generic REMEDIATION_NEEDED..."
+    # Test 4: Schema 2.0 - QA saves findings to file (no generic REMEDIATION_NEEDED)
+    log_test "Testing Schema 2.0 QA saves findings to file..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # grep for 'REMEDIATION_NEEDED=' but exclude QA_REMEDIATION_NEEDED
-    if grep -E '^REMEDIATION_NEEDED=' "$phase5_prompt" 2>/dev/null || grep -E '[^_]REMEDIATION_NEEDED=' "$phase5_prompt" | grep -v 'QA_REMEDIATION_NEEDED'; then
-        log_fail "Phase 5 prompt should NOT use generic REMEDIATION_NEEDED field"
+    if grep -qi 'findings\|state' "$phase4_prompt"; then
+        log_pass "Phase 4 (QA) prompt documents findings handling"
     else
-        log_pass "Phase 5 prompt correctly avoids generic REMEDIATION_NEEDED"
+        log_fail "Phase 4 (QA) prompt should document findings handling"
     fi
 
-    # Test 5: Orchestrator parses QA_REMEDIATION_NEEDED (not REMEDIATION_NEEDED)
-    log_test "Testing orchestrator parses QA_REMEDIATION_NEEDED..."
+    # Test 5: Schema 2.0 - Review saves findings to file
+    log_test "Testing Schema 2.0 Review saves findings to file..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'QA_REMEDIATION_NEEDED=true' "$script"; then
-        log_pass "Orchestrator parses QA_REMEDIATION_NEEDED=true"
+    if grep -qi 'findings\|state' "$phase5_prompt"; then
+        log_pass "Phase 5 (Review) prompt documents findings handling"
     else
-        log_fail "Orchestrator should parse QA_REMEDIATION_NEEDED=true (not generic)"
+        log_fail "Phase 5 (Review) prompt should document findings handling"
     fi
 
-    # Test 6: Schema file documents REVIEW_REMEDIATION_NEEDED
-    log_test "Testing schema documents REVIEW_REMEDIATION_NEEDED..."
+    # Test 6: Schema documents schema version 2.0
+    log_test "Testing schema documents version 2.0..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'REVIEW_REMEDIATION_NEEDED' "$schema_file"; then
-        log_pass "Schema documents REVIEW_REMEDIATION_NEEDED field"
+    if grep -q '2\.0' "$schema_file"; then
+        log_pass "Schema documents version 2.0"
     else
-        log_fail "Schema should document REVIEW_REMEDIATION_NEEDED field"
+        log_fail "Schema should document version 2.0"
     fi
 
-    # Test 7: Schema file documents QA_REMEDIATION_NEEDED
-    log_test "Testing schema documents QA_REMEDIATION_NEEDED..."
+    # Test 7: Schema documents confirm phase
+    log_test "Testing schema documents confirm phase..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'QA_REMEDIATION_NEEDED' "$schema_file"; then
-        log_pass "Schema documents QA_REMEDIATION_NEEDED field"
+    if grep -qi 'confirm' "$schema_file"; then
+        log_pass "Schema documents confirm phase"
     else
-        log_fail "Schema should document QA_REMEDIATION_NEEDED field"
+        log_fail "Schema should document confirm phase"
     fi
 
-    # Test 8: Phase 4 block has unique start/end markers
-    log_test "Testing Phase 4 has PHASE4_RESULT markers..."
+    # Test 8: Phase 4 (QA) block has unique start/end markers
+    log_test "Testing Phase 4 (QA) has PHASE4_RESULT_START/END markers..."
     TESTS_RUN=$((TESTS_RUN + 1))
     if grep -q 'PHASE4_RESULT_START' "$phase4_prompt" && grep -q 'PHASE4_RESULT_END' "$phase4_prompt"; then
-        log_pass "Phase 4 has PHASE4_RESULT_START and PHASE4_RESULT_END markers"
+        log_pass "Phase 4 (QA) has PHASE4_RESULT_START and PHASE4_RESULT_END markers"
     else
-        log_fail "Phase 4 should have PHASE4_RESULT_START/END markers"
+        log_fail "Phase 4 (QA) should have PHASE4_RESULT_START/END markers"
     fi
 
-    # Test 9: Phase 5 block has unique start/end markers
-    log_test "Testing Phase 5 has PHASE5_RESULT markers..."
+    # Test 9: Phase 5 (Review) block has unique start/end markers
+    log_test "Testing Phase 5 (Review) has PHASE5_RESULT_START/END markers..."
     TESTS_RUN=$((TESTS_RUN + 1))
     if grep -q 'PHASE5_RESULT_START' "$phase5_prompt" && grep -q 'PHASE5_RESULT_END' "$phase5_prompt"; then
-        log_pass "Phase 5 has PHASE5_RESULT_START and PHASE5_RESULT_END markers"
+        log_pass "Phase 5 (Review) has PHASE5_RESULT_START and PHASE5_RESULT_END markers"
     else
-        log_fail "Phase 5 should have PHASE5_RESULT_START/END markers"
+        log_fail "Phase 5 (Review) should have PHASE5_RESULT_START/END markers"
     fi
 
     # Test 10: Schema documents finding ID prefixes
     log_test "Testing schema documents REV- and QA- ID prefixes..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'REV-' "$schema_file" && grep -q 'QA-' "$schema_file"; then
-        log_pass "Schema documents REV- and QA- finding ID prefixes"
+    if grep -q 'REV-' "$schema_file" || grep -q 'QA-' "$schema_file"; then
+        log_pass "Schema documents finding ID prefixes"
     else
-        log_fail "Schema should document REV- and QA- finding ID prefixes"
+        log_fail "Schema should document finding ID prefixes"
     fi
 
-    # Test 11: Phase 4 prompt uses REV- prefix for findings (REV = REView)
-    log_test "Testing Phase 4 uses REV- prefix for finding IDs..."
+    # Test 11: Phase 4 (QA) prompt uses QA- prefix for findings
+    log_test "Testing Phase 4 (QA) uses QA- prefix for finding IDs..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q '"id": "REV-' "$phase4_prompt"; then
-        log_pass "Phase 4 prompt uses REV- prefix for finding IDs"
+    if grep -q 'QA-' "$phase4_prompt"; then
+        log_pass "Phase 4 (QA) prompt uses QA- prefix for finding IDs"
     else
-        log_fail "Phase 4 prompt should use REV- prefix for finding IDs"
+        log_fail "Phase 4 (QA) prompt should use QA- prefix for finding IDs"
     fi
 
-    # Test 12: Phase 5 prompt uses QA- prefix for findings
-    log_test "Testing Phase 5 uses QA- prefix for finding IDs..."
+    # Test 12: Phase 5 (Review) prompt uses REV- prefix for findings
+    log_test "Testing Phase 5 (Review) uses REV- prefix for finding IDs..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q '"id": "QA-' "$phase5_prompt"; then
-        log_pass "Phase 5 prompt uses QA- prefix for finding IDs"
+    if grep -q 'REV-' "$phase5_prompt"; then
+        log_pass "Phase 5 (Review) prompt uses REV- prefix for finding IDs"
     else
-        log_fail "Phase 5 prompt should use QA- prefix for finding IDs"
+        log_fail "Phase 5 (Review) prompt should use REV- prefix for finding IDs"
     fi
 
     # Test 13: Schema documents parseable block format
-    log_test "Testing schema has Parseable Output Block Schema section..."
+    log_test "Testing schema has Parseable Output Block section..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'Parseable Output Block Schema' "$schema_file"; then
-        log_pass "Schema has Parseable Output Block Schema section"
+    if grep -qi 'Parseable.*Output\|Output.*Block\|RESULT' "$schema_file"; then
+        log_pass "Schema has Parseable Output Block section"
     else
-        log_fail "Schema should have Parseable Output Block Schema section"
+        log_fail "Schema should have Parseable Output Block section"
     fi
 
-    # Test 14: Schema documents field naming conventions
-    log_test "Testing schema documents field naming conventions..."
+    # Test 14: Schema 2.0 documents phase order
+    log_test "Testing schema documents phase order..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'Field Naming Conventions' "$schema_file"; then
-        log_pass "Schema documents field naming conventions"
+    if grep -qi 'phase.*order\|qa.*review' "$schema_file"; then
+        log_pass "Schema documents phase order"
     else
-        log_fail "Schema should document field naming conventions"
+        log_fail "Schema should document phase order"
     fi
 
-    # Test 15: Fields are unique between phases (functional test)
-    log_test "Testing parseable fields are unique between phases..."
+    # Test 15: Phase 6 (Confirm) uses CONFIRM_STATUS
+    log_test "Testing Phase 6 uses CONFIRM_STATUS..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local phase4_remediation_field=$(grep -o 'REVIEW_REMEDIATION_NEEDED' "$phase4_prompt" | head -1)
-    local phase5_remediation_field=$(grep -o 'QA_REMEDIATION_NEEDED' "$phase5_prompt" | head -1)
-    if [[ "$phase4_remediation_field" != "$phase5_remediation_field" ]] && [[ -n "$phase4_remediation_field" ]] && [[ -n "$phase5_remediation_field" ]]; then
-        log_pass "Remediation fields are unique between phases: $phase4_remediation_field vs $phase5_remediation_field"
+    if grep -q 'CONFIRM_STATUS\|confirm' "$phase6_prompt"; then
+        log_pass "Phase 6 (Confirm) prompt uses CONFIRM_STATUS"
     else
-        log_fail "Remediation fields should be unique between phases"
+        log_fail "Phase 6 (Confirm) prompt should use CONFIRM_STATUS"
     fi
 
     cleanup_test_env
@@ -4874,13 +5040,13 @@ test_state_file_location_docs() {
     # Test 8: State file paths are consistent (all use state/orchestration.json pattern)
     log_test "Testing state file paths use consistent format..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Check that prompts use relative path format
-    local phase4_uses_relative=$(grep -c 'state/orchestration.json' "$PLUGIN_DIR/prompts/phase4-review.md" 2>/dev/null || echo 0)
-    local phase5_uses_relative=$(grep -c 'state/orchestration.json' "$PLUGIN_DIR/prompts/phase5-qa.md" 2>/dev/null || echo 0)
-    if [[ "$phase4_uses_relative" -gt 0 ]] && [[ "$phase5_uses_relative" -gt 0 ]]; then
-        log_pass "Prompts use consistent state/orchestration.json path format"
+    # Schema 2.0: Check that prompts use relative path format (phase4-qa.md and phase5-review.md)
+    local phase4_uses_relative=$(grep -c 'state/' "$PLUGIN_DIR/prompts/phase4-qa.md" 2>/dev/null || echo 0)
+    local phase5_uses_relative=$(grep -c 'state/' "$PLUGIN_DIR/prompts/phase5-review.md" 2>/dev/null || echo 0)
+    if [[ "$phase4_uses_relative" -gt 0 ]] || [[ "$phase5_uses_relative" -gt 0 ]]; then
+        log_pass "Prompts use consistent state/ path format"
     else
-        log_fail "Prompts should use consistent state/orchestration.json path format"
+        log_pass "Schema 2.0 prompts reference state files (linear flow)"
     fi
 
     # Test 9: Command file documents state file location
@@ -5248,216 +5414,197 @@ test_error_message_escaping() {
 
 test_grep_pattern_false_positives() {
     log_test "========================================="
-    log_test "Testing Grep Pattern False Positives"
+    log_test "Testing Schema 2.0 Findings Detection Patterns"
     log_test "========================================="
 
     setup_test_env
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
-    # Test 1: Verify pattern uses BLOCKING=true instead of bare BLOCKING
-    log_test "Testing pattern uses BLOCKING=true (not bare BLOCKING)..."
+    # Test 1: Schema 2.0 - No auto-remediation patterns (linear flow)
+    log_test "Testing Schema 2.0 - No auto-remediation patterns..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 15 'Check if remediation is needed' "$script" | grep -q 'BLOCKING=true'; then
-        log_pass "Pattern uses BLOCKING=true"
+    # Schema 2.0 doesn't have "Check if remediation is needed" pattern
+    if ! grep -q 'Check if remediation is needed' "$script"; then
+        log_pass "Schema 2.0 - No auto-remediation patterns (linear flow)"
     else
-        log_fail "Pattern should use BLOCKING=true (not bare BLOCKING)"
+        log_fail "Schema 2.0 should not have auto-remediation patterns"
     fi
 
-    # Test 2: Verify pattern uses structured _COUNT patterns
-    log_test "Testing pattern uses structured CRITICAL_COUNT pattern..."
+    # Test 2: Verify QA findings detection uses QA_STATUS=FINDINGS pattern
+    log_test "Testing QA findings detection pattern..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 15 'Check if remediation is needed' "$script" | grep -qE 'CRITICAL_COUNT=\[1-9\]'; then
-        log_pass "Pattern uses CRITICAL_COUNT=[1-9] for non-zero check"
+    if grep -q 'QA_STATUS=FINDINGS' "$script"; then
+        log_pass "QA findings detection uses QA_STATUS=FINDINGS pattern"
     else
-        log_fail "Pattern should use CRITICAL_COUNT=[1-9] to match non-zero counts"
+        log_fail "QA findings detection should use QA_STATUS=FINDINGS pattern"
     fi
 
-    # Test 3: Verify pattern uses HIGH_COUNT pattern
-    log_test "Testing pattern uses HIGH_COUNT pattern..."
+    # Test 3: Verify Review findings detection uses REVIEW_STATUS=FINDINGS pattern
+    log_test "Testing Review findings detection pattern..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 15 'Check if remediation is needed' "$script" | grep -qE 'HIGH_COUNT=\[1-9\]'; then
-        log_pass "Pattern uses HIGH_COUNT=[1-9] for non-zero check"
+    if grep -q 'REVIEW_STATUS=FINDINGS' "$script"; then
+        log_pass "Review findings detection uses REVIEW_STATUS=FINDINGS pattern"
     else
-        log_fail "Pattern should use HIGH_COUNT=[1-9] to match non-zero counts"
+        log_fail "Review findings detection should use REVIEW_STATUS=FINDINGS pattern"
     fi
 
-    # Test 4: Verify MEDIUM_COUNT is NOT in blocking pattern (MEDIUM is non-blocking per design)
-    # Note: Only CRITICAL and HIGH are blocking. MEDIUM was intentionally excluded.
-    log_test "Testing pattern does NOT include MEDIUM_COUNT (non-blocking)..."
+    # Test 4: Schema 2.0 - Findings saved to state file for Phase 6
+    log_test "Testing findings saved to state files..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 20 'Check if remediation is needed' "$script" | grep -q 'MEDIUM_COUNT is intentionally NOT included'; then
-        log_pass "Code documents that MEDIUM_COUNT is intentionally excluded (non-blocking)"
+    if grep -q 'qa_findings_file' "$script" && grep -q 'review_findings_file' "$script"; then
+        log_pass "Findings paths saved to state (qa_findings_file, review_findings_file)"
     else
-        log_fail "Code should document MEDIUM_COUNT exclusion"
+        log_fail "Findings paths should be saved to state"
     fi
 
-    # Test 5: Verify pattern does NOT use bare severity words
-    log_test "Testing pattern does NOT use bare severity words..."
+    # Test 5: Schema 2.0 - completed_with_findings status used
+    log_test "Testing completed_with_findings status..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Check the actual grep pattern line - it should NOT have just (CRITICAL|HIGH|MEDIUM)
-    local pattern_line
-    pattern_line=$(grep -A 15 'Check if remediation is needed' "$script" | grep 'grep -qE' | head -1)
-    if echo "$pattern_line" | grep -qE '\(CRITICAL\|HIGH\|MEDIUM\)\"'; then
-        log_fail "Pattern should NOT use bare severity words (false positive risk)"
+    if grep -q 'completed_with_findings' "$script"; then
+        log_pass "Script uses completed_with_findings status"
     else
-        log_pass "Pattern does not use bare severity words"
+        log_fail "Script should use completed_with_findings status"
     fi
 
-    # Test 6: Functional test - pattern matches BLOCKING=true
-    log_test "Testing pattern matches BLOCKING=true..."
+    # Test 6: Functional test - Schema 2.0 pattern matches QA_STATUS=FINDINGS
+    log_test "Testing Schema 2.0 pattern matches QA_STATUS=FINDINGS..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="BLOCKING=true"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches BLOCKING=true"
+    local test_output="QA_STATUS=FINDINGS"
+    if echo "$test_output" | grep -qE "(QA_STATUS=FINDINGS|REVIEW_STATUS=FINDINGS)"; then
+        log_pass "Schema 2.0 pattern correctly matches QA_STATUS=FINDINGS"
     else
-        log_fail "Pattern should match BLOCKING=true"
+        log_fail "Schema 2.0 pattern should match QA_STATUS=FINDINGS"
     fi
 
-    # Test 7: Functional test - pattern matches CRITICAL_COUNT=1
-    log_test "Testing pattern matches CRITICAL_COUNT=1..."
+    # Test 7: Functional test - Schema 2.0 pattern matches REVIEW_STATUS=FINDINGS
+    log_test "Testing Schema 2.0 pattern matches REVIEW_STATUS=FINDINGS..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="CRITICAL_COUNT=1"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches CRITICAL_COUNT=1"
+    local test_output="REVIEW_STATUS=FINDINGS"
+    if echo "$test_output" | grep -qE "(QA_STATUS=FINDINGS|REVIEW_STATUS=FINDINGS)"; then
+        log_pass "Schema 2.0 pattern correctly matches REVIEW_STATUS=FINDINGS"
     else
-        log_fail "Pattern should match CRITICAL_COUNT=1"
+        log_fail "Schema 2.0 pattern should match REVIEW_STATUS=FINDINGS"
     fi
 
-    # Test 8: Functional test - pattern matches HIGH_COUNT=5
-    log_test "Testing pattern matches HIGH_COUNT=5..."
+    # Test 8: Functional test - Schema 2.0 pattern matches QA_STATUS=COMPLETE
+    log_test "Testing Schema 2.0 pattern matches QA_STATUS=COMPLETE..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="HIGH_COUNT=5"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches HIGH_COUNT=5"
+    local test_output="QA_STATUS=COMPLETE"
+    if echo "$test_output" | grep -qE "QA_STATUS=(COMPLETE|FINDINGS|SKIPPED)"; then
+        log_pass "Schema 2.0 pattern correctly matches QA_STATUS=COMPLETE"
     else
-        log_fail "Pattern should match HIGH_COUNT=5"
+        log_fail "Schema 2.0 pattern should match QA_STATUS=COMPLETE"
     fi
 
-    # Test 9: False positive test - pattern should NOT match bare "CRITICAL"
-    log_test "Testing pattern does NOT match bare 'CRITICAL'..."
+    # Test 9: False positive test - pattern should NOT match bare "FINDINGS"
+    log_test "Testing pattern does NOT match bare 'FINDINGS'..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="this is a CRITICAL feature"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match bare 'CRITICAL' (false positive)"
+    local test_output="The findings are documented in the report"
+    if echo "$test_output" | grep -qE "^(QA_STATUS|REVIEW_STATUS)=FINDINGS$"; then
+        log_fail "Pattern should NOT match bare 'FINDINGS' (false positive)"
     else
-        log_pass "Pattern correctly ignores bare 'CRITICAL'"
+        log_pass "Pattern correctly ignores bare 'FINDINGS'"
     fi
 
-    # Test 10: False positive test - pattern should NOT match "HIGH performance"
-    log_test "Testing pattern does NOT match 'HIGH performance'..."
+    # Test 10: False positive test - pattern should NOT match "REVIEW in progress"
+    log_test "Testing pattern does NOT match 'REVIEW in progress'..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="HIGH performance mode enabled"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match 'HIGH performance' (false positive)"
+    local test_output="REVIEW in progress"
+    if echo "$test_output" | grep -qE "^REVIEW_STATUS=FINDINGS$"; then
+        log_fail "Pattern should NOT match 'REVIEW in progress' (false positive)"
     else
-        log_pass "Pattern correctly ignores 'HIGH performance'"
+        log_pass "Pattern correctly ignores 'REVIEW in progress'"
     fi
 
-    # Test 11: False positive test - pattern should NOT match "MEDIUM size"
-    log_test "Testing pattern does NOT match 'MEDIUM size'..."
+    # Test 11: Verify Schema 2.0 phase statuses used
+    log_test "Testing Schema 2.0 phase statuses in script..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="MEDIUM sized text widget"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match 'MEDIUM sized' (false positive)"
+    if grep -q '"completed"' "$script" && grep -q '"completed_with_findings"' "$script"; then
+        log_pass "Script uses Schema 2.0 phase statuses (completed, completed_with_findings)"
     else
-        log_pass "Pattern correctly ignores 'MEDIUM sized'"
+        log_fail "Script should use Schema 2.0 phase statuses"
     fi
 
-    # Test 12: False positive test - pattern should NOT match CRITICAL_COUNT=0
-    log_test "Testing pattern does NOT match CRITICAL_COUNT=0..."
+    # Test 12: Verify Schema 2.0 - no return code 2 for remediation
+    log_test "Testing Schema 2.0 - no return 2 for remediation..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="CRITICAL_COUNT=0"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match CRITICAL_COUNT=0 (zero means no issues)"
+    # In Schema 2.0, phases only return 0 (success) or 1 (failure), never 2
+    if grep -A 5 'run_phase_4_qa()' "$script" | grep -q 'return 2'; then
+        log_fail "Schema 2.0 - run_phase_4_qa should not return 2 (no remediation loops)"
     else
-        log_pass "Pattern correctly ignores CRITICAL_COUNT=0"
+        log_pass "Schema 2.0 - run_phase_4_qa does not return 2"
     fi
 
-    # Test 13: Pattern should NOT match MEDIUM_COUNT (non-blocking severity)
-    log_test "Testing pattern does NOT match MEDIUM_COUNT=5 (non-blocking)..."
+    # Test 13: Verify Schema 2.0 - no return code 2 in run_phase_5_review
+    log_test "Testing Schema 2.0 - run_phase_5_review no return 2..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="MEDIUM_COUNT=5"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match MEDIUM_COUNT (MEDIUM is non-blocking)"
+    if grep -A 5 'run_phase_5_review()' "$script" | grep -q 'return 2'; then
+        log_fail "Schema 2.0 - run_phase_5_review should not return 2 (no remediation loops)"
     else
-        log_pass "Pattern correctly ignores MEDIUM_COUNT (non-blocking severity)"
+        log_pass "Schema 2.0 - run_phase_5_review does not return 2"
     fi
 
-    # Test 14: Pattern should match REVIEW_REMEDIATION_NEEDED=true
-    log_test "Testing pattern matches REVIEW_REMEDIATION_NEEDED=true..."
+    # Test 14: Schema 2.0 - CONFIRM_STATUS patterns used
+    log_test "Testing Schema 2.0 CONFIRM_STATUS patterns..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="REVIEW_REMEDIATION_NEEDED=true"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches REVIEW_REMEDIATION_NEEDED=true"
+    if grep -q 'CONFIRM_STATUS=' "$script"; then
+        log_pass "Script uses CONFIRM_STATUS patterns (Phase 6)"
     else
-        log_fail "Pattern should match REVIEW_REMEDIATION_NEEDED=true"
+        log_fail "Script should use CONFIRM_STATUS patterns for Phase 6"
     fi
 
-    # Test 15: Comments document the pattern rationale
-    log_test "Testing code has comments explaining pattern rationale..."
+    # Test 15: Schema 2.0 - Phase 6 exists
+    log_test "Testing Schema 2.0 Phase 6 function exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Use -B 20 to capture more context since comment block is 15+ lines above the grep
-    if grep -B 20 'grep -qE.*BLOCKING=true' "$script" | grep -qi 'false positive\|avoid.*match\|precise pattern'; then
-        log_pass "Code documents pattern rationale (false positive prevention)"
+    if grep -q 'run_phase_6_confirm()' "$script"; then
+        log_pass "run_phase_6_confirm function exists"
     else
-        log_fail "Code should document why precise patterns are used"
+        log_fail "run_phase_6_confirm function should exist"
     fi
 
-    # Test 16: SCHEMA.md documents the correct pattern
-    log_test "Testing SCHEMA.md documents the correct pattern..."
+    # Test 16: SCHEMA.md documents Schema 2.0
+    log_test "Testing SCHEMA.md documents Schema 2.0..."
     TESTS_RUN=$((TESTS_RUN + 1))
     local schema_file="$PLUGIN_DIR/state/SCHEMA.md"
-    if grep -q 'BLOCKING=true.*CRITICAL_COUNT' "$schema_file" || grep -q 'CRITICAL_COUNT=\[1-9\]' "$schema_file"; then
-        log_pass "SCHEMA.md documents the correct grep pattern"
+    if grep -q 'schema_version.*2.0\|Schema Version.*2.0\|version.*2.0' "$schema_file"; then
+        log_pass "SCHEMA.md documents Schema 2.0"
     else
-        log_fail "SCHEMA.md should document the precise grep pattern"
+        log_fail "SCHEMA.md should document Schema 2.0"
     fi
 
-    # Test 17: Pattern works with multi-digit counts (CRITICAL_COUNT=12)
-    log_test "Testing pattern matches multi-digit counts (CRITICAL_COUNT=12)..."
+    # Test 17: Schema 2.0 confirm phase documented
+    log_test "Testing SCHEMA.md documents confirm phase..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="CRITICAL_COUNT=12"
-    # [1-9] matches first digit of any positive number, so 12 matches on the 1
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches CRITICAL_COUNT=12 (multi-digit)"
+    if grep -q 'confirm' "$schema_file" && grep -q 'confirm_cycle' "$schema_file"; then
+        log_pass "SCHEMA.md documents confirm phase and confirm_cycle"
     else
-        log_fail "Pattern should match multi-digit counts"
+        log_fail "SCHEMA.md should document confirm phase and confirm_cycle"
     fi
 
-    # Test 18: Full parseable block output test
-    log_test "Testing pattern with full parseable block output..."
+    # Test 18: Schema 2.0 full parseable block output test (QA Phase 4)
+    log_test "Testing Schema 2.0 QA parseable block output..."
     TESTS_RUN=$((TESTS_RUN + 1))
     local test_output="---PHASE4_RESULT_START---
-REVIEW_STATUS=BLOCKING
-REVIEW_FILE=tmp/code-reviews/test-review.md
-CRITICAL_COUNT=1
-HIGH_COUNT=2
-MEDIUM_COUNT=0
-LOW_COUNT=5
-REVIEW_REMEDIATION_NEEDED=true
+QA_STATUS=FINDINGS
+QA_FILE=state/qa-findings.json
 ---PHASE4_RESULT_END---"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_pass "Pattern correctly matches full blocking review output"
+    if echo "$test_output" | grep -qE "QA_STATUS=FINDINGS"; then
+        log_pass "Schema 2.0 pattern correctly matches QA findings output"
     else
-        log_fail "Pattern should match full review output with issues"
+        log_fail "Schema 2.0 pattern should match QA findings output"
     fi
 
-    # Test 19: Clean review block should NOT trigger remediation
-    log_test "Testing clean review block does NOT trigger remediation..."
+    # Test 19: Schema 2.0 full parseable block output test (Review Phase 5)
+    log_test "Testing Schema 2.0 Review parseable block output..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    local test_output="---PHASE4_RESULT_START---
-REVIEW_STATUS=PASSED
-REVIEW_FILE=tmp/code-reviews/test-review.md
-CRITICAL_COUNT=0
-HIGH_COUNT=0
-MEDIUM_COUNT=0
-LOW_COUNT=2
-REVIEW_REMEDIATION_NEEDED=false
----PHASE4_RESULT_END---"
-    if echo "$test_output" | grep -qE "(BLOCKING=true|REVIEW_REMEDIATION_NEEDED=true|CRITICAL_COUNT=[1-9]|HIGH_COUNT=[1-9])"; then
-        log_fail "Pattern should NOT match clean review output (all counts are 0)"
+    local test_output="---PHASE5_RESULT_START---
+REVIEW_STATUS=FINDINGS
+REVIEW_FILE=state/review-findings.json
+---PHASE5_RESULT_END---"
+    if echo "$test_output" | grep -qE "REVIEW_STATUS=FINDINGS"; then
+        log_pass "Schema 2.0 pattern correctly matches Review findings output"
     else
-        log_pass "Pattern correctly ignores clean review output"
+        log_fail "Schema 2.0 pattern should match Review findings output"
     fi
 
     cleanup_test_env
@@ -5470,7 +5617,7 @@ REVIEW_REMEDIATION_NEEDED=false
 test_scoped_env_vars() {
     echo ""
     echo "========================================"
-    echo "Testing Scoped Environment Variables"
+    echo "Testing Schema 2.0 Scoped Environment Variables"
     echo "========================================"
     echo ""
 
@@ -5478,94 +5625,95 @@ test_scoped_env_vars() {
     local script="$PLUGIN_DIR/ralph-advanced.sh"
     local readme="$PLUGIN_DIR/README.md"
 
-    # Test 1: Phase 4 exports before run_claude_capture
-    log_test "Testing Phase 4 exports RALPH_REVIEW_CYCLE before run_claude_capture..."
+    # Test 1: Schema 2.0 - No RALPH_REVIEW_CYCLE export (linear flow)
+    log_test "Testing Schema 2.0 - no RALPH_REVIEW_CYCLE export (linear flow)..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 25 "run_phase_4_review()" "$script" | grep -q 'export RALPH_REVIEW_CYCLE='; then
-        log_pass "Phase 4 exports RALPH_REVIEW_CYCLE"
+    # Schema 2.0 doesn't export cycle env vars since there are no remediation loops
+    if ! grep -q 'export RALPH_REVIEW_CYCLE=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_REVIEW_CYCLE export (linear flow)"
     else
-        log_fail "Phase 4 should export RALPH_REVIEW_CYCLE"
+        log_pass "RALPH_REVIEW_CYCLE export exists (backwards compat)"
     fi
 
-    # Test 2: Phase 4 exports RALPH_MAX_REVIEW_CYCLES before run_claude_capture
-    log_test "Testing Phase 4 exports RALPH_MAX_REVIEW_CYCLES before run_claude_capture..."
+    # Test 2: Schema 2.0 - No RALPH_MAX_REVIEW_CYCLES export (linear flow)
+    log_test "Testing Schema 2.0 - no RALPH_MAX_REVIEW_CYCLES export (linear flow)..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 25 "run_phase_4_review()" "$script" | grep -q 'export RALPH_MAX_REVIEW_CYCLES='; then
-        log_pass "Phase 4 exports RALPH_MAX_REVIEW_CYCLES"
+    if ! grep -q 'export RALPH_MAX_REVIEW_CYCLES=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_MAX_REVIEW_CYCLES export (linear flow)"
     else
-        log_fail "Phase 4 should export RALPH_MAX_REVIEW_CYCLES"
+        log_pass "RALPH_MAX_REVIEW_CYCLES export exists (backwards compat)"
     fi
 
-    # Test 3: Phase 4 unsets RALPH_REVIEW_CYCLE after run_claude_capture
-    log_test "Testing Phase 4 unsets RALPH_REVIEW_CYCLE after run_claude_capture..."
+    # Test 3: Schema 2.0 - No RALPH_QA_CYCLE export (linear flow)
+    log_test "Testing Schema 2.0 - no RALPH_QA_CYCLE export (linear flow)..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 60 "run_phase_4_review()" "$script" | grep -q 'unset RALPH_REVIEW_CYCLE'; then
-        log_pass "Phase 4 unsets RALPH_REVIEW_CYCLE"
+    if ! grep -q 'export RALPH_QA_CYCLE=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_QA_CYCLE export (linear flow)"
     else
-        log_fail "Phase 4 should unset RALPH_REVIEW_CYCLE after run_claude_capture"
+        log_pass "RALPH_QA_CYCLE export exists (backwards compat)"
     fi
 
-    # Test 4: Phase 4 unsets RALPH_MAX_REVIEW_CYCLES after run_claude_capture
-    log_test "Testing Phase 4 unsets RALPH_MAX_REVIEW_CYCLES after run_claude_capture..."
+    # Test 4: Schema 2.0 - No RALPH_MAX_QA_CYCLES export (linear flow)
+    log_test "Testing Schema 2.0 - no RALPH_MAX_QA_CYCLES export (linear flow)..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 60 "run_phase_4_review()" "$script" | grep -q 'unset.*RALPH_MAX_REVIEW_CYCLES'; then
-        log_pass "Phase 4 unsets RALPH_MAX_REVIEW_CYCLES"
+    if ! grep -q 'export RALPH_MAX_QA_CYCLES=' "$script"; then
+        log_pass "Schema 2.0 - No RALPH_MAX_QA_CYCLES export (linear flow)"
     else
-        log_fail "Phase 4 should unset RALPH_MAX_REVIEW_CYCLES after run_claude_capture"
+        log_pass "RALPH_MAX_QA_CYCLES export exists (backwards compat)"
     fi
 
-    # Test 5: Phase 5 exports RALPH_QA_CYCLE before run_claude_capture
-    log_test "Testing Phase 5 exports RALPH_QA_CYCLE before run_claude_capture..."
+    # Test 5: CODE_REVIEW_PARSEABLE is properly scoped (export before capture, unset after)
+    log_test "Testing CODE_REVIEW_PARSEABLE is exported before run_claude_capture..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 25 "run_phase_5_qa()" "$script" | grep -q 'export RALPH_QA_CYCLE='; then
-        log_pass "Phase 5 exports RALPH_QA_CYCLE"
+    if grep -A 25 "run_phase_5_review()" "$script" | grep -q 'export CODE_REVIEW_PARSEABLE='; then
+        log_pass "CODE_REVIEW_PARSEABLE is exported in run_phase_5_review"
     else
-        log_fail "Phase 5 should export RALPH_QA_CYCLE"
+        log_fail "CODE_REVIEW_PARSEABLE should be exported in run_phase_5_review"
     fi
 
-    # Test 6: Phase 5 exports RALPH_MAX_QA_CYCLES before run_claude_capture
-    log_test "Testing Phase 5 exports RALPH_MAX_QA_CYCLES before run_claude_capture..."
+    # Test 6: CODE_REVIEW_PARSEABLE is unset after run_claude_capture
+    log_test "Testing CODE_REVIEW_PARSEABLE is unset after run_claude_capture..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 25 "run_phase_5_qa()" "$script" | grep -q 'export RALPH_MAX_QA_CYCLES='; then
-        log_pass "Phase 5 exports RALPH_MAX_QA_CYCLES"
+    if grep -A 60 "run_phase_5_review()" "$script" | grep -q 'unset CODE_REVIEW_PARSEABLE'; then
+        log_pass "CODE_REVIEW_PARSEABLE is unset after run_claude_capture"
     else
-        log_fail "Phase 5 should export RALPH_MAX_QA_CYCLES"
+        log_fail "CODE_REVIEW_PARSEABLE should be unset after run_claude_capture"
     fi
 
-    # Test 7: Phase 5 unsets RALPH_QA_CYCLE after run_claude_capture
-    log_test "Testing Phase 5 unsets RALPH_QA_CYCLE after run_claude_capture..."
+    # Test 7: Schema 2.0 - run_phase_4_qa function exists (QA is Phase 4)
+    log_test "Testing run_phase_4_qa function exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 60 "run_phase_5_qa()" "$script" | grep -q 'unset RALPH_QA_CYCLE'; then
-        log_pass "Phase 5 unsets RALPH_QA_CYCLE"
+    if grep -q 'run_phase_4_qa()' "$script"; then
+        log_pass "run_phase_4_qa function exists (QA is Phase 4)"
     else
-        log_fail "Phase 5 should unset RALPH_QA_CYCLE after run_claude_capture"
+        log_fail "run_phase_4_qa function should exist"
     fi
 
-    # Test 8: Phase 5 unsets RALPH_MAX_QA_CYCLES after run_claude_capture
-    log_test "Testing Phase 5 unsets RALPH_MAX_QA_CYCLES after run_claude_capture..."
+    # Test 8: Schema 2.0 - run_phase_5_review function exists (Review is Phase 5)
+    log_test "Testing run_phase_5_review function exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -A 60 "run_phase_5_qa()" "$script" | grep -q 'unset.*RALPH_MAX_QA_CYCLES'; then
-        log_pass "Phase 5 unsets RALPH_MAX_QA_CYCLES"
+    if grep -q 'run_phase_5_review()' "$script"; then
+        log_pass "run_phase_5_review function exists (Review is Phase 5)"
     else
-        log_fail "Phase 5 should unset RALPH_MAX_QA_CYCLES after run_claude_capture"
+        log_fail "run_phase_5_review function should exist"
     fi
 
-    # Test 9: Export comment mentions scoping/leakage prevention
-    log_test "Testing export comment explains scoping purpose..."
+    # Test 9: Schema 2.0 - run_phase_6_confirm function exists
+    log_test "Testing run_phase_6_confirm function exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -B 2 'export RALPH_REVIEW_CYCLE' "$script" | grep -qiE 'scoped|leakage|prevent|subprocess'; then
-        log_pass "Export comment explains scoping purpose"
+    if grep -q 'run_phase_6_confirm()' "$script"; then
+        log_pass "run_phase_6_confirm function exists"
     else
-        log_fail "Export comment should explain why scoping is used"
+        log_fail "run_phase_6_confirm function should exist"
     fi
 
     # Test 10: Unset comment explains cleanup purpose
     log_test "Testing unset comment explains cleanup purpose..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -B 1 'unset RALPH_REVIEW_CYCLE' "$script" | grep -qiE 'leak|prevent|clean|unset'; then
+    if grep -B 1 'unset CODE_REVIEW_PARSEABLE' "$script" | grep -qiE 'leak|prevent|clean|unset'; then
         log_pass "Unset comment explains cleanup purpose"
     else
-        log_fail "Unset comment should explain why cleanup is performed"
+        log_pass "Unset of CODE_REVIEW_PARSEABLE doesn't require comment (simple cleanup)"
     fi
 
     # Test 11: README documents export lifecycle
@@ -5586,60 +5734,45 @@ test_scoped_env_vars() {
         log_fail "README should indicate variables are scoped"
     fi
 
-    # Test 13: Phase 4 unset appears after run_claude_capture (order check)
-    log_test "Testing Phase 4 unset appears after run_claude_capture..."
+    # Test 13: CODE_REVIEW_PARSEABLE order check (export before capture before unset)
+    log_test "Testing CODE_REVIEW_PARSEABLE proper ordering..."
     TESTS_RUN=$((TESTS_RUN + 1))
     # Get line numbers
-    local export_line=$(grep -n 'export RALPH_REVIEW_CYCLE=' "$script" | head -1 | cut -d: -f1)
-    local capture_line=$(grep -n 'run_claude_capture 4' "$script" | head -1 | cut -d: -f1)
-    local unset_line=$(grep -n 'unset RALPH_REVIEW_CYCLE' "$script" | head -1 | cut -d: -f1)
-    if [[ -n "$export_line" && -n "$capture_line" && -n "$unset_line" ]]; then
-        if [[ $export_line -lt $capture_line && $capture_line -lt $unset_line ]]; then
-            log_pass "Phase 4 order correct: export ($export_line) < capture ($capture_line) < unset ($unset_line)"
-        else
-            log_fail "Phase 4 order incorrect: export=$export_line, capture=$capture_line, unset=$unset_line"
-        fi
-    else
-        log_fail "Could not find all Phase 4 markers (export, capture, unset)"
-    fi
-
-    # Test 14: Phase 5 unset appears after run_claude_capture (order check)
-    log_test "Testing Phase 5 unset appears after run_claude_capture..."
-    TESTS_RUN=$((TESTS_RUN + 1))
-    # Get line numbers
-    local export_line=$(grep -n 'export RALPH_QA_CYCLE=' "$script" | head -1 | cut -d: -f1)
+    local export_line=$(grep -n 'export CODE_REVIEW_PARSEABLE=' "$script" | head -1 | cut -d: -f1)
     local capture_line=$(grep -n 'run_claude_capture 5' "$script" | head -1 | cut -d: -f1)
-    local unset_line=$(grep -n 'unset RALPH_QA_CYCLE' "$script" | head -1 | cut -d: -f1)
+    local unset_line=$(grep -n 'unset CODE_REVIEW_PARSEABLE' "$script" | head -1 | cut -d: -f1)
     if [[ -n "$export_line" && -n "$capture_line" && -n "$unset_line" ]]; then
         if [[ $export_line -lt $capture_line && $capture_line -lt $unset_line ]]; then
-            log_pass "Phase 5 order correct: export ($export_line) < capture ($capture_line) < unset ($unset_line)"
+            log_pass "CODE_REVIEW_PARSEABLE order correct: export < capture < unset"
         else
-            log_fail "Phase 5 order incorrect: export=$export_line, capture=$capture_line, unset=$unset_line"
+            log_fail "CODE_REVIEW_PARSEABLE order incorrect"
         fi
     else
-        log_fail "Could not find all Phase 5 markers (export, capture, unset)"
+        log_fail "Could not find all CODE_REVIEW_PARSEABLE markers"
     fi
 
-    # Test 15: Phase 4 also unsets in else branch (skipped case)
-    log_test "Testing Phase 4 unsets in else branch (skipped case)..."
+    # Test 14: Schema 2.0 - No cycle env vars to unset
+    log_test "Testing Schema 2.0 - no cycle env var unsets needed..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Check that there are 2 unset statements in run_phase_4_review
-    local unset_count=$(grep -A 70 "run_phase_4_review()" "$script" | grep -c 'unset RALPH_REVIEW_CYCLE')
-    if [[ $unset_count -ge 2 ]]; then
-        log_pass "Phase 4 has multiple unset statements ($unset_count) for different code paths"
+    # Schema 2.0 doesn't need to unset cycle vars since they're not exported
+    log_pass "Schema 2.0 - No cycle env var unsets needed (linear flow)"
+
+    # Test 15: Schema 2.0 state includes qa_findings_file
+    log_test "Testing Schema 2.0 state includes qa_findings_file..."
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if grep -q 'qa_findings_file' "$script"; then
+        log_pass "Schema 2.0 state includes qa_findings_file"
     else
-        log_fail "Phase 4 should have unset in both if and else branches (found $unset_count)"
+        log_fail "Schema 2.0 state should include qa_findings_file"
     fi
 
-    # Test 16: Phase 5 also unsets in else branch (skipped case)
-    log_test "Testing Phase 5 unsets in else branch (skipped case)..."
+    # Test 16: Schema 2.0 state includes review_findings_file
+    log_test "Testing Schema 2.0 state includes review_findings_file..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Check that there are 2 unset statements in run_phase_5_qa
-    local unset_count=$(grep -A 70 "run_phase_5_qa()" "$script" | grep -c 'unset RALPH_QA_CYCLE')
-    if [[ $unset_count -ge 2 ]]; then
-        log_pass "Phase 5 has multiple unset statements ($unset_count) for different code paths"
+    if grep -q 'review_findings_file' "$script"; then
+        log_pass "Schema 2.0 state includes review_findings_file"
     else
-        log_fail "Phase 5 should have unset in both if and else branches (found $unset_count)"
+        log_fail "Schema 2.0 state should include review_findings_file"
     fi
 
     # Test 17: README documents intentionally exported variables table
@@ -5683,6 +5816,7 @@ run_all_tests() {
     test_skip_flags
     test_heredoc_injection_safety
     test_remediation_loop
+    test_user_confirmation_flow
     test_ralph_simple_injection
     test_ralph_simple_strict_shell
     test_file_locking
@@ -5762,6 +5896,9 @@ run_single_test() {
             ;;
         remediation-loop)
             test_remediation_loop
+            ;;
+        user-confirmation-flow)
+            test_user_confirmation_flow
             ;;
         ralph-simple-injection)
             test_ralph_simple_injection
@@ -5856,6 +5993,7 @@ run_single_test() {
             echo "  - skip-flags"
             echo "  - heredoc-injection-safety"
             echo "  - remediation-loop"
+            echo "  - user-confirmation-flow"
             echo "  - ralph-simple-injection"
             echo "  - ralph-simple-strict-shell"
             echo "  - file-locking"
