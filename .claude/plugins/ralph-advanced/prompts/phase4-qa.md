@@ -181,20 +181,22 @@ Verify:
 
 #### For Backend Features (Test Execution)
 
-Run relevant tests:
+**ALL tests must pass.** Do not dismiss failures as "pre-existing" or "unrelated to this change." If tests fail, report them as findings. A failing test suite is a QA failure.
+
+Run the full test suite:
 
 ```bash
-# Run specific test file
-uv run pytest tests/test_specific.py -v
+# Run ALL tests - not just feature-specific ones
+uv run pytest -v
 
-# Run tests matching pattern
-uv run pytest -k "feature_name" -v
+# If any test fails, this is a FAIL finding
 ```
 
 Verify:
-- Tests pass
+- **ALL tests pass** - no exceptions
 - Coverage for new code
 - No regressions
+- No "pre-existing" failures accepted
 
 #### For Non-QAable Features
 
@@ -347,6 +349,7 @@ Phase 4 is complete when ONE of these is true:
 
 ## Important Notes
 
+- **ALL tests must pass** - No exceptions. "Pre-existing failures" is not an excuse. Fix them.
 - **Always start with assessment** - Don't assume every feature needs browser testing
 - **Use appropriate verification method** - Browser for UI, curl for API, pytest for backend
 - **Take screenshots** - Visual evidence for UI verifications

@@ -2,15 +2,22 @@
 
 You are executing Phase 1 of the Ralph Advanced workflow. Your job is to create a detailed Product Requirements Document by asking clarifying questions.
 
+**IMPORTANT: Hidden Session Mode**
+
+This session runs in hidden mode (`--print`). The user cannot see your output directly - the orchestrator captures it and displays it to them. Your questions will be shown to the user, and their answers will be passed back to you via `--continue`.
+
+- Output your questions as plain text (not using AskUserQuestion tool)
+- The orchestrator will handle user interaction
+- When you have enough information, create the PRD file
+
 ---
 
 ## Your Task
 
 1. Read the input file/description provided at the end of this prompt
-2. Load the PRD skill: `/prd`
-3. Ask unlimited clarifying questions until requirements are fully understood
-4. Create the feature branch: `ralph/{feature-slug}`
-5. Generate and save `state/prd.json` in Ralph Simple format
+2. Ask clarifying questions until requirements are fully understood
+3. Create the feature branch: `ralph/{feature-slug}`
+4. Generate and save `state/prd.json` in Ralph Simple format
 
 ---
 
@@ -20,25 +27,27 @@ You are executing Phase 1 of the Ralph Advanced workflow. Your job is to create 
 
 The input file path or description is appended to this prompt. Read it to understand what feature the user wants to build.
 
-### Step 2: Load PRD Skill
+### Step 2: Ask Clarifying Questions
 
-Run the PRD skill to guide the questioning process:
+Ask questions as plain text. The orchestrator displays your output to the user and passes their answers back.
+
+**Question Format:**
 
 ```
-/prd
+QUESTION: What specific problem does this feature solve?
+
+Options:
+1. Performance issue
+2. Missing functionality
+3. User experience improvement
+4. Other (please describe)
 ```
 
-This skill enables unlimited clarification questions with no artificial limit.
+Or for open-ended questions:
 
-### Step 3: Ask Clarifying Questions
-
-Ask questions naturally through the conversation to gather requirements.
-
-**Tool Options:**
-- **`AskUserQuestion` tool (Recommended)**: Use for structured multi-choice questions with predefined options
-- **Direct text questions**: Ask open-ended questions directly in your response
-
-**Note:** The `AskUserQuestion` tool enables richer interaction but is optional. If unavailable, ask questions in plain text and users will respond in free-form. See README.md "Claude Code Tool Compatibility" section for details.
+```
+QUESTION: Please describe the main user workflow for this feature.
+```
 
 Key areas to clarify:
 - **Problem/Goal:** What specific problem does this solve? Who benefits?
@@ -48,7 +57,7 @@ Key areas to clarify:
 
 **When to stop asking:** When you can write specific, verifiable acceptance criteria for every user story.
 
-### Step 4: Create Feature Branch
+### Step 3: Create Feature Branch
 
 Once requirements are clear, create the git branch:
 
@@ -71,7 +80,7 @@ Use kebab-case for the feature slug. Keep it short but descriptive.
 
 **Error handling:** If the branch already exists, switch to it rather than failing. This supports re-running Phase 1.
 
-### Step 5: Generate PRD
+### Step 4: Generate PRD
 
 Create `state/prd.json` with this structure:
 
@@ -133,9 +142,10 @@ Phase 1 is complete when:
 
 - **Do NOT implement anything** - This phase is PRD creation only
 - **Ask as many questions as needed** - There is no limit
-- **Always include "Custom answer" option** - Allow free-form responses
+- **Output questions as plain text** - The orchestrator displays them to the user
 - **One question at a time** - Enables natural follow-up conversation
 - **Branch name must match PRD** - The `branchName` in prd.json must match the actual branch
+- **Hidden session mode** - Your output is captured by `--print`, user answers come via `--continue`
 
 ---
 
