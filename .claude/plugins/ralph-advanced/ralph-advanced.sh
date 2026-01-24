@@ -1026,44 +1026,149 @@ run_phase_1_prd() {
     update_state "current_phase" '"prd"'
     update_state "phase_status.prd" '"running"'
 
+    # Check if PRD already exists (resume scenario)
+    # Note: prd.json is in state/ relative to working directory, not STATE_DIR
+    if [[ -f "state/prd.json" ]]; then
+        if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+            log_info "PRD already exists at state/prd.json"
+            update_state "phase_status.prd" '"completed"'
+            return 0
+        fi
+    fi
+
+    local prompt_file="$PROMPTS_DIR/phase1-prd.md"
+    if [[ ! -f "$prompt_file" ]]; then
+        log_warn "Phase 1 prompt not found: $prompt_file"
+        update_state "phase_status.prd" '"skipped"'
+        return 0
+    fi
+
+    # Ensure state directory exists in the working directory
+    mkdir -p "state"
+
     local input_file
     input_file=$(get_state "input_file")
 
-    local prompt_file="$PROMPTS_DIR/phase1-prd.md"
+    # Get absolute path to input file for Claude
+    local abs_input_file
+    if [[ "$input_file" == /* ]]; then
+        abs_input_file="$input_file"
+    else
+        abs_input_file="$(pwd)/$input_file"
+    fi
 
-    if [[ -f "$prompt_file" ]]; then
-        local full_prompt
-        full_prompt="$(cat "$prompt_file")
+    # Include the working directory path so Claude knows where to write
+    local prd_output_path="$(pwd)/state/prd.json"
 
-Input file: $input_file"
-        if run_claude 1 "$full_prompt"; then
-            # Verify PRD file was actually created
-            # Phase 1 is only complete when state/prd.json exists
+    local full_prompt="$(cat "$prompt_file")
+
+Input file: $abs_input_file
+
+CRITICAL: You MUST use the Write tool to create the PRD at exactly this path:
+$prd_output_path"
+
+    local max_rounds=20
+    local first_round=true
+    local user_answer=""
+
+    for round in $(seq 1 $max_rounds); do
+        log_info "PRD Generation - Round $round of $max_rounds"
+
+        get_claude_args 1
+        local output
+        local exit_code=0
+
+        if [[ "$first_round" == "true" ]]; then
+            # First round: send initial prompt with --print (hidden from user)
+            output=$(claude "${CLAUDE_ARGS[@]}" --print "$full_prompt" 2>&1) || exit_code=$?
+            first_round=false
+        else
+            # Subsequent rounds: continue with user's answer using --continue --print
+            output=$(claude "${CLAUDE_ARGS[@]}" --continue --print "$user_answer" 2>&1) || exit_code=$?
+        fi
+
+        # Check for Claude errors
+        if [[ $exit_code -ne 0 ]]; then
+            log_error "Claude command failed with exit code: $exit_code"
+            log_error "Output: $output"
+            update_state "phase_status.prd" '"failed"'
+            return 1
+        fi
+
+        # Check if PRD was created
+        if [[ -f "state/prd.json" ]]; then
+            if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+                update_state "phase_status.prd" '"completed"'
+                log_success "Phase 1 (PRD) completed."
+                echo ""
+                echo "========================================"
+                echo "PRD Created Successfully"
+                echo "========================================"
+                # Show PRD summary
+                python3 - "state/prd.json" << 'PYEOF'
+import json
+import sys
+try:
+    with open(sys.argv[1], 'r') as f:
+        prd = json.load(f)
+    print(f"Project: {prd.get('project', 'N/A')}")
+    print(f"Branch: {prd.get('branchName', 'N/A')}")
+    stories = prd.get('userStories', [])
+    print(f"User Stories: {len(stories)}")
+    for story in stories:
+        print(f"  - {story.get('id', '?')}: {story.get('title', 'Untitled')}")
+except Exception as e:
+    print(f"Could not parse PRD: {e}")
+PYEOF
+                return 0
+            fi
+        fi
+
+        # Show Claude's output (questions) to user
+        echo ""
+        echo "========================================"
+        echo "Claude asks:"
+        echo "========================================"
+        echo "$output"
+        echo "========================================"
+        echo ""
+
+        # Prompt user for answer
+        echo -n "Your answer (or press Enter if PRD should be complete): "
+        read -r user_answer
+
+        # If user just presses Enter, check PRD one more time and exit or continue
+        if [[ -z "$user_answer" ]]; then
             if [[ -f "state/prd.json" ]]; then
-                # Validate JSON syntax
                 if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
                     update_state "phase_status.prd" '"completed"'
                     log_success "Phase 1 (PRD) completed."
-                else
-                    update_state "phase_status.prd" '"failed"'
-                    log_error "Phase 1 (PRD) failed: state/prd.json is not valid JSON."
-                    return 1
+                    return 0
                 fi
-            else
+            fi
+            log_warn "PRD was not created yet. Please provide more input or type 'quit' to exit."
+            echo -n "Your answer: "
+            read -r user_answer
+            if [[ "$user_answer" == "quit" || "$user_answer" == "exit" ]]; then
+                log_error "User exited Phase 1 before PRD was created."
                 update_state "phase_status.prd" '"failed"'
-                log_error "Phase 1 (PRD) failed: state/prd.json was not created."
-                log_error "Claude may have asked clarifying questions. Re-run to continue the conversation."
                 return 1
             fi
-        else
-            update_state "phase_status.prd" '"failed"'
-            log_error "Phase 1 (PRD) failed."
-            return 1
         fi
-    else
-        log_warn "Phase 1 prompt not found: $prompt_file"
-        update_state "phase_status.prd" '"skipped"'
+    done
+
+    # Final check after max rounds
+    if [[ -f "state/prd.json" ]]; then
+        if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+            update_state "phase_status.prd" '"completed"'
+            log_success "Phase 1 (PRD) completed."
+            return 0
+        fi
     fi
+
+    update_state "phase_status.prd" '"failed"'
+    log_error "PRD was not created after $max_rounds rounds"
+    return 1
 }
 
 run_phase_2_implement() {

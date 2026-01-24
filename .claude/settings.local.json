@@ -29,7 +29,8 @@
       "Bash(.claude/plugins/ralph-advanced/ralph-advanced.sh:*)",
       "Bash(uv run python:*)",
       "Bash(uv pip install:*)",
-      "Bash(./.claude/plugins/ralph-advanced/tests/run-tests.sh:*)"
+      "Bash(./.claude/plugins/ralph-advanced/tests/run-tests.sh:*)",
+      "Bash(./run-tests.sh:*)"
     ]
   }
 }

@@ -766,57 +766,51 @@ test_prd_verification() {
         log_fail "Phase 1 should validate state/prd.json JSON syntax with python3"
     fi
 
-    # Test 3: Phase 1 fails with clear error when PRD not created
+    # Test 3: Phase 1 fails with clear error when PRD not created after max rounds
     log_test "Testing Phase 1 fails with clear error when PRD missing..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -qE 'state/prd\.json was not created' "$script"; then
-        log_pass "Phase 1 has clear error message when PRD missing"
+    if grep -qE 'PRD was not created after' "$script"; then
+        log_pass "Phase 1 has clear error message when PRD missing after max rounds"
     else
-        log_fail "Phase 1 should have clear error message when state/prd.json not created"
+        log_fail "Phase 1 should have clear error message when PRD not created after max rounds"
     fi
 
-    # Test 4: Phase 1 fails with clear error when JSON invalid
-    log_test "Testing Phase 1 fails with clear error when JSON invalid..."
+    # Test 4: Phase 1 uses Q&A loop with --continue
+    log_test "Testing Phase 1 uses Q&A loop with --continue..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -qE 'not valid JSON' "$script"; then
-        log_pass "Phase 1 has clear error message when JSON invalid"
+    if grep -qE 'claude.*--continue.*--print' "$script"; then
+        log_pass "Phase 1 uses --continue for Q&A loop"
     else
-        log_fail "Phase 1 should have clear error message when state/prd.json is not valid JSON"
+        log_fail "Phase 1 should use --continue --print for Q&A loop"
     fi
 
-    # Test 5: Phase 1 sets status to 'failed' when PRD missing
+    # Test 5: Phase 1 sets status to 'failed' after max rounds with no PRD
     log_test "Testing Phase 1 sets failed status when PRD missing..."
     TESTS_RUN=$((TESTS_RUN + 1))
     # Check that the failure case updates phase_status.prd to failed
-    if grep -B 5 'state/prd.json was not created' "$script" | grep -q 'phase_status.prd.*failed'; then
+    if grep -B 3 'PRD was not created after' "$script" | grep -q 'phase_status.prd.*failed'; then
         log_pass "Phase 1 sets status to failed when PRD missing"
     else
         log_fail "Phase 1 should set phase_status.prd to failed when PRD missing"
     fi
 
-    # Test 6: Phase 1 suggests re-running after clarifying questions
-    log_test "Testing Phase 1 suggests re-running after questions..."
+    # Test 6: Phase 1 has Q&A loop with max rounds limit
+    log_test "Testing Phase 1 has max rounds limit for Q&A loop..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -qE 'clarifying questions.*[Rr]e-run' "$script"; then
-        log_pass "Phase 1 suggests re-running after clarifying questions"
+    if grep -qE 'max_rounds=' "$script"; then
+        log_pass "Phase 1 has max rounds limit for Q&A loop"
     else
-        log_fail "Phase 1 should suggest re-running to continue conversation after clarifying questions"
+        log_fail "Phase 1 should have max rounds limit for Q&A loop"
     fi
 
-    # Test 7: Verify the verification happens AFTER run_claude succeeds (order check)
-    log_test "Testing PRD verification happens after Claude run..."
+    # Test 7: Verify Phase 1 uses --print for hidden session mode
+    log_test "Testing Phase 1 uses --print for hidden session..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    # Get line numbers to verify order
-    local run_claude_line=$(grep -n 'if run_claude 1' "$script" | head -1 | cut -d: -f1)
-    local prd_check_line=$(grep -n 'if \[\[ -f "state/prd.json" \]\]' "$script" | head -1 | cut -d: -f1)
-    if [[ -n "$run_claude_line" && -n "$prd_check_line" ]]; then
-        if [[ $run_claude_line -lt $prd_check_line ]]; then
-            log_pass "PRD verification happens after run_claude (line $run_claude_line < $prd_check_line)"
-        else
-            log_fail "PRD verification should happen after run_claude"
-        fi
+    # Check for claude --print pattern in run_phase_1_prd function
+    if grep -qE 'claude.*--print' "$script"; then
+        log_pass "Phase 1 uses --print for hidden session mode"
     else
-        log_fail "Could not find run_claude or PRD verification lines"
+        log_fail "Phase 1 should use --print for hidden session mode"
     fi
 
     # Test 8: Test that valid PRD allows Phase 1 to complete
