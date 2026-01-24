@@ -1043,29 +1043,11 @@ run_phase_1_prd() {
         return 0
     fi
 
-    # Ensure state directory exists in the working directory
-    mkdir -p "state"
-
     local input_file
     input_file=$(get_state "input_file")
-
-    # Get absolute path to input file for Claude
-    local abs_input_file
-    if [[ "$input_file" == /* ]]; then
-        abs_input_file="$input_file"
-    else
-        abs_input_file="$(pwd)/$input_file"
-    fi
-
-    # Include the working directory path so Claude knows where to write
-    local prd_output_path="$(pwd)/state/prd.json"
-
     local full_prompt="$(cat "$prompt_file")
 
-Input file: $abs_input_file
-
-CRITICAL: You MUST use the Write tool to create the PRD at exactly this path:
-$prd_output_path"
+Input file: $input_file"
 
     local max_rounds=20
     local first_round=true
