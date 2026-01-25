@@ -246,6 +246,42 @@ PYEOF
   fi
 }
 
+# Count stories with passes: false in PRD
+# Returns the count (0 means all complete, -1 means error reading/parsing PRD)
+count_failing_stories() {
+  local file="$1"
+
+  # First check file exists and is readable
+  if [[ ! -f "$file" ]] || [[ ! -r "$file" ]]; then
+    echo "-1"
+    return
+  fi
+
+  if command -v jq > /dev/null 2>&1; then
+    jq '[.userStories[] | select(.passes != true)] | length' "$file" 2>/dev/null || echo "-1"
+  elif command -v python3 > /dev/null 2>&1; then
+    python3 - "$file" <<'PYEOF'
+import json
+import sys
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+    stories = data.get('userStories') or []  # Handle None explicitly
+    failing = [s for s in stories if not s.get('passes', False)]
+    print(len(failing))
+except (FileNotFoundError, json.JSONDecodeError, IndexError, KeyError, TypeError):
+    print("-1")
+PYEOF
+  else
+    # Fallback: count stories where passes is not explicitly true
+    # Count total stories and subtract passing ones (consistent with jq/python logic)
+    local total passing
+    total=$(grep -c '"id"[[:space:]]*:' "$file" 2>/dev/null) || { echo "-1"; return; }
+    passing=$(grep -c '"passes"[[:space:]]*:[[:space:]]*true' "$file" 2>/dev/null) || passing=0
+    echo $((total - passing))
+  fi
+}
+
 # Validate git branch name using git's built-in validator
 # Also rejects shell metacharacters that could be injection vectors
 # Returns 0 if valid, 1 if invalid
@@ -416,10 +452,22 @@ $(cat "$SCRIPT_DIR/prompt.md")"
 
   # Check for completion signal
   if echo "$OUTPUT" | grep -q "<promise>COMPLETE</promise>"; then
-    echo ""
-    echo "Ralph completed all tasks!"
-    echo "Completed at iteration $i of $MAX_ITERATIONS"
-    exit 0
+    # Verify all stories actually pass before accepting completion
+    FAILING_COUNT=$(count_failing_stories "$PRD_FILE")
+    if [[ "$FAILING_COUNT" -eq -1 ]]; then
+      echo ""
+      echo "ERROR: Could not read or parse PRD file: $PRD_FILE"
+      echo "  Cannot verify completion. Continuing..."
+    elif [[ "$FAILING_COUNT" -eq 0 ]]; then
+      echo ""
+      echo "Ralph completed all tasks!"
+      echo "Completed at iteration $i of $MAX_ITERATIONS"
+      exit 0
+    else
+      echo ""
+      echo "WARNING: LLM signaled completion but $FAILING_COUNT stories still have passes: false"
+      echo "  Ignoring premature completion signal and continuing..."
+    fi
   fi
 
   echo "Iteration $i complete. Continuing..."
