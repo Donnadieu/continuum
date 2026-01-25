@@ -4,6 +4,18 @@ You are executing Phase 5 of the Ralph Advanced workflow. Your job is to run com
 
 ---
 
+## State Directory Context
+
+All state files should be written to the Ralph state directory:
+- Default path: `.claude/plugins/ralph-advanced/state/`
+- Can be overridden via `RALPH_STATE_DIR` environment variable
+- Use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern in scripts
+
+**State files created by this phase:**
+- `${RALPH_STATE_DIR}/review-findings.json` - Review findings for Phase 6
+
+---
+
 ## Your Task
 
 1. Run the `/code-review` command to analyze all changes
@@ -60,7 +72,7 @@ Regardless of severity, save all findings to state for Phase 6 to present to the
 
 1. Read the review file at `REVIEW_FILE` path
 2. Extract all findings by severity (CRITICAL, HIGH, MEDIUM, LOW)
-3. Save to `state/review-findings.json`:
+3. Save to `${RALPH_STATE_DIR}/review-findings.json`:
 
 ```json
 {
@@ -119,7 +131,7 @@ CRITICAL_COUNT={n}
 HIGH_COUNT={n}
 MEDIUM_COUNT={n}
 LOW_COUNT={n}
-FINDINGS_FILE=state/review-findings.json
+FINDINGS_FILE=${RALPH_STATE_DIR}/review-findings.json
 ---PHASE5_RESULT_END---
 ```
 
@@ -156,7 +168,7 @@ When parsing findings, understand severity levels:
 Phase 5 is complete when:
 
 - [ ] Code review has been run
-- [ ] All findings (if any) have been saved to state/review-findings.json
+- [ ] All findings (if any) have been saved to ${RALPH_STATE_DIR}/review-findings.json
 - [ ] Result block has been output for orchestrator
 
 ---
@@ -190,7 +202,7 @@ Phase 5 is complete when:
 2. Output shows CRITICAL_COUNT=1, HIGH_COUNT=2
 3. Read full review from REVIEW_FILE
 4. Extract all findings to structured JSON
-5. Save to state/review-findings.json
+5. Save to ${RALPH_STATE_DIR}/review-findings.json
 6. Output REVIEW_STATUS=FINDINGS block
 7. Proceed to Phase 6 (Confirmation)
 8. Phase 6 will present findings to user for confirmation
