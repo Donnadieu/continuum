@@ -154,13 +154,27 @@ interface ConversationListResponse {
   pagination: import('@/types').PaginationMetadata;
 }
 
+// Raw API types for suggested prompts (snake_case from backend)
+interface RawSuggestedPromptOption {
+  value: string;
+  label: string;
+}
+
+interface RawSuggestedPrompt {
+  prompt_type: string;
+  question: string;
+  entity_id?: string | null;
+  entity_name?: string | null;
+  options: RawSuggestedPromptOption[];
+}
+
 // Stream chunk type for NDJSON parsing
 export interface StreamChunk {
   token: string;
   done: boolean;
   entities?: Array<{ name: string; type: string; confidence: number }>;
   confidence?: number;
-  suggested_prompts?: import('@/types').SuggestedPrompt[];
+  suggested_prompts?: RawSuggestedPrompt[];
 }
 
 /**
@@ -305,6 +319,20 @@ export const syncApi = {
     }),
 };
 
+// Prompt create request type
+export interface PromptCreateRequest {
+  promptType: string;
+  question: string;
+  context?: string | null;
+  entityId?: string | null;
+  entityType?: string | null;
+  entityName?: string | null;
+  options?: Array<{ value: string; label: string }> | null;
+  allowCustom?: boolean;
+  priority?: number;
+  expiresInDays?: number | null;
+}
+
 // Prompts API
 export const promptsApi = {
   list: (params?: { promptType?: string; page?: number; pageSize?: number }) => {
@@ -321,6 +349,22 @@ export const promptsApi = {
     apiRequest<import('@/types').Prompt>(`/prompts/${id}`),
   getStats: () =>
     apiRequest<import('@/types').PromptStats>('/prompts/stats'),
+  create: (data: PromptCreateRequest) =>
+    apiRequest<import('@/types').Prompt>('/prompts', {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt_type: data.promptType,
+        question: data.question,
+        context: data.context,
+        entity_id: data.entityId,
+        entity_type: data.entityType,
+        entity_name: data.entityName,
+        options: data.options,
+        allow_custom: data.allowCustom ?? true,
+        priority: data.priority ?? 0,
+        expires_in_days: data.expiresInDays ?? 30,
+      }),
+    }),
   respond: (id: string, data: import('@/types').PromptRespondRequest) =>
     apiRequest<import('@/types').ApplyAnswerResponse>(`/prompts/${id}/respond`, {
       method: 'POST',

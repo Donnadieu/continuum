@@ -2,13 +2,14 @@ import { useState, useRef, useCallback } from "react";
 import { SidebarLayout } from "@/components/layout";
 import { ChatMessage, EvidenceCard, ChatInput } from "@/components/chat";
 import { AnimatePresence } from "framer-motion";
-import { streamChatResponse } from "@/lib/api";
-import type { EvidenceItem } from "@/types";
+import { streamChatResponse, promptsApi } from "@/lib/api";
+import type { EvidenceItem, SuggestedPrompt } from "@/types";
 
 interface ChatMessageData {
   role: "user" | "assistant";
   content: string;
   evidence?: EvidenceItem[];
+  suggestedPrompts?: SuggestedPrompt[];
 }
 
 export default function ChatPage() {
@@ -61,8 +62,30 @@ export default function ChatPage() {
           });
         }
 
-        // chunk.done indicates final chunk with entities, confidence, and suggested_prompts
-        // These will be used in US-009 for inline prompts
+        // Final chunk contains suggested_prompts for progressive capture
+        if (chunk.done && chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
+          // Convert snake_case from API to camelCase for frontend
+          const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(p => ({
+            promptType: p.prompt_type,
+            question: p.question,
+            entityId: p.entity_id || null,
+            entityName: p.entity_name || null,
+            options: p.options.map(opt => ({
+              value: opt.value,
+              label: opt.label,
+            })),
+          }));
+
+          // Update the final message with suggested prompts
+          setMessages(prev => {
+            const updated = [...prev];
+            const lastIndex = updated.length - 1;
+            if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
+              updated[lastIndex] = { ...updated[lastIndex], suggestedPrompts: prompts };
+            }
+            return updated;
+          });
+        }
       }
 
       // Final message is already updated with full content
@@ -93,6 +116,31 @@ export default function ChatPage() {
     }
   }, [conversationId]);
 
+  // Handle responding to suggested prompts
+  // Inline prompts are not persisted, so we create the prompt first, then respond to apply the answer to Neo4j
+  const handlePromptRespond = useCallback(async (prompt: SuggestedPrompt, answer: string) => {
+    try {
+      // Step 1: Create the prompt in the database
+      const createdPrompt = await promptsApi.create({
+        promptType: prompt.promptType,
+        question: prompt.question,
+        entityId: prompt.entityId,
+        entityType: "person", // Inline prompts are always for person entities
+        entityName: prompt.entityName,
+        options: prompt.options,
+        allowCustom: true,
+        priority: 0,
+      });
+
+      // Step 2: Respond to the prompt (this applies the answer to Neo4j)
+      await promptsApi.respond(createdPrompt.id, { answer });
+    } catch (err) {
+      // Log but don't fail - the UI already shows confirmation
+      console.warn("Could not persist prompt response:", err);
+      throw err; // Re-throw so ChatMessage can handle the error state
+    }
+  }, []);
+
   return (
     <SidebarLayout>
       <div className="relative flex-1 h-full flex overflow-hidden">
@@ -110,6 +158,8 @@ export default function ChatPage() {
                     evidence={msg.evidence}
                     onEvidenceClick={setSelectedEvidence}
                     isStreaming={isStreaming && i === messages.length - 1 && msg.role === "assistant" && !msg.content}
+                    suggestedPrompts={msg.suggestedPrompts}
+                    onPromptRespond={handlePromptRespond}
                   />
                 ))}
               </AnimatePresence>

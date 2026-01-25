@@ -1,7 +1,8 @@
 import { cn } from "@/lib/utils";
-import type { EvidenceItem } from "@/types";
+import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { motion } from "framer-motion";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Check, X } from "lucide-react";
+import { useState } from "react";
 
 export interface ChatMessageProps {
   role: "user" | "assistant";
@@ -9,6 +10,8 @@ export interface ChatMessageProps {
   evidence?: EvidenceItem[];
   onEvidenceClick?: (evidence: EvidenceItem) => void;
   isStreaming?: boolean;
+  suggestedPrompts?: SuggestedPrompt[];
+  onPromptRespond?: (prompt: SuggestedPrompt, answer: string) => Promise<void>;
 }
 
 export function ChatMessage({
@@ -16,8 +19,38 @@ export function ChatMessage({
   content,
   evidence,
   onEvidenceClick,
-  isStreaming = false
+  isStreaming = false,
+  suggestedPrompts,
+  onPromptRespond
 }: ChatMessageProps) {
+  // Track which prompts have been answered/dismissed
+  const [answeredPrompts, setAnsweredPrompts] = useState<Set<string>>(new Set());
+  const [respondingPrompt, setRespondingPrompt] = useState<string | null>(null);
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(null);
+
+  const handlePromptAnswer = async (prompt: SuggestedPrompt, answer: string) => {
+    if (!onPromptRespond || respondingPrompt) return;
+
+    const promptKey = prompt.entityId || prompt.question;
+    setRespondingPrompt(promptKey);
+    try {
+      await onPromptRespond(prompt, answer);
+      setAnsweredPrompts(prev => new Set(prev).add(promptKey));
+      // Show confirmation message
+      const entityName = prompt.entityName;
+      setConfirmationMessage(`Got it! I'll remember that ${entityName || "they"} ${answer.toLowerCase() === "colleague" ? "is a colleague" : `is ${answer.toLowerCase().startsWith("a") ? "" : "a "}${answer.toLowerCase()}`}.`);
+      // Clear confirmation after 3 seconds
+      setTimeout(() => setConfirmationMessage(null), 3000);
+    } catch (error) {
+      console.error("Failed to respond to prompt:", error);
+    } finally {
+      setRespondingPrompt(null);
+    }
+  };
+
+  const handleDismissPrompt = (promptId: string) => {
+    setAnsweredPrompts(prev => new Set(prev).add(promptId));
+  };
   // Function to render text with citation links like [1]
   const renderContent = () => {
     if (!evidence || evidence.length === 0) {
@@ -132,6 +165,73 @@ export function ChatMessage({
                 </span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Inline Prompts for Progressive Capture */}
+        {role === "assistant" && !isStreaming && suggestedPrompts && suggestedPrompts.length > 0 && (
+          <div className="mt-3 space-y-2">
+            {/* Confirmation message */}
+            {confirmationMessage && (
+              <motion.div
+                initial={{ opacity: 0, y: -5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="flex items-center gap-2 text-xs text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-2 rounded-lg"
+              >
+                <Check className="w-3 h-3" />
+                {confirmationMessage}
+              </motion.div>
+            )}
+
+            {/* Render prompts that haven't been answered */}
+            {suggestedPrompts
+              .filter(prompt => !answeredPrompts.has(prompt.entityId || prompt.question))
+              .map((prompt) => {
+                const promptKey = prompt.entityId || prompt.question;
+                const isResponding = respondingPrompt === promptKey;
+
+                return (
+                  <motion.div
+                    key={promptKey}
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="bg-secondary/30 border border-border/50 rounded-lg p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        {prompt.question}
+                      </p>
+                      <button
+                        onClick={() => handleDismissPrompt(promptKey)}
+                        className="text-muted-foreground/50 hover:text-muted-foreground p-0.5 rounded transition-colors"
+                        title="Dismiss"
+                        aria-label="Dismiss prompt"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {prompt.options.map((option) => (
+                        <button
+                          key={option.value}
+                          onClick={() => handlePromptAnswer(prompt, option.value)}
+                          disabled={isResponding}
+                          className={cn(
+                            "text-xs px-2.5 py-1 rounded-full border transition-colors",
+                            isResponding
+                              ? "opacity-50 cursor-not-allowed"
+                              : "bg-background hover:bg-primary/10 hover:border-primary/30 hover:text-primary border-border"
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </motion.div>
+                );
+              })}
           </div>
         )}
       </div>
