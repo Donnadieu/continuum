@@ -78,6 +78,9 @@ class StreamChunk(BaseModel):
 
     token: str = Field(..., description="The token or text chunk")
     done: bool = Field(False, description="Whether this is the final chunk")
+    conversation_id: Optional[UUID] = Field(
+        None, description="Conversation ID for continuity (only in final chunk)"
+    )
     entities: Optional[List[Dict[str, Any]]] = Field(
         None, description="Entities mentioned (only in final chunk)"
     )

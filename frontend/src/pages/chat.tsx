@@ -62,29 +62,37 @@ export default function ChatPage() {
           });
         }
 
-        // Final chunk contains suggested_prompts for progressive capture
-        if (chunk.done && chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
-          // Convert snake_case from API to camelCase for frontend
-          const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(p => ({
-            promptType: p.prompt_type,
-            question: p.question,
-            entityId: p.entity_id || null,
-            entityName: p.entity_name || null,
-            options: p.options.map(opt => ({
-              value: opt.value,
-              label: opt.label,
-            })),
-          }));
+        // Handle final chunk
+        if (chunk.done) {
+          // Update conversation ID for continuity
+          if (chunk.conversation_id) {
+            setConversationId(chunk.conversation_id);
+          }
 
-          // Update the final message with suggested prompts
-          setMessages(prev => {
-            const updated = [...prev];
-            const lastIndex = updated.length - 1;
-            if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
-              updated[lastIndex] = { ...updated[lastIndex], suggestedPrompts: prompts };
-            }
-            return updated;
-          });
+          // Process suggested_prompts for progressive capture
+          if (chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
+            // Convert snake_case from API to camelCase for frontend
+            const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(p => ({
+              promptType: p.prompt_type,
+              question: p.question,
+              entityId: p.entity_id || null,
+              entityName: p.entity_name || null,
+              options: p.options.map(opt => ({
+                value: opt.value,
+                label: opt.label,
+              })),
+            }));
+
+            // Update the final message with suggested prompts
+            setMessages(prev => {
+              const updated = [...prev];
+              const lastIndex = updated.length - 1;
+              if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
+                updated[lastIndex] = { ...updated[lastIndex], suggestedPrompts: prompts };
+              }
+              return updated;
+            });
+          }
         }
       }
 

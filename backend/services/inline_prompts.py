@@ -9,7 +9,6 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from backend.api.v1.schemas.chat import SuggestedPrompt, SuggestedPromptOption
-from backend.services.prompt_queue import PROMPT_TEMPLATES
 
 logger = structlog.get_logger(__name__)
 

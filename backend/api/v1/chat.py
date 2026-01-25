@@ -282,14 +282,18 @@ async def stream_message(
             # Check for self-referential queries first ("who am I?", etc.)
             if is_self_referential_query(chat_request.message):
                 result = await orchestrator.who_am_i(**user_info)
-                # Stream the response
-                for token in result.answer:
+                # Stream the response in word chunks (not character by character)
+                words = result.answer.split()
+                for i, word in enumerate(words):
+                    # Add space before word except for first word
+                    token = word if i == 0 else " " + word
                     chunk = StreamChunk(token=token, done=False)
                     yield json.dumps(chunk.model_dump()) + "\n"
                 # Final chunk with metadata
                 final_chunk = StreamChunk(
                     token="",
                     done=True,
+                    conversation_id=conversation_id,
                     entities=[],
                     confidence=result.confidence,
                 )
@@ -314,6 +318,7 @@ async def stream_message(
                 chunk = StreamChunk(
                     token="I don't have information about that in my knowledge base.",
                     done=True,
+                    conversation_id=conversation_id,
                 )
                 yield json.dumps(chunk.model_dump()) + "\n"
                 return
@@ -342,8 +347,11 @@ Response:"""
                 chunk = StreamChunk(token=token, done=False)
                 yield json.dumps(chunk.model_dump()) + "\n"
 
-            # Calculate confidence
-            avg_confidence = sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
+            # Calculate confidence (guard against empty evidence)
+            avg_confidence = (
+                sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
+                if evidence else 0.5
+            )
 
             # Build entities from evidence
             entities = [
@@ -362,6 +370,7 @@ Response:"""
             final_chunk = StreamChunk(
                 token="",
                 done=True,
+                conversation_id=conversation_id,
                 entities=entities,
                 confidence=avg_confidence,
                 suggested_prompts=suggested_prompts,
