@@ -44,7 +44,7 @@
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": false,
+      "passes": true,
       "notes": "Requires new RESPONSE_GENERATION_WITH_IDENTITY_PROMPT"
     },
     {

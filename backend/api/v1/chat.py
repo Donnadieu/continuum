@@ -28,7 +28,7 @@ from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
 from backend.middleware.rate_limit import limiter, RateLimitConfig
-from backend.query.retriever import RetrievalOrchestrator, is_self_referential_query
+from backend.query.retriever import RetrievalOrchestrator, UserContext, is_self_referential_query
 from backend.agents.llm_provider import get_llm_provider
 
 logger = structlog.get_logger()
@@ -120,6 +120,15 @@ async def send_message(
     graph = await get_neo4j_service()
     llm = get_llm_provider()
 
+    # Create user context for personalized responses
+    user_context = UserContext(
+        display_name=current_user.display_name or "",
+        email=current_user.email or "",
+        profession=current_user.profession or "",
+        location=current_user.location or "",
+        about=current_user.about or "",
+    )
+
     try:
         orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
@@ -137,12 +146,12 @@ async def send_message(
             )
         elif message_lower.startswith("who is"):
             person_name = chat_request.message[6:].strip().rstrip("?")
-            result = await orchestrator.who_is(user_id, person_name)
+            result = await orchestrator.who_is(user_id, person_name, user_context)
         elif message_lower.startswith("how do i know"):
             person_name = chat_request.message[13:].strip().rstrip("?")
-            result = await orchestrator.how_do_i_know(user_id, person_name)
+            result = await orchestrator.how_do_i_know(user_id, person_name, user_context)
         else:
-            result = await orchestrator.query(user_id, chat_request.message)
+            result = await orchestrator.query(user_id, chat_request.message, user_context)
 
         # Build evidence items
         evidence_items: List[EvidenceItem] = []

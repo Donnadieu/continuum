@@ -9,6 +9,8 @@ Started: Sun Jan 25 19:39:37 UTC 2026
 - `RetrievalOrchestrator` has specialized query methods: `query()`, `who_is()`, `how_do_i_know()`, `who_am_i()`
 - Query routing in chat.py: check `is_self_referential_query()` first, then prefix-based detection (`who is`, `how do i know`)
 - User profile data available via `current_user` dependency: display_name, email, profession, location, about
+- `UserContext` dataclass in response.py encapsulates user profile for personalized responses
+- Prompt templates live in response.py: `RESPONSE_GENERATION_PROMPT`, `RESPONSE_GENERATION_WITH_IDENTITY_PROMPT`, `CONVERSATIONAL_PROMPT`
 ---
 
 ## 2026-01-25T19:41:27Z - US-001: Fix blank evidence in citations
@@ -33,4 +35,22 @@ Started: Sun Jan 25 19:39:37 UTC 2026
   - `RetrievalOrchestrator` has specialized query methods (`who_is`, `how_do_i_know`, `who_am_i`)
   - Self-referential patterns are defined in `SELF_REFERENTIAL_PATTERNS` constant for easy extension
   - User profile data flows: User model → chat.py endpoint → orchestrator.who_am_i()
+---
+
+## 2026-01-25T19:49:07Z - US-003: Inject user identity into all responses
+- What was implemented:
+  - Added `UserContext` dataclass to `backend/query/response.py` with user profile fields
+  - Added `RESPONSE_GENERATION_WITH_IDENTITY_PROMPT` that uses "you/your" when referring to user
+  - Updated `ResponseGenerator.generate()` to accept optional `user_context` parameter
+  - Updated `RetrievalOrchestrator.query()`, `who_is()`, `how_do_i_know()` to pass user_context
+  - Updated `chat.py` to create `UserContext` from `current_user` and pass to orchestrator
+- Files changed:
+  - `backend/query/response.py` - Added UserContext, new prompt, updated generate()
+  - `backend/query/retriever.py` - Updated query methods to accept and pass user_context
+  - `backend/api/v1/chat.py` - Creates UserContext and passes to orchestrator methods
+- **Learnings for future iterations:**
+  - `ResponseGenerator` is the place for prompt templates - response.py has all prompts
+  - `UserContext` dataclass encapsulates user profile for clean parameter passing
+  - The `|` union type syntax (e.g., `UserContext | None`) works in Python 3.10+
+  - Chat API creates context objects and passes them through the orchestrator to generator
 ---

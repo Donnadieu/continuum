@@ -55,6 +55,49 @@ class QueryResult:
     confidence: float = 0.0
 
 
+@dataclass
+class UserContext:
+    """User context for personalized responses.
+
+    Attributes:
+        display_name: User's display name for addressing them
+        email: User's email for alias detection
+        profession: User's profession for context
+        location: User's location for context
+        about: User's about text for context
+    """
+
+    display_name: str = ""
+    email: str = ""
+    profession: str = ""
+    location: str = ""
+    about: str = ""
+
+    def get_name(self) -> str:
+        """Get the user's name for addressing them, with fallback to email prefix."""
+        if self.display_name:
+            return self.display_name
+        if self.email:
+            return self.email.split("@")[0]
+        return "there"
+
+    def get_first_name(self) -> str:
+        """Get the user's first name for casual addressing."""
+        name = self.get_name()
+        return name.split()[0] if name else "there"
+
+    def format_context(self) -> str:
+        """Format user context for inclusion in prompts."""
+        parts = []
+        if self.profession:
+            parts.append(f"- {self.get_first_name()} works as: {self.profession}")
+        if self.location:
+            parts.append(f"- {self.get_first_name()} is located in: {self.location}")
+        if self.about:
+            parts.append(f"- About {self.get_first_name()}: {self.about}")
+        return "\n".join(parts) if parts else ""
+
+
 # ==============================================================================
 # Prompts
 # ==============================================================================
@@ -77,6 +120,31 @@ User Query: {query}
 
 Generate a helpful response with references to the evidence. If evidence is insufficient,
 explain what information is available and what is missing."""
+
+
+RESPONSE_GENERATION_WITH_IDENTITY_PROMPT = """You are Continuum, {user_name}'s personal knowledge assistant.
+You are talking directly to {user_name}, so always use "you" and "your" when referring to them.
+Generate a response based on the retrieved evidence from their personal knowledge base.
+
+IDENTITY RULES:
+1. The person you're talking to is {user_name} - always address them as "you/your"
+2. When evidence mentions {user_name}'s name or aliases, refer to them as "you" (e.g., "Sarah emailed you" not "Sarah emailed {user_name}")
+3. Use "your" for possession (e.g., "your emails", "your calendar", "your meeting with Sarah")
+4. When describing relationships, frame from their perspective (e.g., "Kelsey is your colleague at Acme")
+{user_context}
+
+RESPONSE RULES:
+1. Only include information supported by the evidence provided
+2. If you don't have enough evidence, say so clearly
+3. Be concise, warm, and helpful - like a knowledgeable friend
+4. Never make up information not in the evidence
+
+Retrieved Evidence:
+{evidence}
+
+User Query: {query}
+
+Generate a response that feels personal and uses "you/your" when referring to {user_name}:"""
 
 
 CONVERSATIONAL_PROMPT = """You are Continuum, a friendly personal knowledge assistant.
@@ -120,12 +188,14 @@ class ResponseGenerator:
         self,
         query: str,
         evidence: List[Dict[str, Any]],
+        user_context: UserContext | None = None,
     ) -> QueryResult:
         """Generate a response based on retrieved evidence.
 
         Args:
             query: The original user query
             evidence: List of evidence items
+            user_context: Optional user context for personalized responses
 
         Returns:
             QueryResult with answer and citations
@@ -157,11 +227,22 @@ class ResponseGenerator:
         # Format evidence for the prompt
         formatted_evidence = self._format_evidence_for_prompt(evidence)
 
-        # Generate response using LLM
-        prompt = RESPONSE_GENERATION_PROMPT.format(
-            evidence=formatted_evidence,
-            query=query,
-        )
+        # Choose prompt based on whether we have user context
+        if user_context:
+            user_name = user_context.get_name()
+            context_text = user_context.format_context()
+            prompt = RESPONSE_GENERATION_WITH_IDENTITY_PROMPT.format(
+                user_name=user_name,
+                user_context=context_text,
+                evidence=formatted_evidence,
+                query=query,
+            )
+        else:
+            # Fall back to non-personalized prompt
+            prompt = RESPONSE_GENERATION_PROMPT.format(
+                evidence=formatted_evidence,
+                query=query,
+            )
 
         try:
             response = await self._llm.generate(

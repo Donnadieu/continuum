@@ -24,13 +24,13 @@ from backend.storage.interface import StorageService, get_storage_service
 
 from backend.query.analysis import QueryAnalyzer
 from backend.query.evidence import EvidenceRetriever
-from backend.query.response import Citation, QueryResult, ResponseGenerator
+from backend.query.response import Citation, QueryResult, ResponseGenerator, UserContext
 
 logger = structlog.get_logger(__name__)
 
 
 # Re-export data classes for backward compatibility
-__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "is_self_referential_query"]
+__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "UserContext", "is_self_referential_query"]
 
 
 # ==============================================================================
@@ -173,12 +173,14 @@ class RetrievalOrchestrator:
         self,
         user_id: Union[str, UUID],
         query: str,
+        user_context: Optional[UserContext] = None,
     ) -> QueryResult:
         """Process a user query and return an evidence-backed response.
 
         Args:
             user_id: The user's ID for data isolation
             query: The natural language query from the user
+            user_context: Optional user context for personalized responses
 
         Returns:
             QueryResult with answer, citations, and confidence
@@ -195,8 +197,8 @@ class RetrievalOrchestrator:
         )
         logger.debug("evidence_retrieved", count=len(evidence))
 
-        # Step 3: Generate response with citations
-        result = await self.response_generator.generate(query, evidence)
+        # Step 3: Generate response with citations, including user context for personalization
+        result = await self.response_generator.generate(query, evidence, user_context)
 
         return result
 
@@ -204,6 +206,7 @@ class RetrievalOrchestrator:
         self,
         user_id: Union[str, UUID],
         person_name: str,
+        user_context: Optional[UserContext] = None,
     ) -> QueryResult:
         """Specialized query for "who is X" questions.
 
@@ -215,6 +218,7 @@ class RetrievalOrchestrator:
         Args:
             user_id: User ID for data isolation
             person_name: Name of the person to look up
+            user_context: Optional user context for personalized responses
 
         Returns:
             QueryResult with person information
@@ -269,15 +273,16 @@ class RetrievalOrchestrator:
         )
         evidence.extend(claim_results)
 
-        # Generate response using the collected evidence
+        # Generate response using the collected evidence, with personalization
         return await self.response_generator.generate(
-            f"Who is {person_name}?", evidence
+            f"Who is {person_name}?", evidence, user_context
         )
 
     async def how_do_i_know(
         self,
         user_id: Union[str, UUID],
         person_name: str,
+        user_context: Optional[UserContext] = None,
     ) -> QueryResult:
         """Specialized query for "How do I know X?" questions.
 
@@ -286,6 +291,7 @@ class RetrievalOrchestrator:
         Args:
             user_id: User ID for data isolation
             person_name: Name of the person to look up
+            user_context: Optional user context for personalized responses
 
         Returns:
             QueryResult with relationship information
@@ -334,9 +340,9 @@ class RetrievalOrchestrator:
         )
         evidence.extend(episode_results)
 
-        # Generate response using the collected evidence
+        # Generate response using the collected evidence, with personalization
         return await self.response_generator.generate(
-            f"How do I know {person_name}?", evidence
+            f"How do I know {person_name}?", evidence, user_context
         )
 
     async def who_am_i(
