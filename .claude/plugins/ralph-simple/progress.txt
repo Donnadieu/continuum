@@ -6,6 +6,7 @@ Started: Sun Jan 25 18:06:35 UTC 2026
 - State files in ralph-advanced use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern
 - All prompts should document the State Directory Context at the top
 - The orchestrator (ralph-advanced.sh) sets `STATE_DIR="${RALPH_STATE_DIR:-$SCRIPT_DIR/state}"`
+- Phase numbering uses 1-indexed convention: Phase 1 (PRD), Phase 2 (Implement), Phase 3 (Simplify), Phase 4 (QA), Phase 5 (Review), Phase 6 (Confirm)
 
 ---
 
@@ -70,4 +71,28 @@ Started: Sun Jan 25 18:06:35 UTC 2026
 - **Learnings for future iterations:**
   - Use `grep -E '(--max-|--[a-z]+-cycles)' ralph-advanced.sh` to find all CLI options in shell scripts
   - Default values for CLI options are defined at the top of ralph-advanced.sh (MAX_REVIEW_CYCLES=5, MAX_QA_CYCLES=3, MAX_TOTAL_ITERATIONS=20)
+---
+
+## 2026-01-25T19:09:24Z - US-007
+- **What was implemented:** Added three missing environment variables to AGENTS.md Environment Variables section: `RALPH_LOCK_TIMEOUT` (default 5s), `RALPH_ORPHAN_MAX_AGE_SECONDS` (default 86400s), and `CLAUDE_TIMEOUT` (default 3600s).
+- **Files changed:**
+  - `.claude/plugins/ralph-advanced/AGENTS.md`
+  - `.claude/plugins/ralph-simple/prd.json`
+- **Learnings for future iterations:**
+  - Use `grep -E '^\s*[A-Z_]+="?\$\{[A-Z_]+:-' ralph-advanced.sh` to find all environment variables with defaults
+  - Environment variables in ralph-advanced follow the pattern `VAR="${ENV_VAR:-default}"` at the top of the script
+  - Lock-related vars: RALPH_LOCK_TIMEOUT (flock timeout), RALPH_ORPHAN_MAX_AGE_SECONDS (stale lock cleanup)
+---
+
+## 2026-01-25T19:11:36Z - US-008
+- **What was implemented:** Standardized phase numbering to 1-indexed across all documentation files. Fixed SCHEMA.md "Current Phase Values" section which incorrectly used 0-indexed numbering. Also fixed `.claude/commands/ralph-advanced.md` which had old Schema 1.0 phase order and was missing Phase 6. Updated `ralph-advanced.sh` comments to match 1-indexed convention.
+- **Files changed:**
+  - `.claude/plugins/ralph-advanced/state/SCHEMA.md` - Fixed phase numbers (0-5 → 1-6)
+  - `.claude/plugins/ralph-advanced/.claude/commands/ralph-advanced.md` - Added Phase 6, corrected Phase 4/5 order
+  - `.claude/plugins/ralph-advanced/ralph-advanced.sh` - Fixed comment phase numbers to match function names
+  - `.claude/plugins/ralph-simple/prd.json`
+- **Learnings for future iterations:**
+  - AGENTS.md, prompts, and function names use 1-indexed phases (Phase 1-6)
+  - The PHASES array is 0-indexed internally but documentation should use 1-indexed
+  - Check `.claude/commands/*.md` files when auditing documentation drift - they're easy to miss
 ---

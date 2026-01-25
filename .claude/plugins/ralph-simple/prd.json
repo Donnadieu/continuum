@@ -98,8 +98,8 @@
                 "Typecheck passes"
             ],
             "priority": 7,
-            "passes": false,
-            "notes": ""
+            "passes": true,
+            "notes": "Committed in f41aba7. Added RALPH_LOCK_TIMEOUT, RALPH_ORPHAN_MAX_AGE_SECONDS, and CLAUDE_TIMEOUT with defaults and descriptions."
         },
         {
             "id": "US-008",
@@ -112,8 +112,8 @@
                 "Typecheck passes"
             ],
             "priority": 8,
-            "passes": false,
-            "notes": ""
+            "passes": true,
+            "notes": "Committed in 92de665. Fixed SCHEMA.md Current Phase Values section (was 0-indexed, now 1-indexed). Also fixed .claude/commands/ralph-advanced.md phase order and ralph-advanced.sh comments."
         },
         {
             "id": "US-009",
