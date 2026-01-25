@@ -2,22 +2,24 @@
  * API client for Continuum FastAPI backend
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from "@supabase/supabase-js";
 
 // Supabase client for auth
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || "";
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 // API base URL (proxied through Vite in dev, same origin in prod)
-const API_BASE = '/api/v1';
+const API_BASE = "/api/v1";
 
 /**
  * Get the current auth token from Supabase
  */
 async function getAuthToken(): Promise<string | null> {
-  const { data: { session } } = await supabase.auth.getSession();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
   return session?.access_token || null;
 }
 
@@ -30,17 +32,17 @@ async function getAuthToken(): Promise<string | null> {
 async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
-  isRetry: boolean = false
+  isRetry: boolean = false,
 ): Promise<T> {
   const token = await getAuthToken();
 
   const headers: HeadersInit = {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
     ...options.headers,
   };
 
   if (token) {
-    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
+    (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
   }
 
   const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -63,12 +65,14 @@ async function apiRequest<T>(
     // Either refresh failed OR this is already a retry - GIVE UP, don't loop
     localStorage.clear();
     await supabase.auth.signOut();
-    window.location.href = '/';
-    throw new Error('Session expired');
+    window.location.href = "/";
+    throw new Error("Session expired");
   }
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+    const error = await response
+      .json()
+      .catch(() => ({ detail: "Unknown error" }));
     throw new Error(error.detail || `API error: ${response.status}`);
   }
 
@@ -77,81 +81,89 @@ async function apiRequest<T>(
 
 // Auth API
 export const authApi = {
-  me: () => apiRequest<import('@/types').User>('/auth/me'),
+  me: () => apiRequest<import("@/types").User>("/auth/me"),
 };
 
 // Facts API
 export const factsApi = {
   list: (search?: string, page = 1, pageSize = 100) => {
     const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    params.set('page', page.toString());
-    params.set('page_size', pageSize.toString());
-    return apiRequest<import('@/types').PaginatedResponse<import('@/types').FactWithSource>>(
-      `/facts?${params.toString()}`
-    );
+    if (search) params.set("search", search);
+    params.set("page", page.toString());
+    params.set("page_size", pageSize.toString());
+    return apiRequest<
+      import("@/types").PaginatedResponse<import("@/types").FactWithSource>
+    >(`/facts?${params.toString()}`);
   },
   delete: (id: string) =>
-    apiRequest<void>(`/facts/${id}`, { method: 'DELETE' }),
+    apiRequest<void>(`/facts/${id}`, { method: "DELETE" }),
 };
 
 // Entities API
 export const entitiesApi = {
   list: (params?: { entityType?: string; search?: string }) => {
     const query = new URLSearchParams();
-    if (params?.entityType) query.set('entity_type', params.entityType);
-    if (params?.search) query.set('search', params.search);
+    if (params?.entityType) query.set("entity_type", params.entityType);
+    if (params?.search) query.set("search", params.search);
     const queryString = query.toString();
-    return apiRequest<import('@/types').PaginatedResponse<import('@/types').Entity>>(
-      `/entities${queryString ? `?${queryString}` : ''}`
-    );
+    return apiRequest<
+      import("@/types").PaginatedResponse<import("@/types").Entity>
+    >(`/entities${queryString ? `?${queryString}` : ""}`);
   },
-  get: (id: string) =>
-    apiRequest<import('@/types').Entity>(`/entities/${id}`),
+  get: (id: string) => apiRequest<import("@/types").Entity>(`/entities/${id}`),
   getEvidence: (id: string, page = 1, pageSize = 20) =>
-    apiRequest<import('@/types').EvidenceListResponse>(
-      `/entities/${id}/evidence?page=${page}&page_size=${pageSize}`
+    apiRequest<import("@/types").EvidenceListResponse>(
+      `/entities/${id}/evidence?page=${page}&page_size=${pageSize}`,
     ),
-  getRelationships: (id: string, page = 1, pageSize = 20, relationshipType?: string, includeInferred = true) => {
+  getRelationships: (
+    id: string,
+    page = 1,
+    pageSize = 20,
+    relationshipType?: string,
+    includeInferred = true,
+  ) => {
     const params = new URLSearchParams();
-    params.set('page', page.toString());
-    params.set('page_size', pageSize.toString());
-    if (relationshipType) params.set('relationship_type', relationshipType);
-    params.set('include_inferred', includeInferred.toString());
-    return apiRequest<import('@/types').RelationshipListResponse>(
-      `/entities/${id}/relationships?${params.toString()}`
+    params.set("page", page.toString());
+    params.set("page_size", pageSize.toString());
+    if (relationshipType) params.set("relationship_type", relationshipType);
+    params.set("include_inferred", includeInferred.toString());
+    return apiRequest<import("@/types").RelationshipListResponse>(
+      `/entities/${id}/relationships?${params.toString()}`,
     );
   },
 };
 
 // Sources API (uses integrations endpoint)
 export const sourcesApi = {
-  list: () => apiRequest<{ items: import('@/types').DataSource[] }>('/integrations').then(r => r.items),
+  list: () =>
+    apiRequest<{ items: import("@/types").DataSource[] }>("/integrations").then(
+      (r) => r.items,
+    ),
 };
 
 // Evidence API
 export const evidenceApi = {
   get: (id: string) =>
-    apiRequest<import('@/types').EvidenceLink>(`/evidence/${id}`),
+    apiRequest<import("@/types").EvidenceLink>(`/evidence/${id}`),
   getByArtifact: (artifactId: string, page = 1, pageSize = 20) =>
-    apiRequest<import('@/types').EvidenceListResponse>(
-      `/evidence/artifact/${artifactId}?page=${page}&page_size=${pageSize}`
+    apiRequest<import("@/types").EvidenceListResponse>(
+      `/evidence/artifact/${artifactId}?page=${page}&page_size=${pageSize}`,
     ),
 };
 
 // Ingest API
 export const ingestApi = {
-  ingest: (data: import('@/types').IngestRequest) =>
-    apiRequest<import('@/types').IngestResponse>('/ingest', {
-      method: 'POST',
+  ingest: (data: import("@/types").IngestRequest) =>
+    apiRequest<import("@/types").IngestResponse>("/ingest", {
+      method: "POST",
       body: JSON.stringify(data),
     }),
 };
 
 // Chat API - Conversation list response type
 interface ConversationListResponse {
-  items: import('@/types').Conversation[];
-  pagination: import('@/types').PaginationMetadata;
+  items: import("@/types").Conversation[];
+  pagination: import("@/types").PaginationMetadata;
 }
 
 // Raw API types for suggested prompts (snake_case from backend)
@@ -172,6 +184,7 @@ interface RawSuggestedPrompt {
 export interface StreamChunk {
   token: string;
   done: boolean;
+  conversation_id?: string;
   entities?: Array<{ name: string; type: string; confidence: number }>;
   confidence?: number;
   suggested_prompts?: RawSuggestedPrompt[];
@@ -182,38 +195,40 @@ export interface StreamChunk {
  * Yields StreamChunk objects as they arrive via NDJSON.
  */
 export async function* streamChatResponse(
-  data: import('@/types').ChatRequest,
-  signal?: AbortSignal
+  data: import("@/types").ChatRequest,
+  signal?: AbortSignal,
 ): AsyncGenerator<StreamChunk, void, unknown> {
   const token = await getAuthToken();
 
   const headers: HeadersInit = {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
   };
 
   if (token) {
-    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
+    (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
   }
 
   const response = await fetch(`${API_BASE}/chat/stream`, {
-    method: 'POST',
+    method: "POST",
     headers,
     body: JSON.stringify(data),
     signal,
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+    const error = await response
+      .json()
+      .catch(() => ({ detail: "Unknown error" }));
     throw new Error(error.detail || `API error: ${response.status}`);
   }
 
   const reader = response.body?.getReader();
   if (!reader) {
-    throw new Error('No response body');
+    throw new Error("No response body");
   }
 
   const decoder = new TextDecoder();
-  let buffer = '';
+  let buffer = "";
 
   try {
     while (true) {
@@ -231,8 +246,8 @@ export async function* streamChatResponse(
       buffer += decoder.decode(value, { stream: true });
 
       // Process complete lines (NDJSON format)
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || ""; // Keep incomplete line in buffer
 
       for (const line of lines) {
         if (line.trim()) {
@@ -247,36 +262,41 @@ export async function* streamChatResponse(
 }
 
 export const chatApi = {
-  send: (data: import('@/types').ChatRequest) =>
-    apiRequest<import('@/types').ChatResponse>('/chat', {
-      method: 'POST',
+  send: (data: import("@/types").ChatRequest) =>
+    apiRequest<import("@/types").ChatResponse>("/chat", {
+      method: "POST",
       body: JSON.stringify(data),
     }),
   stream: streamChatResponse,
   listConversations: (page = 1, pageSize = 20) =>
     apiRequest<ConversationListResponse>(
-      `/chat/conversations?page=${page}&page_size=${pageSize}`
+      `/chat/conversations?page=${page}&page_size=${pageSize}`,
     ),
   getConversation: (id: string) =>
-    apiRequest<import('@/types').Conversation & { messages: import('@/types').Message[] }>(
-      `/chat/conversations/${id}`
-    ),
+    apiRequest<
+      import("@/types").Conversation & { messages: import("@/types").Message[] }
+    >(`/chat/conversations/${id}`),
 };
 
 // Onboarding API
 export const onboardingApi = {
   getStatus: () =>
-    apiRequest<import('@/types').OnboardingStatus>('/onboarding/status'),
+    apiRequest<import("@/types").OnboardingStatus>("/onboarding/status"),
   complete: () =>
-    apiRequest<import('@/types').OnboardingCompleteResponse>('/onboarding/completions', {
-      method: 'POST',
-    }),
+    apiRequest<import("@/types").OnboardingCompleteResponse>(
+      "/onboarding/completions",
+      {
+        method: "POST",
+      },
+    ),
   // Onboarding chat endpoints
   startChat: () =>
-    apiRequest<import('@/types').OnboardingChatStartResponse>('/onboarding/chat/start'),
-  sendChatMessage: (data: import('@/types').OnboardingChatRequest) =>
-    apiRequest<import('@/types').OnboardingChatResponse>('/onboarding/chat', {
-      method: 'POST',
+    apiRequest<import("@/types").OnboardingChatStartResponse>(
+      "/onboarding/chat/start",
+    ),
+  sendChatMessage: (data: import("@/types").OnboardingChatRequest) =>
+    apiRequest<import("@/types").OnboardingChatResponse>("/onboarding/chat", {
+      method: "POST",
       body: JSON.stringify(data),
     }),
 };
@@ -284,38 +304,40 @@ export const onboardingApi = {
 // Integrations API
 export const integrationsApi = {
   list: async () => {
-    const response = await apiRequest<{ items: import('@/types').DataSource[] }>('/integrations');
+    const response = await apiRequest<{
+      items: import("@/types").DataSource[];
+    }>("/integrations");
     return response.items;
   },
-  getGoogleAuthUrl: (services: string[] = ['gmail', 'calendar', 'contacts']) =>
-    apiRequest<import('@/types').GoogleAuthUrlResponse>(
-      `/integrations/google/auth-url?services=${services.join('&services=')}`
+  getGoogleAuthUrl: (services: string[] = ["gmail", "calendar", "contacts"]) =>
+    apiRequest<import("@/types").GoogleAuthUrlResponse>(
+      `/integrations/google/auth-url?services=${services.join("&services=")}`,
     ),
-  importLinkedIn: (content: string, importType: string = 'profile') =>
-    apiRequest<import('@/types').DataSource>('/integrations/linkedin/import', {
-      method: 'POST',
+  importLinkedIn: (content: string, importType: string = "profile") =>
+    apiRequest<import("@/types").DataSource>("/integrations/linkedin/import", {
+      method: "POST",
       body: JSON.stringify({ content, import_type: importType }),
     }),
   addManualNotes: (content: string) =>
-    apiRequest<import('@/types').DataSource>('/integrations/manual-notes', {
-      method: 'POST',
+    apiRequest<import("@/types").DataSource>("/integrations/manual-notes", {
+      method: "POST",
       body: JSON.stringify({ content }),
     }),
   disconnect: (sourceId: string, deleteData: boolean = false) =>
     apiRequest<{ deleted_id: string; data_deleted: boolean }>(
       `/integrations/${sourceId}?delete_data=${deleteData}`,
-      { method: 'DELETE' }
+      { method: "DELETE" },
     ),
 };
 
 // Sync API
 export const syncApi = {
   getProgress: () =>
-    apiRequest<import('@/types').SyncProgress>('/sync/progress'),
+    apiRequest<import("@/types").SyncProgress>("/sync/progress"),
   syncAll: (force: boolean = false) =>
-    apiRequest<import('@/types').SyncTriggerResponse>('/sync', {
-      method: 'POST',
-      body: JSON.stringify({ scope: 'all', force }),
+    apiRequest<import("@/types").SyncTriggerResponse>("/sync", {
+      method: "POST",
+      body: JSON.stringify({ scope: "all", force }),
     }),
 };
 
@@ -335,23 +357,25 @@ export interface PromptCreateRequest {
 
 // Prompts API
 export const promptsApi = {
-  list: (params?: { promptType?: string; page?: number; pageSize?: number }) => {
+  list: (params?: {
+    promptType?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const query = new URLSearchParams();
-    if (params?.promptType) query.set('prompt_type', params.promptType);
-    query.set('page', (params?.page ?? 1).toString());
-    query.set('page_size', (params?.pageSize ?? 10).toString());
+    if (params?.promptType) query.set("prompt_type", params.promptType);
+    query.set("page", (params?.page ?? 1).toString());
+    query.set("page_size", (params?.pageSize ?? 10).toString());
     const queryString = query.toString();
-    return apiRequest<import('@/types').PromptListResponse>(
-      `/prompts${queryString ? `?${queryString}` : ''}`
+    return apiRequest<import("@/types").PromptListResponse>(
+      `/prompts${queryString ? `?${queryString}` : ""}`,
     );
   },
-  get: (id: string) =>
-    apiRequest<import('@/types').Prompt>(`/prompts/${id}`),
-  getStats: () =>
-    apiRequest<import('@/types').PromptStats>('/prompts/stats'),
+  get: (id: string) => apiRequest<import("@/types").Prompt>(`/prompts/${id}`),
+  getStats: () => apiRequest<import("@/types").PromptStats>("/prompts/stats"),
   create: (data: PromptCreateRequest) =>
-    apiRequest<import('@/types').Prompt>('/prompts', {
-      method: 'POST',
+    apiRequest<import("@/types").Prompt>("/prompts", {
+      method: "POST",
       body: JSON.stringify({
         prompt_type: data.promptType,
         question: data.question,
@@ -365,23 +389,26 @@ export const promptsApi = {
         expires_in_days: data.expiresInDays ?? 30,
       }),
     }),
-  respond: (id: string, data: import('@/types').PromptRespondRequest) =>
-    apiRequest<import('@/types').ApplyAnswerResponse>(`/prompts/${id}/respond`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  respond: (id: string, data: import("@/types").PromptRespondRequest) =>
+    apiRequest<import("@/types").ApplyAnswerResponse>(
+      `/prompts/${id}/respond`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    ),
   skip: (id: string, showAfterHours: number = 24) =>
-    apiRequest<import('@/types').Prompt>(`/prompts/${id}/skip`, {
-      method: 'POST',
+    apiRequest<import("@/types").Prompt>(`/prompts/${id}/skip`, {
+      method: "POST",
       body: JSON.stringify({ show_after_hours: showAfterHours }),
     }),
   dismiss: (id: string) =>
-    apiRequest<import('@/types').Prompt>(`/prompts/${id}/dismiss`, {
-      method: 'POST',
+    apiRequest<import("@/types").Prompt>(`/prompts/${id}/dismiss`, {
+      method: "POST",
     }),
   batch: (maxPrompts: number = 20) =>
-    apiRequest<import('@/types').GeneratePromptsResponse>('/prompts/batch', {
-      method: 'POST',
+    apiRequest<import("@/types").GeneratePromptsResponse>("/prompts/batch", {
+      method: "POST",
       body: JSON.stringify({ max_prompts: maxPrompts }),
     }),
 };
