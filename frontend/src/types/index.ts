@@ -120,6 +120,7 @@ export interface ChatResponse {
   evidence: EvidenceItem[];
   entitiesMentioned: EntityBrief[];
   confidenceScore: number;
+  suggestedPrompts?: SuggestedPrompt[];
 }
 
 export interface EvidenceItem {
@@ -137,6 +138,20 @@ export interface EntityBrief {
   name: string;
   entityType: string;
   relevanceScore: number;
+}
+
+// Suggested prompt types for progressive capture in chat
+export interface SuggestedPromptOption {
+  value: string;
+  label: string;
+}
+
+export interface SuggestedPrompt {
+  promptType: string;
+  question: string;
+  entityId?: string | null;
+  entityName?: string | null;
+  options: SuggestedPromptOption[];
 }
 
 // Conversation types

@@ -22,6 +22,29 @@ class EvidenceItem(BaseModel):
     extraction_method: str = Field(..., description="How this was extracted: direct, llm_extraction, inference")
 
 
+class SuggestedPromptOption(BaseModel):
+    """An option for a suggested prompt."""
+
+    value: str = Field(..., description="Option value to send when selected")
+    label: str = Field(..., description="Display label for the option")
+
+
+class SuggestedPrompt(BaseModel):
+    """A suggested prompt for progressive capture inline in chat."""
+
+    prompt_type: str = Field(
+        ...,
+        description="Type of prompt: relationship, significance, preference, disambiguation, confirmation"
+    )
+    question: str = Field(..., description="The question to ask the user")
+    entity_id: Optional[UUID] = Field(None, description="ID of the entity this prompt is about")
+    entity_name: Optional[str] = Field(None, description="Name of the entity for display")
+    options: List[SuggestedPromptOption] = Field(
+        default_factory=list,
+        description="Quick-answer options for the user"
+    )
+
+
 class ChatRequest(BaseModel):
     """Request to send a chat message."""
 
@@ -44,6 +67,10 @@ class ChatResponse(BaseModel):
         default_factory=list, description="Entities referenced in the response"
     )
     confidence_score: float = Field(..., ge=0, le=1, description="Overall confidence")
+    suggested_prompts: List[SuggestedPrompt] = Field(
+        default_factory=list,
+        description="Suggested prompts for progressive capture based on low-confidence entities"
+    )
 
 
 class StreamChunk(BaseModel):
@@ -56,6 +83,10 @@ class StreamChunk(BaseModel):
     )
     confidence: Optional[float] = Field(
         None, ge=0, le=1, description="Overall confidence (only in final chunk)"
+    )
+    suggested_prompts: Optional[List[SuggestedPrompt]] = Field(
+        None,
+        description="Suggested prompts for progressive capture (only in final chunk)"
     )
 
 
