@@ -147,7 +147,7 @@ Save to `state/targeted-fix-prd.json`.
 
 If `targeted-fix-prd.json` has user stories:
 
-1. Copy targeted-fix-prd.json to state/prd.json
+1. Copy targeted-fix-prd.json to .claude/plugins/ralph-advanced/ralph-simple/prd.json
 2. Run a single implementation pass (invoke Phase 2 logic)
 3. Run typecheck/lint to verify fixes
 4. Commit fixes with `/commit`

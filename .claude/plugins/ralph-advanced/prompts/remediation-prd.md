@@ -115,12 +115,12 @@ Create a complete PRD in Ralph Simple format:
    - Code Review: `state/remediation-prd.json`
    - QA: `state/qa-remediation-prd.json`
 
-2. Copy to `state/prd.json` for Phase 2 to process:
+2. Copy to `.claude/plugins/ralph-advanced/ralph-simple/prd.json` for Phase 2 to process:
 
 ```bash
-cp state/remediation-prd.json state/prd.json
+cp state/remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd.json
 # or
-cp state/qa-remediation-prd.json state/prd.json
+cp state/qa-remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd.json
 ```
 
 ---
@@ -340,7 +340,7 @@ Issues converted: {count}
 - MEDIUM: {n}
 
 Saved to: {state/remediation-prd.json|state/qa-remediation-prd.json}
-Copied to: state/prd.json
+Copied to: .claude/plugins/ralph-advanced/ralph-simple/prd.json
 
 Ready for Phase 2 implementation.
 ```

@@ -18,13 +18,13 @@ You are executing Phase 4 of the Ralph Advanced workflow. Your job is to assess 
 
 ### Step 1: Read PRD and Understand Feature
 
-Read the PRD from `state/prd.json` to understand:
+Read the PRD from `.claude/plugins/ralph-advanced/ralph-simple/prd.json` to understand:
 - What was the feature/change?
 - What are the acceptance criteria?
 - What files were likely changed?
 
 ```bash
-cat state/prd.json
+cat .claude/plugins/ralph-advanced/ralph-simple/prd.json
 ```
 
 ### Step 2: Assess QA-ability

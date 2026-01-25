@@ -748,22 +748,22 @@ test_prd_verification() {
 
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
-    # Test 1: run_phase_1_prd checks for state/prd.json existence
-    log_test "Testing Phase 1 verifies state/prd.json exists..."
+    # Test 1: run_phase_1_prd checks for prd.json existence (using $prd_path variable)
+    log_test "Testing Phase 1 verifies prd.json exists..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'if \[\[ -f "state/prd.json" \]\]' "$script"; then
-        log_pass "Phase 1 checks for state/prd.json existence"
+    if grep -q 'if \[\[ -f "\$prd_path" \]\]' "$script"; then
+        log_pass "Phase 1 checks for prd.json existence via \$prd_path variable"
     else
-        log_fail "Phase 1 should check if state/prd.json exists before marking complete"
+        log_fail "Phase 1 should check if prd.json exists before marking complete"
     fi
 
     # Test 2: run_phase_1_prd validates JSON syntax
     log_test "Testing Phase 1 validates JSON syntax..."
     TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -qE 'python3 -c.*json\.load.*state/prd\.json' "$script"; then
-        log_pass "Phase 1 validates state/prd.json JSON syntax"
+    if grep -qE 'python3 -c.*json\.load.*\$prd_path' "$script"; then
+        log_pass "Phase 1 validates prd.json JSON syntax via \$prd_path"
     else
-        log_fail "Phase 1 should validate state/prd.json JSON syntax with python3"
+        log_fail "Phase 1 should validate prd.json JSON syntax with python3"
     fi
 
     # Test 3: Phase 1 fails with clear error when PRD not created after max rounds
@@ -817,7 +817,7 @@ test_prd_verification() {
     log_test "Testing valid PRD marks Phase 1 complete..."
     TESTS_RUN=$((TESTS_RUN + 1))
     # Check that after JSON validation, status is set to completed
-    if grep -A 3 'python3 -c.*json\.load.*state/prd\.json' "$script" | grep -q 'phase_status.prd.*completed'; then
+    if grep -A 3 'python3 -c.*json\.load.*\$prd_path' "$script" | grep -q 'phase_status.prd.*completed'; then
         log_pass "Valid PRD marks Phase 1 as completed"
     else
         log_fail "Valid PRD should mark Phase 1 as completed"
@@ -2997,10 +2997,10 @@ test_phase2_prompt_fallback() {
 
     # Test 6: Inline fallback contains essential instructions
     log_test "Testing inline fallback has essential instructions..."
-    if grep -A150 'run_phase_2_implement()' "$script" | grep -q 'state/prd.json'; then
-        log_pass "Inline fallback references state/prd.json"
+    if grep -A150 'run_phase_2_implement()' "$script" | grep -q 'ralph-simple/prd.json'; then
+        log_pass "Inline fallback references ralph-simple/prd.json"
     else
-        log_fail "Inline fallback should reference state/prd.json"
+        log_fail "Inline fallback should reference ralph-simple/prd.json"
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
@@ -3050,7 +3050,7 @@ test_phase2_prompt_fallback() {
     local missing_elements=""
 
     # Check for essential instructions in inline fallback
-    if ! echo "$inline_fallback" | grep -q 'state/prd.json'; then
+    if ! echo "$inline_fallback" | grep -q 'ralph-simple/prd.json'; then
         missing_elements="${missing_elements}prd.json reference, "
     fi
     if ! echo "$inline_fallback" | grep -q 'passes: false'; then
