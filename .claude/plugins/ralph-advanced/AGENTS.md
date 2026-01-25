@@ -17,29 +17,31 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
                     │ (unlimited Q&A) │
                     └────────┬────────┘
                              │
-              ┌──────────────▼──────────────┐
-              │                              │
-              │  ┌─────────────────────┐     │
-              │  │  Phase 2: Implement │◄────┘ (remediation loop)
-              │  │  (Ralph Simple)     │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-              │  │  Phase 3: Simplify  │ (optional)
-              │  │  (code-simplifier)  │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-    ◄─────────┤  │  Phase 4: Review    │
-    if issues │  │  (4-agent parallel) │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-    ◄─────────┤  │  Phase 5: QA        │ (optional)
-    if issues │  │  (browser/API test) │
-              │  └──────────┬──────────┘
-              │             │
-              └─────────────┘
+                    ┌────────▼────────┐
+                    │  Phase 2: Impl  │
+                    │  (Ralph Simple) │
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 3: Simpl │ (optional)
+                    │ (code-simplifier)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 4: QA    │ (optional)
+                    │(browser/API test)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 5: Review│
+                    │(4-agent parallel)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │ Phase 6: Confirm│
+                    │(user decisions) │
+                    └────────┬────────┘
+                             │
                     ┌────────▼────────┐
                     │    Complete     │
                     │  (PR ready)     │
@@ -71,7 +73,16 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Reverts if tests fail after simplification
   - Skipped via `--skip-simplify` flag
 
-### Phase 4: Code Review Agent
+### Phase 4: QA Agent (Optional)
+- **Skill**: `/dev-browser` (for UI features)
+- **Purpose**: Verify feature works as expected
+- **Key Behaviors**:
+  - Assesses feature type (UI, API, Backend, Infrastructure, Documentation)
+  - Runs appropriate verification (browser, curl, pytest, manual)
+  - Skips gracefully if feature is not QA-able
+  - Saves findings to `state/qa-findings.json` for Phase 6
+
+### Phase 5: Code Review Agent
 - **Command**: `/code-review`
 - **Purpose**: 4-agent parallel code review
 - **Agents**:
@@ -83,16 +94,7 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Branch name sanitized: slashes (`/`) replaced with dashes (`-`)
   - Example: `ralph/my-feature` → `ralph-my-feature-review.md`
   - Auto-increments with `-{N}` suffix if file exists
-- **Key Behavior**: Generates remediation PRD for CRITICAL/HIGH findings
-
-### Phase 5: QA Agent (Optional)
-- **Skill**: `/dev-browser` (for UI features)
-- **Purpose**: Verify feature works as expected
-- **Key Behaviors**:
-  - Assesses feature type (UI, API, Backend, Infrastructure, Documentation)
-  - Runs appropriate verification (browser, curl, pytest, manual)
-  - Skips gracefully if feature is not QA-able
-  - Generates remediation PRD for failures
+- **Key Behavior**: Saves findings to `state/review-findings.json` for Phase 6
 
 ### Remediation Agent
 - **Prompt**: `prompts/remediation-prd.md`
@@ -102,7 +104,7 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
 ## State Machine
 
 ```
-PHASES = ["prd", "implement", "simplify", "review", "qa"]
+PHASES = ["prd", "implement", "simplify", "qa", "review", "confirm"]
 
 PHASE_STATUS:
   - pending    → not started
