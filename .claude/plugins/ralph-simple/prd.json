@@ -126,8 +126,8 @@
                 "Typecheck passes"
             ],
             "priority": 9,
-            "passes": false,
-            "notes": ""
+            "passes": true,
+            "notes": "Committed in 3899409. Aligned table and text to exclude MEDIUM (advisory only). Removed MEDIUM example and MEDIUM story from Complete PRD Example."
         },
         {
             "id": "US-010",
@@ -140,8 +140,8 @@
                 "Typecheck passes"
             ],
             "priority": 10,
-            "passes": false,
-            "notes": ""
+            "passes": true,
+            "notes": "Committed in 9222e5e. Added RALPH_SIMPLE_PATH env var with default fallback. Documented in AGENTS.md."
         }
     ]
 }
