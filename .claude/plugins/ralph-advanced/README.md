@@ -80,14 +80,17 @@ Add a dark mode toggle to the application settings.
 
 ## CLI Options
 
-| Option               | Default | Description                                                            |
-| -------------------- | ------- | ---------------------------------------------------------------------- |
-| `--max-iterations N` | 50      | Maximum iterations per implementation phase                            |
-| `--skip-simplify`    | false   | Skip Phase 3 (Code Simplifier)                                         |
-| `--skip-qa`          | false   | Skip Phase 4 (QA Assessment)                                           |
-| `--skip-permissions` | false   | ⚠️ **DANGEROUS**: Bypass all permission checks (requires confirmation) |
-| `--resume`           | false   | Resume from last saved state                                           |
-| `-h, --help`         | -       | Show help message                                                      |
+| Option                    | Default | Description                                                            |
+| ------------------------- | ------- | ---------------------------------------------------------------------- |
+| `--max-iterations N`      | 50      | Maximum iterations per implementation phase                            |
+| `--max-review-cycles N`   | 5       | Maximum review cycles in Phase 5 before stopping                       |
+| `--max-qa-cycles N`       | 3       | Maximum QA cycles in Phase 4 before stopping                           |
+| `--max-total-iterations N`| 20      | Maximum total workflow iterations across all phases                    |
+| `--skip-simplify`         | false   | Skip Phase 3 (Code Simplifier)                                         |
+| `--skip-qa`               | false   | Skip Phase 4 (QA Assessment)                                           |
+| `--skip-permissions`      | false   | ⚠️ **DANGEROUS**: Bypass all permission checks (requires confirmation) |
+| `--resume`                | false   | Resume from last saved state                                           |
+| `-h, --help`              | -       | Show help message                                                      |
 
 ### Examples
 
@@ -526,7 +529,7 @@ The test suite verifies:
 - **State management**: Initialization, updates, validation, corrupted state handling
 - **CLI flags**: All options work correctly (`--help`, `--skip-simplify`, `--skip-qa`, `--resume`)
 - **Phase prompts**: All prompt files exist and contain required content
-- **Resume functionality**: Resume from completed, running, failed, needs_remediation states
+- **Resume functionality**: Resume from completed, running, failed, completed_with_findings states
 - **Prerequisites**: git, python3 availability and state directory access
 - **Skip flags**: `--skip-simplify` and `--skip-qa` behavior
 - **Linear flow**: Phase execution, findings collection, user confirmation flow (Schema 2.0)
