@@ -180,6 +180,9 @@ STATUS=PASSED|FAILED|SKIPPED
 - `RALPH_QA_CYCLE` - Current QA cycle count (read-only, set by orchestrator)
 - `RALPH_MAX_QA_CYCLES` - Maximum QA cycles allowed (read-only, set by orchestrator)
 - `RALPH_TEST_TIMEOUT` - Test timeout in seconds (default: 60)
+- `RALPH_LOCK_TIMEOUT` - Timeout in seconds for acquiring state file lock (default: 5). Increase for slow/NFS filesystems.
+- `RALPH_ORPHAN_MAX_AGE_SECONDS` - Maximum age in seconds before orphaned lock files are cleaned up (default: 86400 = 24 hours).
+- `CLAUDE_TIMEOUT` - Timeout in seconds for Claude CLI commands (default: 3600 = 1 hour). Increase for complex features.
 - `TMPDIR` - Respected for temp directory parent location (defaults to /tmp)
 
 ### Secure Temp Files
