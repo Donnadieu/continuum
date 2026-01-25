@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { motion } from "framer-motion";
-import { Sparkles, Check, X } from "lucide-react";
+import { Check, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 
 export interface ChatMessageProps {
@@ -21,25 +21,37 @@ export function ChatMessage({
   onEvidenceClick,
   isStreaming = false,
   suggestedPrompts,
-  onPromptRespond
+  onPromptRespond,
 }: ChatMessageProps) {
   // Track which prompts have been answered/dismissed
-  const [answeredPrompts, setAnsweredPrompts] = useState<Set<string>>(new Set());
+  const [answeredPrompts, setAnsweredPrompts] = useState<Set<string>>(
+    new Set(),
+  );
   const [respondingPrompt, setRespondingPrompt] = useState<string | null>(null);
-  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(null);
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
+    null,
+  );
 
-  const handlePromptAnswer = async (prompt: SuggestedPrompt, answer: string) => {
+  const handlePromptAnswer = async (
+    prompt: SuggestedPrompt,
+    answer: string,
+  ) => {
     if (!onPromptRespond || respondingPrompt) return;
 
     const promptKey = prompt.entityId || prompt.question;
     setRespondingPrompt(promptKey);
     try {
       await onPromptRespond(prompt, answer);
-      setAnsweredPrompts(prev => new Set(prev).add(promptKey));
-      // Show confirmation message
-      const entityName = prompt.entityName;
-      setConfirmationMessage(`Got it! I'll remember that ${entityName || "they"} ${answer.toLowerCase() === "colleague" ? "is a colleague" : `is ${answer.toLowerCase().startsWith("a") ? "" : "a "}${answer.toLowerCase()}`}.`);
-      // Clear confirmation after 3 seconds
+      setAnsweredPrompts((prev) => new Set(prev).add(promptKey));
+
+      // Build confirmation message
+      const subject = prompt.entityName || "they";
+      const answerLower = answer.toLowerCase();
+      const article = answerLower.startsWith("a") ? "" : "a ";
+      setConfirmationMessage(
+        `Got it! I'll remember that ${subject} is ${article}${answerLower}.`,
+      );
+
       setTimeout(() => setConfirmationMessage(null), 3000);
     } catch (error) {
       console.error("Failed to respond to prompt:", error);
@@ -49,7 +61,7 @@ export function ChatMessage({
   };
 
   const handleDismissPrompt = (promptId: string) => {
-    setAnsweredPrompts(prev => new Set(prev).add(promptId));
+    setAnsweredPrompts((prev) => new Set(prev).add(promptId));
   };
   // Function to render text with citation links like [1]
   const renderContent = () => {
@@ -108,16 +120,18 @@ export function ChatMessage({
       animate={{ opacity: 1, y: 0 }}
       className={cn(
         "flex gap-4 group",
-        role === "user" ? "flex-row-reverse" : "flex-row"
+        role === "user" ? "flex-row-reverse" : "flex-row",
       )}
     >
       {/* Avatar */}
-      <div className={cn(
-        "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border",
-        role === "assistant"
-          ? "bg-primary/10 border-primary/20 text-primary"
-          : "bg-secondary border-secondary-foreground/10 text-secondary-foreground"
-      )}>
+      <div
+        className={cn(
+          "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border",
+          role === "assistant"
+            ? "bg-primary/10 border-primary/20 text-primary"
+            : "bg-secondary border-secondary-foreground/10 text-secondary-foreground",
+        )}
+      >
         {role === "assistant" ? (
           <Sparkles className={cn("w-4 h-4", isStreaming && "animate-pulse")} />
         ) : (
@@ -126,21 +140,34 @@ export function ChatMessage({
       </div>
 
       {/* Message Content */}
-      <div className={cn(
-        "flex-1 max-w-[80%]",
-        role === "user" ? "text-right" : "text-left"
-      )}>
-        <div className={cn(
-          "inline-block rounded-2xl p-4 text-sm leading-relaxed shadow-sm",
-          role === "user"
-            ? "bg-primary text-primary-foreground"
-            : "bg-card border border-border"
-        )}>
+      <div
+        className={cn(
+          "flex-1 max-w-[80%]",
+          role === "user" ? "text-right" : "text-left",
+        )}
+      >
+        <div
+          className={cn(
+            "inline-block rounded-2xl p-4 text-sm leading-relaxed shadow-sm",
+            role === "user"
+              ? "bg-primary text-primary-foreground"
+              : "bg-card border border-border",
+          )}
+        >
           {isStreaming ? (
             <div className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-              <span className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-              <span className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+              <span
+                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                style={{ animationDelay: "0ms" }}
+              />
+              <span
+                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                style={{ animationDelay: "150ms" }}
+              />
+              <span
+                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                style={{ animationDelay: "300ms" }}
+              />
             </div>
           ) : (
             renderContent()
@@ -169,71 +196,79 @@ export function ChatMessage({
         )}
 
         {/* Inline Prompts for Progressive Capture */}
-        {role === "assistant" && !isStreaming && suggestedPrompts && suggestedPrompts.length > 0 && (
-          <div className="mt-3 space-y-2">
-            {/* Confirmation message */}
-            {confirmationMessage && (
-              <motion.div
-                initial={{ opacity: 0, y: -5 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="flex items-center gap-2 text-xs text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-2 rounded-lg"
-              >
-                <Check className="w-3 h-3" />
-                {confirmationMessage}
-              </motion.div>
-            )}
+        {role === "assistant" &&
+          !isStreaming &&
+          suggestedPrompts &&
+          suggestedPrompts.length > 0 && (
+            <div className="mt-3 space-y-2">
+              {/* Confirmation message */}
+              {confirmationMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: -5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="flex items-center gap-2 text-xs text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-2 rounded-lg"
+                >
+                  <Check className="w-3 h-3" />
+                  {confirmationMessage}
+                </motion.div>
+              )}
 
-            {/* Render prompts that haven't been answered */}
-            {suggestedPrompts
-              .filter(prompt => !answeredPrompts.has(prompt.entityId || prompt.question))
-              .map((prompt) => {
-                const promptKey = prompt.entityId || prompt.question;
-                const isResponding = respondingPrompt === promptKey;
+              {/* Render prompts that haven't been answered */}
+              {suggestedPrompts
+                .filter(
+                  (prompt) =>
+                    !answeredPrompts.has(prompt.entityId || prompt.question),
+                )
+                .map((prompt) => {
+                  const promptKey = prompt.entityId || prompt.question;
+                  const isResponding = respondingPrompt === promptKey;
 
-                return (
-                  <motion.div
-                    key={promptKey}
-                    initial={{ opacity: 0, y: 5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="bg-secondary/30 border border-border/50 rounded-lg p-3"
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <p className="text-xs text-muted-foreground leading-relaxed">
-                        {prompt.question}
-                      </p>
-                      <button
-                        onClick={() => handleDismissPrompt(promptKey)}
-                        className="text-muted-foreground/50 hover:text-muted-foreground p-0.5 rounded transition-colors"
-                        title="Dismiss"
-                        aria-label="Dismiss prompt"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {prompt.options.map((option) => (
+                  return (
+                    <motion.div
+                      key={promptKey}
+                      initial={{ opacity: 0, y: 5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="bg-secondary/30 border border-border/50 rounded-lg p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          {prompt.question}
+                        </p>
                         <button
-                          key={option.value}
-                          onClick={() => handlePromptAnswer(prompt, option.value)}
-                          disabled={isResponding}
-                          className={cn(
-                            "text-xs px-2.5 py-1 rounded-full border transition-colors",
-                            isResponding
-                              ? "opacity-50 cursor-not-allowed"
-                              : "bg-background hover:bg-primary/10 hover:border-primary/30 hover:text-primary border-border"
-                          )}
+                          onClick={() => handleDismissPrompt(promptKey)}
+                          className="text-muted-foreground/50 hover:text-muted-foreground p-0.5 rounded transition-colors"
+                          title="Dismiss"
+                          aria-label="Dismiss prompt"
                         >
-                          {option.label}
+                          <X className="w-3 h-3" />
                         </button>
-                      ))}
-                    </div>
-                  </motion.div>
-                );
-              })}
-          </div>
-        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {prompt.options.map((option) => (
+                          <button
+                            key={option.value}
+                            onClick={() =>
+                              handlePromptAnswer(prompt, option.value)
+                            }
+                            disabled={isResponding}
+                            className={cn(
+                              "text-xs px-2.5 py-1 rounded-full border transition-colors",
+                              isResponding
+                                ? "opacity-50 cursor-not-allowed"
+                                : "bg-background hover:bg-primary/10 hover:border-primary/30 hover:text-primary border-border",
+                            )}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    </motion.div>
+                  );
+                })}
+            </div>
+          )}
       </div>
     </motion.div>
   );

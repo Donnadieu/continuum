@@ -169,6 +169,37 @@ class RetrievalOrchestrator:
             self._response_generator = ResponseGenerator(self.llm)
         return self._response_generator
 
+    async def _ensure_graph_connected(self, context: str) -> QueryResult | None:
+        """Ensure graph is connected, returning error result if not.
+
+        Args:
+            context: Description of what was being looked up (for error message)
+
+        Returns:
+            None if graph is connected, QueryResult with error if not
+        """
+        if self.graph is None or not self.graph.is_connected:
+            try:
+                if self.graph:
+                    await self.graph.connect()
+            except Exception as e:
+                logger.warning("failed_to_connect_to_neo4j", error=str(e))
+                return QueryResult(
+                    answer=f"Unable to look up {context}.",
+                    citations=[],
+                    entities_mentioned=[],
+                    confidence=0.0,
+                )
+
+        if self.graph is None or not self.graph.is_connected:
+            return QueryResult(
+                answer="Graph service not available.",
+                citations=[],
+                entities_mentioned=[],
+                confidence=0.0,
+            )
+        return None
+
     async def query(
         self,
         user_id: Union[str, UUID],
@@ -225,27 +256,9 @@ class RetrievalOrchestrator:
         """
         user_id_str = str(user_id)
 
-        # Ensure graph is connected
-        if self.graph is None or not self.graph.is_connected:
-            try:
-                if self.graph:
-                    await self.graph.connect()
-            except Exception as e:
-                logger.warning("failed_to_connect_to_neo4j", error=str(e))
-                return QueryResult(
-                    answer=f"Unable to look up information about {person_name}.",
-                    citations=[],
-                    entities_mentioned=[],
-                    confidence=0.0,
-                )
-
-        if self.graph is None or not self.graph.is_connected:
-            return QueryResult(
-                answer="Graph service not available.",
-                citations=[],
-                entities_mentioned=[],
-                confidence=0.0,
-            )
+        error_result = await self._ensure_graph_connected(f"information about {person_name}")
+        if error_result:
+            return error_result
 
         evidence: List[Dict[str, Any]] = []
 
@@ -298,27 +311,9 @@ class RetrievalOrchestrator:
         """
         user_id_str = str(user_id)
 
-        # Ensure graph is connected
-        if self.graph is None or not self.graph.is_connected:
-            try:
-                if self.graph:
-                    await self.graph.connect()
-            except Exception as e:
-                logger.warning("failed_to_connect_to_neo4j", error=str(e))
-                return QueryResult(
-                    answer=f"Unable to look up relationship information for {person_name}.",
-                    citations=[],
-                    entities_mentioned=[],
-                    confidence=0.0,
-                )
-
-        if self.graph is None or not self.graph.is_connected:
-            return QueryResult(
-                answer="Graph service not available.",
-                citations=[],
-                entities_mentioned=[],
-                confidence=0.0,
-            )
+        error_result = await self._ensure_graph_connected(f"relationship information for {person_name}")
+        if error_result:
+            return error_result
 
         evidence: List[Dict[str, Any]] = []
 

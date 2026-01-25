@@ -104,11 +104,9 @@ async def send_message(
                 detail="Conversation not found",
             )
     else:
-        # Create new conversation
-        title = chat_request.message[:100] if len(chat_request.message) > 100 else chat_request.message
         conversation = await conversation_repo.create_conversation(
             user_id=current_user.id,
-            title=title,
+            title=chat_request.message[:100],
         )
 
     # Store user message
@@ -184,14 +182,11 @@ async def send_message(
                 )
 
         # Store assistant response
-        evidence_ids = [e.id for e in evidence_items]
-        entity_ids = [e.id for e in entities_mentioned]
-
         await message_repo.create_assistant_message(
             conversation_id=conversation.id,
             content=result.answer,
-            evidence_ids=evidence_ids if evidence_ids else None,
-            entity_ids=entity_ids if entity_ids else None,
+            evidence_ids=[e.id for e in evidence_items] or None,
+            entity_ids=[e.id for e in entities_mentioned] or None,
         )
 
         # Update conversation timestamp
@@ -200,30 +195,15 @@ async def send_message(
         await db.commit()
 
         # Generate inline prompts for low-confidence entities
-        # Convert entities to dict format for prompt generation
-        entity_dicts = [
-            {
-                "name": e.name,
-                "type": e.entity_type,
-                "confidence": e.relevance_score,
-                "id": str(e.id),
-            }
-            for e in entities_mentioned
-        ]
-
-        # Convert evidence to dict format
-        evidence_dicts = [
-            {
-                "type": e.source_type,
-                "name": "",  # Evidence items don't have names directly
-                "confidence": e.confidence,
-            }
-            for e in evidence_items
-        ]
-
         suggested_prompts = generate_inline_prompts(
-            entities=entity_dicts,
-            evidence=evidence_dicts,
+            entities=[
+                {"name": e.name, "type": e.entity_type, "confidence": e.relevance_score, "id": str(e.id)}
+                for e in entities_mentioned
+            ],
+            evidence=[
+                {"type": e.source_type, "name": "", "confidence": e.confidence}
+                for e in evidence_items
+            ],
         )
 
         return ChatResponse(
@@ -282,15 +262,15 @@ async def stream_message(
     )
     await db.commit()
 
-    # Capture the conversation_id for use in the generator
+    # Capture values for use in the generator (closures)
     conversation_id = conversation.id
-
-    # Capture user info for use in the generator
-    user_display_name = current_user.display_name
-    user_email = current_user.email
-    user_profession = current_user.profession
-    user_location = current_user.location
-    user_about = current_user.about
+    user_info = {
+        "display_name": current_user.display_name,
+        "email": current_user.email,
+        "profession": current_user.profession,
+        "location": current_user.location,
+        "about": current_user.about,
+    }
 
     async def generate() -> AsyncGenerator[str, None]:
         graph = await get_neo4j_service()
@@ -301,13 +281,7 @@ async def stream_message(
 
             # Check for self-referential queries first ("who am I?", etc.)
             if is_self_referential_query(chat_request.message):
-                result = await orchestrator.who_am_i(
-                    display_name=user_display_name,
-                    email=user_email,
-                    profession=user_profession,
-                    location=user_location,
-                    about=user_about,
-                )
+                result = await orchestrator.who_am_i(**user_info)
                 # Stream the response
                 for token in result.answer:
                     chunk = StreamChunk(token=token, done=False)
@@ -369,11 +343,7 @@ Response:"""
                 yield json.dumps(chunk.model_dump()) + "\n"
 
             # Calculate confidence
-            avg_confidence = (
-                sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
-                if evidence
-                else 0
-            )
+            avg_confidence = sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
 
             # Build entities from evidence
             entities = [
@@ -447,10 +417,8 @@ async def list_conversations(
         page_size=page_size,
     )
 
-    # Build response
-    items = []
-    for conv in conversations:
-        items.append(
+    return ConversationListResponse(
+        items=[
             ConversationResponse(
                 id=conv.id,
                 title=conv.title,
@@ -458,10 +426,8 @@ async def list_conversations(
                 created_at=conv.created_at,
                 updated_at=conv.updated_at,
             )
-        )
-
-    return ConversationListResponse(
-        items=items,
+            for conv in conversations
+        ],
         pagination=PaginationMetadata.from_pagination(total=total, page=page, page_size=page_size),
     )
 
@@ -486,10 +452,10 @@ async def get_conversation(
             detail="Conversation not found",
         )
 
-    # Build message responses
-    messages = []
-    for msg in conversation.messages:
-        messages.append(
+    return ConversationResponse(
+        id=conversation.id,
+        title=conversation.title,
+        messages=[
             MessageResponse(
                 id=msg.id,
                 role=msg.role,
@@ -498,12 +464,8 @@ async def get_conversation(
                 entity_ids=msg.entity_ids or [],
                 created_at=msg.created_at,
             )
-        )
-
-    return ConversationResponse(
-        id=conversation.id,
-        title=conversation.title,
-        messages=messages,
+            for msg in conversation.messages
+        ],
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )

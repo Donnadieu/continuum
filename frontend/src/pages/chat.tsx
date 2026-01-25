@@ -96,17 +96,15 @@ export default function ChatPage() {
         return;
       }
 
-      // Handle other errors
-      const errorMessage = err instanceof Error ? err.message : "Failed to send message";
-      setError(errorMessage);
+      setError(err instanceof Error ? err.message : "Failed to send message");
 
       // Remove the empty assistant message on error
       setMessages(prev => {
-        const updated = [...prev];
-        if (updated.length > 0 && updated[updated.length - 1].role === "assistant" && !updated[updated.length - 1].content) {
-          updated.pop();
+        const lastMsg = prev[prev.length - 1];
+        if (lastMsg?.role === "assistant" && !lastMsg.content) {
+          return prev.slice(0, -1);
         }
-        return updated;
+        return prev;
       });
 
       console.error("Chat error:", err);

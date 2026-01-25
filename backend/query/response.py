@@ -77,11 +77,7 @@ class UserContext:
 
     def get_name(self) -> str:
         """Get the user's name for addressing them, with fallback to email prefix."""
-        if self.display_name:
-            return self.display_name
-        if self.email:
-            return self.email.split("@")[0]
-        return "there"
+        return self.display_name or (self.email.split("@")[0] if self.email else "there")
 
     def get_first_name(self) -> str:
         """Get the user's first name for casual addressing."""
@@ -508,6 +504,35 @@ class ResponseGenerator:
 
         return "\n\n".join(formatted_parts)
 
+    def _extract_excerpt(self, item: Dict[str, Any], source_type: str) -> str:
+        """Extract a display excerpt from an evidence item."""
+        if source_type in ("entity", "person"):
+            evidence_content = item.get("evidence_content", [])
+            if evidence_content:
+                first_evidence = evidence_content[0]
+                text = first_evidence.get("text", "")
+                if text:
+                    text_preview = text.replace("\n", " ").strip()[:300]
+                    if len(text) > 300:
+                        text_preview += "..."
+                    source = first_evidence.get("source", "")
+                    return f"{source}: {text_preview}" if source else text_preview
+            return f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
+
+        if source_type == "relationship":
+            return f"{item.get('from_name', '?')} --[{item.get('relationship_type', 'RELATES_TO')}]--> {item.get('to_name', '?')}"
+
+        if source_type == "episode":
+            return item.get("summary", "Event")
+
+        if source_type == "claim":
+            return item.get("claim_text", "Claim")
+
+        if source_type == "semantic_match":
+            return f"Similar: {item.get('name', 'Match')}"
+
+        return str(item.get("data", item))[:200]
+
     def _build_citations(
         self,
         evidence: List[Dict[str, Any]],
@@ -528,37 +553,7 @@ class ResponseGenerator:
             confidence = item.get("confidence", 0.5)
 
             # Build excerpt based on source type, prioritizing actual evidence content
-            excerpt = ""
-
-            if source_type in ("entity", "person"):
-                # Try to use actual evidence content first (email text, calendar details, etc.)
-                evidence_content = item.get("evidence_content", [])
-                if evidence_content:
-                    # Use the first evidence item's text as the excerpt
-                    first_evidence = evidence_content[0] if evidence_content else {}
-                    text = first_evidence.get("text", "")
-                    source = first_evidence.get("source", "")
-                    if text:
-                        # Truncate long text and clean up
-                        text_preview = text.replace("\n", " ").strip()[:300]
-                        if len(text) > 300:
-                            text_preview += "..."
-                        excerpt = f"{source}: {text_preview}" if source else text_preview
-                    else:
-                        excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
-                else:
-                    # Fall back to generic description only when no evidence_content exists
-                    excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
-            elif source_type == "relationship":
-                excerpt = f"{item.get('from_name', '?')} --[{item.get('relationship_type', 'RELATES_TO')}]--> {item.get('to_name', '?')}"
-            elif source_type == "episode":
-                excerpt = item.get("summary", "Event")
-            elif source_type == "claim":
-                excerpt = item.get("claim_text", "Claim")
-            elif source_type == "semantic_match":
-                excerpt = f"Similar: {item.get('name', 'Match')}"
-            else:
-                excerpt = str(item.get("data", item))[:200]
+            excerpt = self._extract_excerpt(item, source_type)
 
             citations.append(Citation(
                 source_type=source_type,

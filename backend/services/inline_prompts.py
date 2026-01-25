@@ -55,22 +55,20 @@ def generate_inline_prompts(
         if len(suggested_prompts) >= max_prompts:
             break
 
-        # Extract entity info (handle both dict formats)
         entity_name = entity.get("name") or entity.get("canonical_name", "")
         entity_type = entity.get("type") or entity.get("entity_type", "unknown")
         confidence = entity.get("confidence", entity.get("relevance_score", 1.0))
 
-        # Only generate prompts for low-confidence person entities
-        if not entity_name or entity_name.lower() in seen_names:
+        # Skip if: no name, already seen, wrong type, or confidence too high
+        if (
+            not entity_name
+            or entity_name.lower() in seen_names
+            or entity_type not in ("person", "unknown")
+            or confidence is None
+            or confidence >= INLINE_PROMPT_CONFIDENCE_THRESHOLD
+        ):
             continue
 
-        if entity_type not in ("person", "unknown"):
-            continue
-
-        if confidence is None or confidence >= INLINE_PROMPT_CONFIDENCE_THRESHOLD:
-            continue
-
-        # Generate relationship prompt for this person
         prompt = _create_relationship_prompt(entity_name, entity.get("id"))
         if prompt:
             suggested_prompts.append(prompt)
@@ -82,20 +80,20 @@ def generate_inline_prompts(
             break
 
         item_type = item.get("type", "")
-        if item_type not in ("person", "entity"):
-            continue
-
         entity_name = item.get("name") or item.get("canonical_name", "")
         confidence = item.get("confidence", 1.0)
-        entity_id = item.get("id")
 
-        if not entity_name or entity_name.lower() in seen_names:
+        # Skip if: wrong type, no name, already seen, or confidence too high
+        if (
+            item_type not in ("person", "entity")
+            or not entity_name
+            or entity_name.lower() in seen_names
+            or confidence is None
+            or confidence >= INLINE_PROMPT_CONFIDENCE_THRESHOLD
+        ):
             continue
 
-        if confidence is None or confidence >= INLINE_PROMPT_CONFIDENCE_THRESHOLD:
-            continue
-
-        prompt = _create_relationship_prompt(entity_name, entity_id)
+        prompt = _create_relationship_prompt(entity_name, item.get("id"))
         if prompt:
             suggested_prompts.append(prompt)
             seen_names.add(entity_name.lower())
