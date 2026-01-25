@@ -663,11 +663,13 @@ describe("PromptQueue", () => {
       ];
       mockPromptsApi.list.mockResolvedValue(createPromptListResponse(prompts));
       mockPromptsApi.getStats.mockResolvedValue(createStats());
-      // Make respond take time
-      const response = createApplyAnswerResponse(prompts[0]);
-      mockPromptsApi.respond.mockReturnValue(
-        new Promise((resolve) => setTimeout(() => resolve(response), 100))
-      );
+
+      // Create a deferred promise that we control
+      let resolveRespond: (value: ReturnType<typeof createApplyAnswerResponse>) => void;
+      const respondPromise = new Promise<ReturnType<typeof createApplyAnswerResponse>>((resolve) => {
+        resolveRespond = resolve;
+      });
+      mockPromptsApi.respond.mockReturnValue(respondPromise);
 
       renderWithClient(<PromptQueue />);
 
@@ -687,6 +689,9 @@ describe("PromptQueue", () => {
           expect(btn).toBeDisabled();
         });
       });
+
+      // Clean up: resolve the promise so the test can complete
+      resolveRespond!(createApplyAnswerResponse(prompts[0]));
     });
   });
 });

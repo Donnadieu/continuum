@@ -1371,7 +1371,7 @@ $(cat "$findings_file")
 2. Understand why each test is failing (root cause analysis in findings)
 3. Fix the tests to match the current implementation
 4. Run tests to verify fixes work
-5. Commit the fixes with message: 'fix: Repair failing tests from QA cycle'
+5. **MUST COMMIT**: Use \`/commit\` to commit the fixes (message: 'fix: Repair failing tests from QA cycle')
 
 ## Important
 
@@ -1379,8 +1379,9 @@ $(cat "$findings_file")
 - Tests may need updated mocks, assertions, or test data
 - Run the full test suite after fixes to ensure no regressions
 - Do NOT skip or delete tests - fix them properly
+- **YOU MUST RUN /commit BEFORE outputting the result block**
 
-When done, output:
+When done (AFTER committing), output:
 \`\`\`
 ---QA_FIX_RESULT_START---
 FIX_STATUS=COMPLETED
