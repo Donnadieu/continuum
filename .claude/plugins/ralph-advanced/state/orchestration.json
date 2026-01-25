@@ -24,7 +24,7 @@
     "qa_findings_file": null,
     "review_findings_file": null,
     "started_at": "2026-01-25T19:33:29Z",
-    "updated_at": "2026-01-25T21:30:00Z",
+    "updated_at": "2026-01-25T22:12:57Z",
     "completed_at": null,
-    "error": null
+    "error": "Script terminated unexpectedly"
 }
