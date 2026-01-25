@@ -40,12 +40,10 @@ Skip this step if `COMMIT_AUTO_MODE=true`.
 - [ ] If confirmed: stage files with `git add` and commit using HEREDOC format
 - [ ] Run `git status` to verify success
 
-### Step 5: Push (Automated Mode on ralph/* Branches)
+### Step 5: Push (Automated Mode)
 
 If `COMMIT_AUTO_MODE=true`:
-- [ ] Check current branch name
-- [ ] If branch starts with `ralph/`, push to origin: `git push -u origin <branch>`
-- [ ] If not on a ralph/* branch, skip push
+- [ ] Push to origin: `git push -u origin <branch>`
 
 ## Commit Message Style
 
@@ -131,7 +129,7 @@ EOF
 
 - Only commit staged/modified files, never create empty commits
 - If pre-commit hooks modify files, amend the commit to include them
-- Do NOT push unless explicitly requested (or in automated mode on ralph/* branches)
+- Do NOT push unless explicitly requested (or in automated mode)
 - Never include any co-author trailers, AI attribution, or references to Claude
   Code in commit messages unless explicitly asked to do so
 - Write commit messages as if they were written entirely by the human developer
@@ -143,7 +141,7 @@ When `COMMIT_AUTO_MODE=true` is set (typically by orchestrators like ralph-advan
 
 1. **No confirmation prompt** - commits automatically
 2. **No co-author line** - no "Co-Authored-By: Claude" or similar
-3. **Auto-push on ralph/* branches** - pushes to origin if branch name matches
+3. **Auto-push** - pushes to origin after committing
 4. **Concise messages** - skips the two-pass refinement
 
 Example in automated mode:
@@ -158,5 +156,5 @@ credentials before allowing access to protected resources. The
 endpoint returns a 401 status for invalid tokens.
 EOF
 )"
-git push -u origin ralph/feature-name
+git push -u origin feature-name
 ```

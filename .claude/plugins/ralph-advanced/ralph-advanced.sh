@@ -1027,10 +1027,11 @@ run_phase_1_prd() {
     update_state "phase_status.prd" '"running"'
 
     # Check if PRD already exists (resume scenario)
-    # Note: prd.json is in state/ relative to working directory, not STATE_DIR
-    if [[ -f "state/prd.json" ]]; then
-        if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
-            log_info "PRD already exists at state/prd.json"
+    # Note: prd.json is in ralph-simple directory relative to SCRIPT_DIR
+    local prd_path="$SCRIPT_DIR/ralph-simple/prd.json"
+    if [[ -f "$prd_path" ]]; then
+        if python3 -c "import json; json.load(open('$prd_path'))" 2>/dev/null; then
+            log_info "PRD already exists at $prd_path"
             update_state "phase_status.prd" '"completed"'
             return 0
         fi
@@ -1078,8 +1079,8 @@ Input file: $input_file"
         fi
 
         # Check if PRD was created
-        if [[ -f "state/prd.json" ]]; then
-            if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+        if [[ -f "$prd_path" ]]; then
+            if python3 -c "import json; json.load(open('$prd_path'))" 2>/dev/null; then
                 update_state "phase_status.prd" '"completed"'
                 log_success "Phase 1 (PRD) completed."
                 echo ""
@@ -1087,7 +1088,7 @@ Input file: $input_file"
                 echo "PRD Created Successfully"
                 echo "========================================"
                 # Show PRD summary
-                python3 - "state/prd.json" << 'PYEOF'
+                python3 - "$prd_path" << 'PYEOF'
 import json
 import sys
 try:
@@ -1121,8 +1122,8 @@ PYEOF
 
         # If user just presses Enter, check PRD one more time and exit or continue
         if [[ -z "$user_answer" ]]; then
-            if [[ -f "state/prd.json" ]]; then
-                if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+            if [[ -f "$prd_path" ]]; then
+                if python3 -c "import json; json.load(open('$prd_path'))" 2>/dev/null; then
                     update_state "phase_status.prd" '"completed"'
                     log_success "Phase 1 (PRD) completed."
                     return 0
@@ -1140,8 +1141,8 @@ PYEOF
     done
 
     # Final check after max rounds
-    if [[ -f "state/prd.json" ]]; then
-        if python3 -c "import json; json.load(open('state/prd.json'))" 2>/dev/null; then
+    if [[ -f "$prd_path" ]]; then
+        if python3 -c "import json; json.load(open('$prd_path'))" 2>/dev/null; then
             update_state "phase_status.prd" '"completed"'
             log_success "Phase 1 (PRD) completed."
             return 0
@@ -1224,7 +1225,7 @@ You are executing Phase 2 of the Ralph Advanced workflow.
 
 ## Your Task
 
-1. Read the PRD at \`state/prd.json\`
+1. Read the PRD at \`.claude/plugins/ralph-advanced/ralph-simple/prd.json\`
 2. Read progress at \`state/progress.txt\` (check Codebase Patterns first)
 3. Verify you're on the correct branch from PRD \`branchName\`
 4. Find the highest priority user story where \`passes: false\`

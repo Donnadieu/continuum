@@ -16,8 +16,8 @@ This session runs in hidden mode (`--print`). The user cannot see your output di
 
 1. Read the input file/description provided at the end of this prompt
 2. Ask clarifying questions until requirements are fully understood
-3. Create the feature branch: `ralph/{feature-slug}`
-4. Generate and save `state/prd.json` in Ralph Simple format
+3. Create the feature branch: `{feature-slug}`
+4. Generate and save `.claude/plugins/ralph-advanced/ralph-simple/prd.json` in Ralph Simple format
 
 ---
 
@@ -66,14 +66,14 @@ git checkout main
 git pull origin main
 
 # Check if branch already exists
-if git show-ref --verify --quiet "refs/heads/ralph/{feature-slug}"; then
+if git show-ref --verify --quiet "refs/heads/{feature-slug}"; then
   echo "Branch already exists, switching to it"
-  git checkout ralph/{feature-slug}
+  git checkout {feature-slug}
 else
-  git checkout -b ralph/{feature-slug}
+  git checkout -b {feature-slug}
 fi
 
-git push -u origin ralph/{feature-slug}
+git push -u origin {feature-slug}
 ```
 
 Use kebab-case for the feature slug. Keep it short but descriptive.
@@ -82,12 +82,12 @@ Use kebab-case for the feature slug. Keep it short but descriptive.
 
 ### Step 4: Generate PRD
 
-Create `state/prd.json` with this structure:
+Create `.claude/plugins/ralph-advanced/ralph-simple/prd.json` with this structure:
 
 ```json
 {
   "project": "{Feature Name}",
-  "branchName": "ralph/{feature-slug}",
+  "branchName": "{feature-slug}",
   "description": "{Brief description of the feature}",
   "userStories": [
     {
@@ -122,8 +122,8 @@ Create `state/prd.json` with this structure:
 
 ### Required Outputs
 
-1. **Branch created:** `ralph/{feature-slug}` pushed to origin
-2. **PRD saved:** `state/prd.json` in the format above
+1. **Branch created:** `{feature-slug}` pushed to origin
+2. **PRD saved:** `.claude/plugins/ralph-advanced/ralph-simple/prd.json` in the format above
 3. **Confirmation message:** List of user stories created with IDs and titles
 
 ### Success Criteria
@@ -131,7 +131,7 @@ Create `state/prd.json` with this structure:
 Phase 1 is complete when:
 - [ ] All clarifying questions have been asked and answered
 - [ ] Feature branch exists and is checked out
-- [ ] `state/prd.json` exists with valid JSON
+- [ ] `.claude/plugins/ralph-advanced/ralph-simple/prd.json` exists with valid JSON
 - [ ] At least one user story is defined
 - [ ] All stories have verifiable acceptance criteria
 - [ ] All stories include "Typecheck passes"
@@ -154,7 +154,7 @@ Phase 1 is complete when:
 After Phase 1 is complete, the orchestrator automatically transitions to **Phase 2: Implementation**.
 
 Phase 2 will:
-1. Read the PRD you created at `state/prd.json`
+1. Read the PRD you created at `.claude/plugins/ralph-advanced/ralph-simple/prd.json`
 2. Implement each user story in priority order
 3. Run quality checks after each story
 4. Update `passes: true` as stories are completed
