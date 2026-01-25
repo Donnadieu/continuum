@@ -104,6 +104,7 @@ async def send_message(
                 detail="Conversation not found",
             )
     else:
+        # Create new conversation
         conversation = await conversation_repo.create_conversation(
             user_id=current_user.id,
             title=chat_request.message[:100],
@@ -478,17 +479,20 @@ async def list_conversations(
         page_size=page_size,
     )
 
+    # Build response
+    items = [
+        ConversationResponse(
+            id=conv.id,
+            title=conv.title,
+            messages=[],  # Don't include messages in list view
+            created_at=conv.created_at,
+            updated_at=conv.updated_at,
+        )
+        for conv in conversations
+    ]
+
     return ConversationListResponse(
-        items=[
-            ConversationResponse(
-                id=conv.id,
-                title=conv.title,
-                messages=[],  # Don't include messages in list view
-                created_at=conv.created_at,
-                updated_at=conv.updated_at,
-            )
-            for conv in conversations
-        ],
+        items=items,
         pagination=PaginationMetadata.from_pagination(total=total, page=page, page_size=page_size),
     )
 
@@ -513,20 +517,23 @@ async def get_conversation(
             detail="Conversation not found",
         )
 
+    # Build message responses
+    messages = [
+        MessageResponse(
+            id=msg.id,
+            role=msg.role,
+            content=msg.content,
+            evidence_ids=msg.evidence_ids or [],
+            entity_ids=msg.entity_ids or [],
+            created_at=msg.created_at,
+        )
+        for msg in conversation.messages
+    ]
+
     return ConversationResponse(
         id=conversation.id,
         title=conversation.title,
-        messages=[
-            MessageResponse(
-                id=msg.id,
-                role=msg.role,
-                content=msg.content,
-                evidence_ids=msg.evidence_ids or [],
-                entity_ids=msg.entity_ids or [],
-                created_at=msg.created_at,
-            )
-            for msg in conversation.messages
-        ],
+        messages=messages,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )

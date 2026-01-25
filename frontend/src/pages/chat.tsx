@@ -61,14 +61,13 @@ export default function ChatPage() {
       )) {
         if (chunk.token) {
           fullResponse += chunk.token;
-          // Update the last message (assistant) with accumulated content
+          // Update the assistant message by ID (not assuming it's the last one)
           setMessages(prev => {
-            const updated = [...prev];
-            const lastIndex = updated.length - 1;
-            if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
-              updated[lastIndex] = { ...updated[lastIndex], content: fullResponse };
-            }
-            return updated;
+            return prev.map(msg =>
+              msg.id === assistantMsgId
+                ? { ...msg, content: fullResponse }
+                : msg
+            );
           });
         }
 
@@ -93,14 +92,13 @@ export default function ChatPage() {
               })),
             }));
 
-            // Update the final message with suggested prompts
+            // Update the assistant message with suggested prompts by ID
             setMessages(prev => {
-              const updated = [...prev];
-              const lastIndex = updated.length - 1;
-              if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
-                updated[lastIndex] = { ...updated[lastIndex], suggestedPrompts: prompts };
-              }
-              return updated;
+              return prev.map(msg =>
+                msg.id === assistantMsgId
+                  ? { ...msg, suggestedPrompts: prompts }
+                  : msg
+              );
             });
           }
         }

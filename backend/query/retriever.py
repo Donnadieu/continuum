@@ -38,7 +38,8 @@ __all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "UserContext", "i
 # ==============================================================================
 
 # Patterns that indicate the user is asking about themselves
-SELF_REFERENTIAL_PATTERNS = [
+# Pre-compiled at module load time for performance
+_SELF_REFERENTIAL_PATTERNS = [
     r"^\s*who\s+am\s+i\s*\??$",
     r"^\s*tell\s+me\s+about\s+myself\s*\??$",
     r"^\s*what\s+do\s+you\s+know\s+about\s+me\s*\??$",
@@ -50,6 +51,9 @@ SELF_REFERENTIAL_PATTERNS = [
     r"^\s*what\s+am\s+i\s+like\s*\??$",
     r"^\s*summarize\s+what\s+you\s+know\s+about\s+me\s*\??$",
 ]
+
+# Pre-compile patterns at module load time for better performance
+SELF_REFERENTIAL_COMPILED = [re.compile(p) for p in _SELF_REFERENTIAL_PATTERNS]
 
 
 def is_self_referential_query(query: str) -> bool:
@@ -67,9 +71,8 @@ def is_self_referential_query(query: str) -> bool:
         True if the query is self-referential, False otherwise
     """
     query_lower = query.lower().strip()
-    for pattern in SELF_REFERENTIAL_PATTERNS:
-        # Query already lowercased, no need for IGNORECASE
-        if re.match(pattern, query_lower):
+    for pattern in SELF_REFERENTIAL_COMPILED:
+        if pattern.match(query_lower):
             return True
     return False
 
@@ -389,7 +392,11 @@ class RetrievalOrchestrator:
             )
 
         # Build a personalized greeting response
-        greeting = f"Hey{(' ' + display_name.split()[0]) if display_name else ''}!" if display_name else "Hey!"
+        if display_name:
+            first_name = display_name.split()[0]
+            greeting = f"Hey {first_name}!"
+        else:
+            greeting = "Hey!"
         profile_text = " ".join(profile_parts)
 
         response = f"{greeting} Here's what I know about you:\n\n{profile_text}"

@@ -237,8 +237,12 @@ export async function* streamChatResponse(
       if (done) {
         // Process any remaining data in buffer
         if (buffer.trim()) {
-          const chunk = JSON.parse(buffer) as StreamChunk;
-          yield chunk;
+          try {
+            const chunk = JSON.parse(buffer) as StreamChunk;
+            yield chunk;
+          } catch (parseError) {
+            console.warn("Failed to parse final stream chunk:", parseError);
+          }
         }
         break;
       }
@@ -251,8 +255,13 @@ export async function* streamChatResponse(
 
       for (const line of lines) {
         if (line.trim()) {
-          const chunk = JSON.parse(line) as StreamChunk;
-          yield chunk;
+          try {
+            const chunk = JSON.parse(line) as StreamChunk;
+            yield chunk;
+          } catch (parseError) {
+            console.warn("Failed to parse stream chunk:", parseError, line);
+            // Continue processing other lines instead of failing entirely
+          }
         }
       }
     }

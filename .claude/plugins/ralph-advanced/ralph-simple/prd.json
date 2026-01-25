@@ -60,7 +60,7 @@
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": false,
+      "passes": true,
       "notes": "Aliases stored as JSON array in user profile or derived dynamically"
     },
     {
@@ -76,7 +76,7 @@
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": false,
+      "passes": true,
       "notes": "Balance casual tone with helpfulness - like a knowledgeable friend"
     },
     {
@@ -91,7 +91,7 @@
         "Typecheck passes"
       ],
       "priority": 6,
-      "passes": false,
+      "passes": true,
       "notes": "Schema only - no logic yet"
     },
     {
@@ -106,7 +106,7 @@
         "Typecheck passes"
       ],
       "priority": 7,
-      "passes": false,
+      "passes": true,
       "notes": "Uses existing PromptGenerator from confidence service"
     },
     {
@@ -123,7 +123,7 @@
         "Verify in browser using dev-browser skill"
       ],
       "priority": 8,
-      "passes": false,
+      "passes": true,
       "notes": "Streaming-only approach, no fallback to non-streaming"
     },
     {
@@ -140,7 +140,7 @@
         "Verify in browser using dev-browser skill"
       ],
       "priority": 9,
-      "passes": false,
+      "passes": true,
       "notes": "Immediate update with inline confirmation per user preference"
     }
   ]

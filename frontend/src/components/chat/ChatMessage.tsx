@@ -43,15 +43,16 @@ export function ChatMessage({
     try {
       await onPromptRespond(prompt, answer);
       setAnsweredPrompts((prev) => new Set(prev).add(promptKey));
-
-      // Build confirmation message
+      // Show confirmation message
       const subject = prompt.entityName || "they";
       const answerLower = answer.toLowerCase();
-      const article = answerLower.startsWith("a") ? "" : "a ";
+      // Use proper article detection - "an" before vowel sounds
+      const needsAn = /^[aeiou]/i.test(answerLower);
+      const article = needsAn ? "an " : "a ";
       setConfirmationMessage(
         `Got it! I'll remember that ${subject} is ${article}${answerLower}.`,
       );
-
+      // Clear confirmation after 3 seconds
       setTimeout(() => setConfirmationMessage(null), 3000);
     } catch (error) {
       console.error("Failed to respond to prompt:", error);

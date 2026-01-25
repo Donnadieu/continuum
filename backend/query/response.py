@@ -7,6 +7,7 @@ Provides response generation functionality:
 """
 
 import json
+import re
 import structlog
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
@@ -158,10 +159,14 @@ class UserContext:
         if name_lower in aliases:
             return True
 
-        # Check if name contains an alias (for "John Doe <john@example.com>" patterns)
+        # Check if name contains an alias as a whole word (for "John Doe <john@example.com>" patterns)
+        # Use word boundaries to avoid false positives like "dan" matching "jordan"
         for alias in aliases:
-            if len(alias) > 2 and alias in name_lower:
-                return True
+            if len(alias) > 2:
+                # Use regex word boundary to match whole words only
+                pattern = r'\b' + re.escape(alias) + r'\b'
+                if re.search(pattern, name_lower):
+                    return True
 
         return False
 
