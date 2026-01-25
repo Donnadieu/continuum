@@ -30,7 +30,8 @@
       "Bash(uv run python:*)",
       "Bash(uv pip install:*)",
       "Bash(./.claude/plugins/ralph-advanced/tests/run-tests.sh:*)",
-      "Bash(./run-tests.sh:*)"
+      "Bash(./run-tests.sh:*)",
+      "Bash(./tests/run-tests.sh:*)"
     ]
   }
 }

@@ -4874,10 +4874,10 @@ test_prd_backup_restoration() {
     log_test "Testing remediation-prd.md documents copy to prd.json..."
     TESTS_RUN=$((TESTS_RUN + 1))
     local remediation_prompt="$PLUGIN_DIR/prompts/remediation-prd.md"
-    if [[ -f "$remediation_prompt" ]] && grep -q 'cp state/remediation-prd.json state/prd.json' "$remediation_prompt"; then
+    if [[ -f "$remediation_prompt" ]] && grep -q 'cp state/remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd.json' "$remediation_prompt"; then
         log_pass "remediation-prd.md documents copy to prd.json"
     else
-        log_fail "remediation-prd.md should document: cp state/remediation-prd.json state/prd.json"
+        log_fail "remediation-prd.md should document: cp state/remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd.json"
     fi
 
     # Test 12: README has backup location table

@@ -2,19 +2,12 @@
 
 You are an autonomous coding agent working on a software project.
 
-## Environment Variables
-
-The following environment variables may be set by the orchestrator:
-- `RALPH_PRD_FILE`: Path to the prd.json file (default: `.claude/plugins/ralph-simple/prd.json`)
-- `RALPH_CONTINUE_MODE`: "true" if continuing after code review, "false" otherwise
-- `RALPH_PROGRESS_FILE`: Path to the progress.txt file (default: `.claude/plugins/ralph-simple/progress.txt`)
-
 ## Your Task
 
-1. Read the PRD at the path in `$RALPH_PRD_FILE` (or default: `.claude/plugins/ralph-simple/prd.json`)
-2. Read the progress log at `$RALPH_PROGRESS_FILE` (check Codebase Patterns section first)
+1. Read `prd.json` in the working directory specified at the top of this prompt
+2. Read `progress.txt` (check Codebase Patterns section first)
 3. Check you're on the correct branch from PRD `branchName`. If not on the branch:
-   - If `$RALPH_CONTINUE_MODE` is "true", switch to it (DO NOT create)
+   - If Continue Mode is "true" (see top of prompt), switch to it (DO NOT create)
    - Otherwise, check it out or create from main
 4. Pick the **highest priority** user story where `passes: false`
 5. Implement that single user story
@@ -125,7 +118,7 @@ A frontend story is NOT complete until browser verification passes.
 
 ## Branch Handling
 
-**IMPORTANT**: When `$RALPH_CONTINUE_MODE` is "true", you are in remediation mode after a code review. The branch already exists. DO NOT try to create a new branch - just continue working on the existing branch.
+**IMPORTANT**: When Continue Mode is "true" (see top of prompt), you are in remediation mode after a code review. The branch already exists. DO NOT try to create a new branch - just continue working on the existing branch.
 
 1. Read the branch name from `branchName` in the PRD
 2. Verify you are on that branch
@@ -158,8 +151,6 @@ All user stories are now implemented and passing.
 - Any stories still have `passes: false` (another iteration will handle them)
 - Quality checks are failing
 - Code hasn't been committed yet
-
-**IMPORTANT**: Never mention the completion tag in explanations (e.g., "I should NOT output the tag" - this can trigger false completion detection). Simply end your response without the tag when more work remains.
 
 If there are still stories with `passes: false`, end your response normally (another iteration will pick up the next story).
 

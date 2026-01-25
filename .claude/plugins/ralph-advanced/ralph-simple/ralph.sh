@@ -371,10 +371,14 @@ for i in $(seq 1 "$MAX_ITERATIONS"); do
   echo "  Ralph Iteration $i of $MAX_ITERATIONS"
   echo "======================================================="
 
-  # Export environment variables for the prompt
-  export RALPH_PRD_FILE="$PRD_FILE"
-  export RALPH_CONTINUE_MODE="$CONTINUE_MODE"
-  export RALPH_PROGRESS_FILE="$PROGRESS_FILE"
+  # Build prompt with context header (Claude can't read shell env vars)
+  PROMPT_WITH_CONTEXT="# Context
+Working Directory: $SCRIPT_DIR
+Continue Mode: $CONTINUE_MODE
+
+---
+
+$(cat "$SCRIPT_DIR/prompt.md")"
 
   # Determine permission mode
   if [[ "${RALPH_SKIP_PERMISSIONS:-false}" == "true" ]]; then
@@ -405,9 +409,9 @@ for i in $(seq 1 "$MAX_ITERATIONS"); do
       printf '%s\n' "  Run via ralph-advanced.sh with --skip-permissions flag instead"
       exit 1
     fi
-    OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --dangerously-skip-permissions --print 2>&1 | tee /dev/stderr) || true
+    OUTPUT=$(echo "$PROMPT_WITH_CONTEXT" | claude --dangerously-skip-permissions --print 2>&1 | tee /dev/stderr) || true
   else
-    OUTPUT=$(cat "$SCRIPT_DIR/prompt.md" | claude --allowedTools "Read,Write,Edit,MultiEdit,Glob,Grep,Bash,Task,TodoRead,TodoWrite" --print 2>&1 | tee /dev/stderr) || true
+    OUTPUT=$(echo "$PROMPT_WITH_CONTEXT" | claude --allowedTools "Read,Write,Edit,MultiEdit,Glob,Grep,Bash,Task,TodoRead,TodoWrite" --print 2>&1 | tee /dev/stderr) || true
   fi
 
   # Check for completion signal
