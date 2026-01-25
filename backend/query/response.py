@@ -326,9 +326,28 @@ class ResponseGenerator:
             source_id = item.get("source_id", item.get("entity_id", ""))
             confidence = item.get("confidence", 0.5)
 
-            # Build excerpt based on source type
+            # Build excerpt based on source type, prioritizing actual evidence content
+            excerpt = ""
+
             if source_type in ("entity", "person"):
-                excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
+                # Try to use actual evidence content first (email text, calendar details, etc.)
+                evidence_content = item.get("evidence_content", [])
+                if evidence_content:
+                    # Use the first evidence item's text as the excerpt
+                    first_evidence = evidence_content[0] if evidence_content else {}
+                    text = first_evidence.get("text", "")
+                    source = first_evidence.get("source", "")
+                    if text:
+                        # Truncate long text and clean up
+                        text_preview = text.replace("\n", " ").strip()[:300]
+                        if len(text) > 300:
+                            text_preview += "..."
+                        excerpt = f"{source}: {text_preview}" if source else text_preview
+                    else:
+                        excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
+                else:
+                    # Fall back to generic description only when no evidence_content exists
+                    excerpt = f"Entity: {item.get('name', 'Unknown')} ({item.get('entity_type', 'unknown')})"
             elif source_type == "relationship":
                 excerpt = f"{item.get('from_name', '?')} --[{item.get('relationship_type', 'RELATES_TO')}]--> {item.get('to_name', '?')}"
             elif source_type == "episode":
