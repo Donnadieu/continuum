@@ -30,6 +30,7 @@ from backend.graph.service import Neo4jService
 from backend.middleware.rate_limit import limiter, RateLimitConfig
 from backend.query.retriever import RetrievalOrchestrator, UserContext, is_self_referential_query
 from backend.agents.llm_provider import get_llm_provider
+from backend.services.inline_prompts import generate_inline_prompts
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -198,12 +199,40 @@ async def send_message(
 
         await db.commit()
 
+        # Generate inline prompts for low-confidence entities
+        # Convert entities to dict format for prompt generation
+        entity_dicts = [
+            {
+                "name": e.name,
+                "type": e.entity_type,
+                "confidence": e.relevance_score,
+                "id": str(e.id),
+            }
+            for e in entities_mentioned
+        ]
+
+        # Convert evidence to dict format
+        evidence_dicts = [
+            {
+                "type": e.source_type,
+                "name": "",  # Evidence items don't have names directly
+                "confidence": e.confidence,
+            }
+            for e in evidence_items
+        ]
+
+        suggested_prompts = generate_inline_prompts(
+            entities=entity_dicts,
+            evidence=evidence_dicts,
+        )
+
         return ChatResponse(
             message=result.answer,
             conversation_id=conversation.id,
             evidence=evidence_items,
             entities_mentioned=entities_mentioned,
             confidence_score=result.confidence,
+            suggested_prompts=suggested_prompts,
         )
 
     finally:
@@ -348,10 +377,16 @@ Response:"""
 
             # Build entities from evidence
             entities = [
-                {"name": e.get("name", ""), "type": e.get("type", "")}
+                {"name": e.get("name", ""), "type": e.get("type", ""), "confidence": e.get("confidence", 0.5)}
                 for e in evidence
                 if e.get("type") in ("person", "entity")
             ]
+
+            # Generate inline prompts for low-confidence entities
+            suggested_prompts = generate_inline_prompts(
+                entities=entities,
+                evidence=evidence,
+            )
 
             # Final message with metadata
             final_chunk = StreamChunk(
@@ -359,6 +394,7 @@ Response:"""
                 done=True,
                 entities=entities,
                 confidence=avg_confidence,
+                suggested_prompts=suggested_prompts,
             )
             yield json.dumps(final_chunk.model_dump()) + "\n"
 
