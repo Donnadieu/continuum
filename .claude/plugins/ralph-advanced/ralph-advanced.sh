@@ -1346,6 +1346,53 @@ run_phase_5_review() {
     return 0
 }
 
+run_qa_fix() {
+    # Fix failing tests based on qa-findings.json
+    log_info "=== QA Fix: Fixing failing tests ==="
+
+    local findings_file="$STATE_DIR/qa-findings.json"
+    if [[ ! -f "$findings_file" ]]; then
+        log_error "No qa-findings.json found"
+        return 1
+    fi
+
+    # Build fix prompt with findings
+    local fix_prompt="# QA Fix: Repair Failing Tests
+
+You are fixing test failures identified in Phase 4 QA. Your job is to fix the failing tests so they pass.
+
+## Findings
+
+$(cat "$findings_file")
+
+## Instructions
+
+1. Read the failing test files identified in the findings
+2. Understand why each test is failing (root cause analysis in findings)
+3. Fix the tests to match the current implementation
+4. Run tests to verify fixes work
+5. Commit the fixes with message: 'fix: Repair failing tests from QA cycle'
+
+## Important
+
+- Fix the TESTS, not the implementation (unless implementation is clearly wrong)
+- Tests may need updated mocks, assertions, or test data
+- Run the full test suite after fixes to ensure no regressions
+- Do NOT skip or delete tests - fix them properly
+
+When done, output:
+\`\`\`
+---QA_FIX_RESULT_START---
+FIX_STATUS=COMPLETED
+TESTS_FIXED={count}
+---QA_FIX_RESULT_END---
+\`\`\`
+"
+
+    run_claude 4 "$fix_prompt"
+    return 0
+}
+
 run_phase_4_qa() {
     log_info "=== Phase 4: QA Assessment ==="
 
@@ -1364,7 +1411,7 @@ run_phase_4_qa() {
     qa_cycle=$((qa_cycle + 1))
     update_state "qa_cycle" "$qa_cycle"
 
-    log_info "QA cycle $qa_cycle"
+    log_info "QA cycle $qa_cycle of $MAX_QA_CYCLES"
 
     local prompt_file="$PROMPTS_DIR/phase4-qa.md"
 
@@ -1378,11 +1425,27 @@ run_phase_4_qa() {
         # Phase 4 outputs QA_STATUS=COMPLETE when all checks pass
         # Phase 4 outputs QA_STATUS=SKIPPED when feature is not QAable
         if echo "$qa_output" | grep -qE "QA_STATUS=FINDINGS"; then
-            log_info "QA findings saved to state. Proceeding to Phase 5 (Review)."
-            # Record the findings file path in state for Phase 6
+            # Record the findings file path in state
             update_state "qa_findings_file" '"state/qa-findings.json"'
-            update_state "phase_status.qa" '"completed_with_findings"'
-            log_success "Phase 4 (QA) completed - findings recorded for Phase 6."
+
+            # Check if we should loop back to fix
+            if [[ $qa_cycle -lt $MAX_QA_CYCLES ]]; then
+                log_warn "QA found test failures (cycle $qa_cycle of $MAX_QA_CYCLES). Attempting to fix..."
+
+                # Run fix phase
+                if ! run_qa_fix; then
+                    log_warn "QA fix phase failed, re-running QA anyway..."
+                fi
+
+                # Recursively run QA again to verify fixes
+                log_info "Re-running QA to verify fixes..."
+                run_phase_4_qa
+                return $?
+            else
+                log_warn "Max QA cycles ($MAX_QA_CYCLES) reached. Proceeding with findings."
+                update_state "phase_status.qa" '"completed_with_findings"'
+                log_success "Phase 4 (QA) completed - max cycles reached, findings recorded for Phase 6."
+            fi
         elif echo "$qa_output" | grep -qE "QA_STATUS=SKIPPED"; then
             log_info "Feature not QAable - proceeding to Phase 5 (Review)."
             update_state "phase_status.qa" '"skipped"'
