@@ -112,7 +112,7 @@ PHASE_STATUS:
   - completed  → finished successfully
   - failed     → error occurred
   - skipped    → intentionally bypassed
-  - needs_remediation → loop back to Phase 2
+  - completed_with_findings → findings passed to Phase 6 for user decision
   - completed_with_warnings → max cycles reached
 ```
 
@@ -148,7 +148,6 @@ PHASE_STATUS:
 ### Return Codes
 - `0` = Success
 - `1` = Failure
-- `2` = Needs remediation (triggers loop back to Phase 2)
 
 ### Machine-Parseable Output
 All phases output structured blocks for orchestrator parsing:
@@ -224,7 +223,7 @@ Format: `feat: [Story ID] - [Story Title]`
 | `state-management` | Tests state initialization, updates, validation, corrupted state handling |
 | `cli-flags` | Tests --help, --max-iterations, --skip-simplify, --skip-qa, --resume flags |
 | `phase-prompts` | Verifies all phase prompt files exist and contain required content |
-| `resume` | Tests resume from completed, running, failed, needs_remediation states |
+| `resume` | Tests resume from completed, running, failed, completed_with_findings states |
 | `prerequisites` | Tests git, python3 availability and state directory access |
 | `skip-flags` | Tests --skip-simplify and --skip-qa behavior |
 | `remediation-loop` | Tests review cycle increment, max cycles, and remediation flow |
