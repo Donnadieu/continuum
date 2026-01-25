@@ -493,7 +493,8 @@ run_claude() {
     local phase="$1"
     local prompt="$2"
     get_claude_args "$phase"
-    claude "${CLAUDE_ARGS[@]}" -p "$prompt"
+    # Use pipe + --print pattern (same as ralph.sh) for reliable execution
+    echo "$prompt" | claude "${CLAUDE_ARGS[@]}" --print 2>&1 | tee /dev/stderr
 }
 
 # Run claude with timeout and capture output
@@ -666,6 +667,8 @@ check_prerequisites() {
             ".claude/plugins/code-simplifier"
             "$HOME/.claude/plugins/code-simplifier"
             "$HOME/.claude/plugins/cache/claude-plugins-official/code-simplifier/1.0.0"
+            ".claude/skills/code-simplifier"
+            "$HOME/.claude/skills/code-simplifier"
         )
         local found_simplifier=false
 

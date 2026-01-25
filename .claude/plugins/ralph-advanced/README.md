@@ -286,8 +286,9 @@ export RALPH_DEV_BROWSER_PATH="/path/to/your/dev-browser"
 1. `$RALPH_CODE_SIMPLIFIER_PATH` (if set)
 2. `.claude/plugins/code-simplifier` (project-level)
 3. `$HOME/.claude/plugins/code-simplifier` (user-level)
-4. `.claude/skills/code-simplifier` (project skills)
-5. `$HOME/.claude/skills/code-simplifier` (user skills)
+4. `$HOME/.claude/plugins/cache/claude-plugins-official/code-simplifier/1.0.0` (plugin cache)
+5. `.claude/skills/code-simplifier` (project skills)
+6. `$HOME/.claude/skills/code-simplifier` (user skills)
 
 **dev-browser paths** (checked in order):
 
@@ -355,8 +356,9 @@ export RALPH_STATE_DIR="/tmp/my-test-state"
 # Phase 3 checks these paths in order:
 # 1. .claude/plugins/code-simplifier       <- project level
 # 2. $HOME/.claude/plugins/code-simplifier <- user level
-# 3. .claude/skills/code-simplifier        <- project skills
-# 4. $HOME/.claude/skills/code-simplifier  <- user skills
+# 3. $HOME/.claude/plugins/cache/claude-plugins-official/code-simplifier/1.0.0  <- plugin cache
+# 4. .claude/skills/code-simplifier        <- project skills
+# 5. $HOME/.claude/skills/code-simplifier  <- user skills
 # If none found: "Phase 3 skipped (code-simplifier unavailable)"
 ```
 

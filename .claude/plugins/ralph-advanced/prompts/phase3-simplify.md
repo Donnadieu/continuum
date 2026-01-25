@@ -28,6 +28,7 @@ SIMPLIFIER_PATHS=(
   "${RALPH_CODE_SIMPLIFIER_PATH:-}"
   ".claude/plugins/code-simplifier"
   "$HOME/.claude/plugins/code-simplifier"
+  "$HOME/.claude/plugins/cache/claude-plugins-official/code-simplifier/1.0.0"
   ".claude/skills/code-simplifier"
   "$HOME/.claude/skills/code-simplifier"
 )
