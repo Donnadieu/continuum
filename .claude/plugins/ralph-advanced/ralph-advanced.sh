@@ -1161,7 +1161,8 @@ run_phase_2_implement() {
     update_state "phase_status.implement" '"running"'
 
     # Run Ralph Simple loop
-    local ralph_script="$SCRIPT_DIR/ralph-simple/ralph.sh"
+    # Path configurable via RALPH_SIMPLE_PATH for non-standard installations
+    local ralph_script="${RALPH_SIMPLE_PATH:-$SCRIPT_DIR/ralph-simple/ralph.sh}"
 
     if [[ -f "$ralph_script" ]]; then
         # Pass skip-permissions flag to ralph-simple via environment variable

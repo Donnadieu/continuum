@@ -172,6 +172,7 @@ STATUS=PASSED|FAILED|SKIPPED
 
 ### Environment Variables
 - `RALPH_STATE_DIR` - Custom state directory (default: `$PLUGIN_DIR/state`). Contains orchestration.json and PRD files.
+- `RALPH_SIMPLE_PATH` - Path to ralph-simple script (default: `$PLUGIN_DIR/ralph-simple/ralph.sh`). Override for non-standard installations.
 - `RALPH_PRD_FILE` - Path to prd.json for Phase 2
 - `RALPH_CONTINUE_MODE` - Set to "true" for remediation re-entry
 - `RALPH_PROGRESS_FILE` - Path to progress.txt
