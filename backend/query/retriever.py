@@ -4,7 +4,7 @@ Provides the RetrievalOrchestrator class for:
 - Analyzing user queries to understand intent
 - Retrieving relevant evidence from Neo4j graph via MemoryService
 - Generating responses with proper citations
-- Specialized queries like "who is X"
+- Specialized queries like "who is X" and "who am I"
 
 This module serves as the main orchestrator, delegating to:
 - analysis.py: Query understanding and intent extraction
@@ -12,6 +12,7 @@ This module serves as the main orchestrator, delegating to:
 - response.py: Response generation with citations
 """
 
+import re
 import structlog
 from typing import Any, Dict, List, Optional, Union
 from uuid import UUID
@@ -29,7 +30,47 @@ logger = structlog.get_logger(__name__)
 
 
 # Re-export data classes for backward compatibility
-__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator"]
+__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "is_self_referential_query"]
+
+
+# ==============================================================================
+# Self-Referential Query Detection
+# ==============================================================================
+
+# Patterns that indicate the user is asking about themselves
+SELF_REFERENTIAL_PATTERNS = [
+    r"^\s*who\s+am\s+i\s*\??$",
+    r"^\s*tell\s+me\s+about\s+myself\s*\??$",
+    r"^\s*what\s+do\s+you\s+know\s+about\s+me\s*\??$",
+    r"^\s*what\s+do\s+you\s+know\s+about\s+myself\s*\??$",
+    r"^\s*describe\s+me\s*\??$",
+    r"^\s*who\s+do\s+you\s+think\s+i\s+am\s*\??$",
+    r"^\s*what\s+can\s+you\s+tell\s+me\s+about\s+myself\s*\??$",
+    r"^\s*what\s+information\s+do\s+you\s+have\s+about\s+me\s*\??$",
+    r"^\s*what\s+am\s+i\s+like\s*\??$",
+    r"^\s*summarize\s+what\s+you\s+know\s+about\s+me\s*\??$",
+]
+
+
+def is_self_referential_query(query: str) -> bool:
+    """Check if a query is asking about the user themselves.
+
+    Detects patterns like:
+    - "who am I?"
+    - "tell me about myself"
+    - "what do you know about me?"
+
+    Args:
+        query: The user's query string
+
+    Returns:
+        True if the query is self-referential, False otherwise
+    """
+    query_lower = query.lower().strip()
+    for pattern in SELF_REFERENTIAL_PATTERNS:
+        if re.match(pattern, query_lower, re.IGNORECASE):
+            return True
+    return False
 
 
 # ==============================================================================
@@ -296,4 +337,65 @@ class RetrievalOrchestrator:
         # Generate response using the collected evidence
         return await self.response_generator.generate(
             f"How do I know {person_name}?", evidence
+        )
+
+    async def who_am_i(
+        self,
+        display_name: Optional[str] = None,
+        email: Optional[str] = None,
+        profession: Optional[str] = None,
+        location: Optional[str] = None,
+        about: Optional[str] = None,
+    ) -> QueryResult:
+        """Specialized query for self-referential questions like "who am I?"
+
+        Returns personalized information about the current user based on their
+        profile data stored in the database.
+
+        Args:
+            display_name: User's display name
+            email: User's email address
+            profession: User's profession/job title
+            location: User's location
+            about: User's about/bio text
+
+        Returns:
+            QueryResult with personalized user information
+        """
+        # Build user profile context
+        profile_parts = []
+        if display_name:
+            profile_parts.append(f"Your name is {display_name}.")
+        if profession:
+            profile_parts.append(f"You work as {profession}.")
+        if location:
+            profile_parts.append(f"You're located in {location}.")
+        if about:
+            profile_parts.append(f"About you: {about}")
+        if email:
+            profile_parts.append(f"Your email is {email}.")
+
+        if not profile_parts:
+            # No profile data available
+            return QueryResult(
+                answer="I don't have much information about you yet. "
+                       "You can add more details in your profile settings, "
+                       "or connect more data sources so I can learn more about you.",
+                citations=[],
+                entities_mentioned=[],
+                confidence=0.5,
+            )
+
+        # Build a personalized greeting response
+        greeting = f"Hey{(' ' + display_name.split()[0]) if display_name else ''}!" if display_name else "Hey!"
+        profile_text = " ".join(profile_parts)
+
+        response = f"{greeting} Here's what I know about you:\n\n{profile_text}"
+
+        # Return the response with high confidence (this is verified profile data)
+        return QueryResult(
+            answer=response,
+            citations=[],  # No citations needed for profile data
+            entities_mentioned=[],
+            confidence=1.0,  # Profile data is user-verified
         )

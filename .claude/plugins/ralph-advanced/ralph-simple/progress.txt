@@ -1,0 +1,36 @@
+# Ralph Progress Log
+Started: Sun Jan 25 19:39:37 UTC 2026
+---
+
+## Codebase Patterns
+- `evidence_content` field in evidence items contains actual source text (email excerpts, calendar details)
+- `_build_citations()` in response.py builds citation excerpts for the chat API
+- `_format_evidence_for_prompt()` already uses evidence_content - citation building should match
+- `RetrievalOrchestrator` has specialized query methods: `query()`, `who_is()`, `how_do_i_know()`, `who_am_i()`
+- Query routing in chat.py: check `is_self_referential_query()` first, then prefix-based detection (`who is`, `how do i know`)
+- User profile data available via `current_user` dependency: display_name, email, profession, location, about
+---
+
+## 2026-01-25T19:41:27Z - US-001: Fix blank evidence in citations
+- What was implemented: Modified `_build_citations()` in `backend/query/response.py` to use actual `evidence_content` text when available
+- Files changed: `backend/query/response.py`
+- **Learnings for future iterations:**
+  - The evidence retrieval system already fetches `evidence_content` with source text
+  - `_format_evidence_for_prompt()` shows the pattern for accessing evidence_content: it's a list of dicts with `source` and `text` keys
+  - Always check if related methods (like `_format_evidence_for_prompt`) already implement the desired behavior before writing new code
+---
+
+## 2026-01-25T19:46:08Z - US-002: Self-identity awareness for 'who am I' queries
+- What was implemented: Already fully implemented in previous work
+- Files verified: `backend/query/retriever.py`, `backend/api/v1/chat.py`, `backend/db/models/user.py`
+- Existing implementation includes:
+  - `is_self_referential_query()` function with 10 pattern variations
+  - `who_am_i()` method in RetrievalOrchestrator returning personalized response
+  - Both `send_message` and `stream_message` endpoints call `who_am_i()` with user profile
+  - User model has all required profile fields (display_name, email, profession, location, about)
+- **Learnings for future iterations:**
+  - Always check existing code before implementing - the feature may already exist
+  - `RetrievalOrchestrator` has specialized query methods (`who_is`, `how_do_i_know`, `who_am_i`)
+  - Self-referential patterns are defined in `SELF_REFERENTIAL_PATTERNS` constant for easy extension
+  - User profile data flows: User model → chat.py endpoint → orchestrator.who_am_i()
+---

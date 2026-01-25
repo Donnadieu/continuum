@@ -28,7 +28,7 @@ from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
 from backend.middleware.rate_limit import limiter, RateLimitConfig
-from backend.query.retriever import RetrievalOrchestrator
+from backend.query.retriever import RetrievalOrchestrator, is_self_referential_query
 from backend.agents.llm_provider import get_llm_provider
 
 logger = structlog.get_logger()
@@ -126,7 +126,16 @@ async def send_message(
         # Detect query type and route appropriately
         message_lower = chat_request.message.lower().strip()
 
-        if message_lower.startswith("who is"):
+        # Check for self-referential queries first ("who am I?", "tell me about myself", etc.)
+        if is_self_referential_query(chat_request.message):
+            result = await orchestrator.who_am_i(
+                display_name=current_user.display_name,
+                email=current_user.email,
+                profession=current_user.profession,
+                location=current_user.location,
+                about=current_user.about,
+            )
+        elif message_lower.startswith("who is"):
             person_name = chat_request.message[6:].strip().rstrip("?")
             result = await orchestrator.who_is(user_id, person_name)
         elif message_lower.startswith("how do i know"):
@@ -238,6 +247,13 @@ async def stream_message(
     # Capture the conversation_id for use in the generator
     conversation_id = conversation.id
 
+    # Capture user info for use in the generator
+    user_display_name = current_user.display_name
+    user_email = current_user.email
+    user_profession = current_user.profession
+    user_location = current_user.location
+    user_about = current_user.about
+
     async def generate() -> AsyncGenerator[str, None]:
         graph = await get_neo4j_service()
         llm = get_llm_provider()
@@ -245,9 +261,40 @@ async def stream_message(
         try:
             orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
+            # Check for self-referential queries first ("who am I?", etc.)
+            if is_self_referential_query(chat_request.message):
+                result = await orchestrator.who_am_i(
+                    display_name=user_display_name,
+                    email=user_email,
+                    profession=user_profession,
+                    location=user_location,
+                    about=user_about,
+                )
+                # Stream the response
+                for token in result.answer:
+                    chunk = StreamChunk(token=token, done=False)
+                    yield json.dumps(chunk.model_dump()) + "\n"
+                # Final chunk with metadata
+                final_chunk = StreamChunk(
+                    token="",
+                    done=True,
+                    entities=[],
+                    confidence=result.confidence,
+                )
+                yield json.dumps(final_chunk.model_dump()) + "\n"
+                # Store the response
+                async with get_db_session() as session:
+                    msg_repo = MessageRepository(session)
+                    await msg_repo.create_assistant_message(
+                        conversation_id=conversation_id,
+                        content=result.answer,
+                    )
+                    await session.commit()
+                return
+
             # Get evidence first
-            query_analysis = await orchestrator._analyze_query(chat_request.message)
-            evidence = await orchestrator._retrieve_evidence(
+            query_analysis = await orchestrator.analyzer.analyze(chat_request.message)
+            evidence = await orchestrator.evidence_retriever.retrieve(
                 user_id, query_analysis, chat_request.message
             )
 
