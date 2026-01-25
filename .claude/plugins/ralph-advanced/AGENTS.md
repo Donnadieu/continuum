@@ -96,10 +96,22 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Auto-increments with `-{N}` suffix if file exists
 - **Key Behavior**: Saves findings to `state/review-findings.json` for Phase 6
 
-### Remediation Agent
-- **Prompt**: `prompts/remediation-prd.md`
-- **Purpose**: Convert review/QA findings into user stories
-- **Key Behavior**: Maps severity to priority (CRITICAL=1, HIGH=2)
+### Phase 6: Confirmation Agent
+- **Prompt**: `prompts/phase6-confirm.md`
+- **Purpose**: Present QA and Review findings to user for decision-making
+- **Key Behaviors**:
+  - Reads findings from `${RALPH_STATE_DIR}/qa-findings.json` and `${RALPH_STATE_DIR}/review-findings.json`
+  - Uses AskUserQuestion tool to present each finding with options: Fix Now, Skip, Defer
+  - Groups findings by severity for efficient batch decisions when many findings exist
+  - Generates `targeted-fix-prd.json` for user-confirmed fixes only
+  - Runs single implementation pass (no remediation loops) for confirmed fixes
+  - Saves deferred findings to `${RALPH_STATE_DIR}/deferred-findings.json` for future reference
+  - Workflow always completes after Phase 6 regardless of outcome
+- **User Decision Options**:
+  - **Fix Now**: Include in targeted fix PRD for immediate remediation
+  - **Skip**: Acknowledge but don't fix (acceptable as-is)
+  - **Defer**: Track for later, don't fix in this workflow
+- **Output**: `state/targeted-fix-prd.json` (if fixes confirmed), `state/deferred-findings.json` (if any deferred)
 
 ## State Machine
 
