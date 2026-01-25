@@ -120,17 +120,24 @@ Runs code-simplifier plugin if available.
 Skipped automatically if plugin not installed.
 Use `--skip-simplify` to skip explicitly.
 
-### Phase 4: Review
-
-Runs 4-agent parallel code review.
-If CRITICAL/HIGH issues found, generates remediation PRD and loops back to Phase 2.
-Maximum cycles controlled by `--max-review-cycles` (default: 5).
-
-### Phase 5: QA (optional)
+### Phase 4: QA (optional)
 
 Runs QA assessment and browser verification for UI changes.
-If issues found, loops back to Phase 2.
+Saves findings to `state/qa-findings.json` for Phase 6.
 Use `--skip-qa` to skip explicitly.
+
+### Phase 5: Review
+
+Runs 4-agent parallel code review.
+Saves findings to `state/review-findings.json` for Phase 6.
+Maximum cycles controlled by `--max-review-cycles` (default: 5).
+
+### Phase 6: Confirm
+
+Presents QA and Review findings to user via AskUserQuestion.
+User chooses: Fix Now, Skip, or Defer for each finding.
+Generates `targeted-fix-prd.json` for user-confirmed fixes.
+Workflow always completes after Phase 6.
 
 ---
 

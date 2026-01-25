@@ -119,15 +119,15 @@ Each phase in `phase_status` can have one of these values:
 
 The `current_phase` field can be one of (in execution order):
 
-- `prd` - Phase 0: PRD Generation
-- `implement` - Phase 1: Implementation
-- `simplify` - Phase 2: Code Simplification
-- `qa` - Phase 3: QA Assessment
-- `review` - Phase 4: Code Review
-- `confirm` - Phase 5: User Confirmation
+- `prd` - Phase 1: PRD Generation
+- `implement` - Phase 2: Implementation
+- `simplify` - Phase 3: Code Simplification
+- `qa` - Phase 4: QA Assessment
+- `review` - Phase 5: Code Review
+- `confirm` - Phase 6: User Confirmation
 - `completed` - All phases finished
 
-**Schema 2.0 Phase Order:** QA runs before Review (Phase 3 before Phase 4). This allows automated testing to occur before human-oriented code review.
+**Schema 2.0 Phase Order:** QA runs before Review (Phase 4 before Phase 5). This allows automated testing to occur before human-oriented code review.
 
 ## Example State File
 
@@ -313,7 +313,7 @@ When `--resume` is used, the orchestrator:
 5. Restores configuration (skip flags, max cycles) from state
 6. Continues orchestration from the determined point
 
-**Note:** In schema 2.0, phases with findings proceed to the next phase (rather than looping back). User confirmation for all findings happens in Phase 5 (confirm).
+**Note:** In schema 2.0, phases with findings proceed to the next phase (rather than looping back). User confirmation for all findings happens in Phase 6 (confirm).
 
 ## State Validation
 

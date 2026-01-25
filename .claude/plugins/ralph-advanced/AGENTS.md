@@ -17,29 +17,31 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
                     │ (unlimited Q&A) │
                     └────────┬────────┘
                              │
-              ┌──────────────▼──────────────┐
-              │                              │
-              │  ┌─────────────────────┐     │
-              │  │  Phase 2: Implement │◄────┘ (remediation loop)
-              │  │  (Ralph Simple)     │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-              │  │  Phase 3: Simplify  │ (optional)
-              │  │  (code-simplifier)  │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-    ◄─────────┤  │  Phase 4: Review    │
-    if issues │  │  (4-agent parallel) │
-              │  └──────────┬──────────┘
-              │             │
-              │  ┌──────────▼──────────┐
-    ◄─────────┤  │  Phase 5: QA        │ (optional)
-    if issues │  │  (browser/API test) │
-              │  └──────────┬──────────┘
-              │             │
-              └─────────────┘
+                    ┌────────▼────────┐
+                    │  Phase 2: Impl  │
+                    │  (Ralph Simple) │
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 3: Simpl │ (optional)
+                    │ (code-simplifier)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 4: QA    │ (optional)
+                    │(browser/API test)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │  Phase 5: Review│
+                    │(4-agent parallel)│
+                    └────────┬────────┘
+                             │
+                    ┌────────▼────────┐
+                    │ Phase 6: Confirm│
+                    │(user decisions) │
+                    └────────┬────────┘
+                             │
                     ┌────────▼────────┐
                     │    Complete     │
                     │  (PR ready)     │
@@ -71,7 +73,16 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Reverts if tests fail after simplification
   - Skipped via `--skip-simplify` flag
 
-### Phase 4: Code Review Agent
+### Phase 4: QA Agent (Optional)
+- **Skill**: `/dev-browser` (for UI features)
+- **Purpose**: Verify feature works as expected
+- **Key Behaviors**:
+  - Assesses feature type (UI, API, Backend, Infrastructure, Documentation)
+  - Runs appropriate verification (browser, curl, pytest, manual)
+  - Skips gracefully if feature is not QA-able
+  - Saves findings to `state/qa-findings.json` for Phase 6
+
+### Phase 5: Code Review Agent
 - **Command**: `/code-review`
 - **Purpose**: 4-agent parallel code review
 - **Agents**:
@@ -83,26 +94,29 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Branch name sanitized: slashes (`/`) replaced with dashes (`-`)
   - Example: `ralph/my-feature` → `ralph-my-feature-review.md`
   - Auto-increments with `-{N}` suffix if file exists
-- **Key Behavior**: Generates remediation PRD for CRITICAL/HIGH findings
+- **Key Behavior**: Saves findings to `state/review-findings.json` for Phase 6
 
-### Phase 5: QA Agent (Optional)
-- **Skill**: `/dev-browser` (for UI features)
-- **Purpose**: Verify feature works as expected
+### Phase 6: Confirmation Agent
+- **Prompt**: `prompts/phase6-confirm.md`
+- **Purpose**: Present QA and Review findings to user for decision-making
 - **Key Behaviors**:
-  - Assesses feature type (UI, API, Backend, Infrastructure, Documentation)
-  - Runs appropriate verification (browser, curl, pytest, manual)
-  - Skips gracefully if feature is not QA-able
-  - Generates remediation PRD for failures
-
-### Remediation Agent
-- **Prompt**: `prompts/remediation-prd.md`
-- **Purpose**: Convert review/QA findings into user stories
-- **Key Behavior**: Maps severity to priority (CRITICAL=1, HIGH=2)
+  - Reads findings from `${RALPH_STATE_DIR}/qa-findings.json` and `${RALPH_STATE_DIR}/review-findings.json`
+  - Uses AskUserQuestion tool to present each finding with options: Fix Now, Skip, Defer
+  - Groups findings by severity for efficient batch decisions when many findings exist
+  - Generates `targeted-fix-prd.json` for user-confirmed fixes only
+  - Runs single implementation pass (no remediation loops) for confirmed fixes
+  - Saves deferred findings to `${RALPH_STATE_DIR}/deferred-findings.json` for future reference
+  - Workflow always completes after Phase 6 regardless of outcome
+- **User Decision Options**:
+  - **Fix Now**: Include in targeted fix PRD for immediate remediation
+  - **Skip**: Acknowledge but don't fix (acceptable as-is)
+  - **Defer**: Track for later, don't fix in this workflow
+- **Output**: `state/targeted-fix-prd.json` (if fixes confirmed), `state/deferred-findings.json` (if any deferred)
 
 ## State Machine
 
 ```
-PHASES = ["prd", "implement", "simplify", "review", "qa"]
+PHASES = ["prd", "implement", "simplify", "qa", "review", "confirm"]
 
 PHASE_STATUS:
   - pending    → not started
@@ -110,7 +124,7 @@ PHASE_STATUS:
   - completed  → finished successfully
   - failed     → error occurred
   - skipped    → intentionally bypassed
-  - needs_remediation → loop back to Phase 2
+  - completed_with_findings → findings passed to Phase 6 for user decision
   - completed_with_warnings → max cycles reached
 ```
 
@@ -146,7 +160,6 @@ PHASE_STATUS:
 ### Return Codes
 - `0` = Success
 - `1` = Failure
-- `2` = Needs remediation (triggers loop back to Phase 2)
 
 ### Machine-Parseable Output
 All phases output structured blocks for orchestrator parsing:
@@ -159,6 +172,7 @@ STATUS=PASSED|FAILED|SKIPPED
 
 ### Environment Variables
 - `RALPH_STATE_DIR` - Custom state directory (default: `$PLUGIN_DIR/state`). Contains orchestration.json and PRD files.
+- `RALPH_SIMPLE_PATH` - Path to ralph-simple script (default: `$PLUGIN_DIR/ralph-simple/ralph.sh`). Override for non-standard installations.
 - `RALPH_PRD_FILE` - Path to prd.json for Phase 2
 - `RALPH_CONTINUE_MODE` - Set to "true" for remediation re-entry
 - `RALPH_PROGRESS_FILE` - Path to progress.txt
@@ -167,6 +181,9 @@ STATUS=PASSED|FAILED|SKIPPED
 - `RALPH_QA_CYCLE` - Current QA cycle count (read-only, set by orchestrator)
 - `RALPH_MAX_QA_CYCLES` - Maximum QA cycles allowed (read-only, set by orchestrator)
 - `RALPH_TEST_TIMEOUT` - Test timeout in seconds (default: 60)
+- `RALPH_LOCK_TIMEOUT` - Timeout in seconds for acquiring state file lock (default: 5). Increase for slow/NFS filesystems.
+- `RALPH_ORPHAN_MAX_AGE_SECONDS` - Maximum age in seconds before orphaned lock files are cleaned up (default: 86400 = 24 hours).
+- `CLAUDE_TIMEOUT` - Timeout in seconds for Claude CLI commands (default: 3600 = 1 hour). Increase for complex features.
 - `TMPDIR` - Respected for temp directory parent location (defaults to /tmp)
 
 ### Secure Temp Files
@@ -222,7 +239,7 @@ Format: `feat: [Story ID] - [Story Title]`
 | `state-management` | Tests state initialization, updates, validation, corrupted state handling |
 | `cli-flags` | Tests --help, --max-iterations, --skip-simplify, --skip-qa, --resume flags |
 | `phase-prompts` | Verifies all phase prompt files exist and contain required content |
-| `resume` | Tests resume from completed, running, failed, needs_remediation states |
+| `resume` | Tests resume from completed, running, failed, completed_with_findings states |
 | `prerequisites` | Tests git, python3 availability and state directory access |
 | `skip-flags` | Tests --skip-simplify and --skip-qa behavior |
 | `remediation-loop` | Tests review cycle increment, max cycles, and remediation flow |

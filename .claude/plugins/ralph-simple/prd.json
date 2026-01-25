@@ -1,206 +1,147 @@
 {
-  "project": "Refactor Ralph Advanced Workflow",
-  "branchName": "ralph/refactor-ralph-advanced-workflow",
-  "description": "Change Ralph Advanced workflow to move QA before Review, add User Confirmation phase with AskUserQuestion, remove automatic remediation loops, and implement single-pass fixes after user confirmation.",
-  "userStories": [
-    {
-      "id": "US-001",
-      "title": "Rename phase prompt files",
-      "description": "As a developer, I want the phase prompt files renamed to reflect the new phase order so that the file names match their execution sequence.",
-      "acceptanceCriteria": [
-        "Rename prompts/phase4-review.md to prompts/phase5-review.md",
-        "Rename prompts/phase5-qa.md to prompts/phase4-qa.md",
-        "Both files exist at their new locations",
-        "Old file names no longer exist",
-        "Typecheck passes"
-      ],
-      "priority": 1,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-002",
-      "title": "Create Phase 6 confirmation prompt",
-      "description": "As a developer, I want a new phase6-confirm.md prompt so that Claude knows how to present findings to users and handle their confirmation decisions.",
-      "acceptanceCriteria": [
-        "Create prompts/phase6-confirm.md file",
-        "Prompt instructs Claude to read findings from QA and Review phases",
-        "Prompt instructs use of AskUserQuestion for each finding",
-        "Prompt specifies output format with PHASE6_RESULT block",
-        "Prompt describes targeted-fix-prd.json generation",
-        "Typecheck passes"
-      ],
-      "priority": 2,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-003",
-      "title": "Update phase prompt contents",
-      "description": "As a developer, I want the phase4 and phase5 prompts updated to remove auto-remediation references so that they align with the new linear flow.",
-      "acceptanceCriteria": [
-        "phase4-qa.md has no references to automatic remediation loops",
-        "phase5-review.md has no references to automatic remediation loops",
-        "Both prompts instruct saving findings to state for Phase 6",
-        "Typecheck passes"
-      ],
-      "priority": 3,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-004",
-      "title": "Update ralph-advanced.sh constants and mappings",
-      "description": "As a developer, I want the PHASE_NAMES and PHASE_PROMPTS arrays updated to reflect the new phase order so that the script uses the correct prompt files.",
-      "acceptanceCriteria": [
-        "PHASE_NAMES array has 6 phases including 'confirm'",
-        "PHASE_PROMPTS array maps to correct files (phase4-qa.md, phase5-review.md, phase6-confirm.md)",
-        "All array indices match phase numbers",
-        "Script references updated arrays correctly",
-        "Typecheck passes"
-      ],
-      "priority": 4,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-005",
-      "title": "Update state initialization and validation",
-      "description": "As a developer, I want the state schema updated to version 2.0 with new fields so that Phase 6 can track confirmation data.",
-      "acceptanceCriteria": [
-        "schema_version is '2.0' in new states",
-        "phase_status includes 'confirm' key",
-        "State includes confirm_cycle field initialized to 0",
-        "State includes confirmed_findings array",
-        "State includes review_findings_file field",
-        "Typecheck passes"
-      ],
-      "priority": 5,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-006",
-      "title": "Rename phase 4 and 5 functions",
-      "description": "As a developer, I want the phase functions renamed to match the new order so that run_phase_4 runs QA and run_phase_5 runs Review.",
-      "acceptanceCriteria": [
-        "run_phase_4_review renamed to run_phase_5_review",
-        "run_phase_5_qa renamed to run_phase_4_qa",
-        "Function calls in orchestration use correct names",
-        "Typecheck passes"
-      ],
-      "priority": 6,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-007",
-      "title": "Remove auto-remediation from QA and Review phases",
-      "description": "As a developer, I want the QA and Review phase functions to save findings to state instead of auto-looping so that Phase 6 handles remediation decisions.",
-      "acceptanceCriteria": [
-        "run_phase_4_qa saves findings to state file",
-        "run_phase_5_review saves findings to state file",
-        "Neither function returns exit code 2 for remediation",
-        "Both functions always return 0 on success",
-        "Typecheck passes"
-      ],
-      "priority": 7,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-008",
-      "title": "Add Phase 6 confirmation function",
-      "description": "As a developer, I want a run_phase_6_confirm function so that user confirmation and targeted fixes are handled.",
-      "acceptanceCriteria": [
-        "Function reads findings from Phase 4 and Phase 5 state",
-        "Function uses AskUserQuestion to present findings",
-        "Function records user decisions to state",
-        "Function generates targeted-fix-prd.json with confirmed fixes only",
-        "Function runs single implementation pass if fixes confirmed",
-        "Function completes workflow without looping",
-        "Typecheck passes"
-      ],
-      "priority": 8,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-009",
-      "title": "Simplify orchestration loop",
-      "description": "As a developer, I want the run_orchestration function changed from a while loop to linear phase execution so that there are no automatic remediation loops.",
-      "acceptanceCriteria": [
-        "Orchestration executes phases 0 through 5 in sequence",
-        "No while loop for remediation",
-        "Workflow completes after Phase 6 finishes",
-        "Typecheck passes"
-      ],
-      "priority": 9,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-010",
-      "title": "Update state schema documentation",
-      "description": "As a developer, I want state/SCHEMA.md updated to document the new schema so that the documentation matches the implementation.",
-      "acceptanceCriteria": [
-        "SCHEMA.md shows schema_version 2.0",
-        "Documents confirm phase in phase_status",
-        "Documents confirm_cycle field",
-        "Documents confirmed_findings array",
-        "Documents review_findings_file field",
-        "Typecheck passes"
-      ],
-      "priority": 10,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-011",
-      "title": "Update test fixtures",
-      "description": "As a developer, I want all test state fixtures updated to schema 2.0 so that tests work with the new state structure.",
-      "acceptanceCriteria": [
-        "All state-*.json fixtures have schema_version 2.0",
-        "All fixtures include confirm in phase_status",
-        "All fixtures include confirm_cycle field",
-        "New state-confirm-phase.json fixture created",
-        "Typecheck passes"
-      ],
-      "priority": 11,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-012",
-      "title": "Update test functions",
-      "description": "As a developer, I want the test functions updated for the new workflow so that all tests pass with the new phase order.",
-      "acceptanceCriteria": [
-        "test_phase_prompts checks for phase6-confirm.md",
-        "test_phase_order verifies new order (qa before review)",
-        "test_remediation_loop removed or modified for no auto-remediation",
-        "New test_user_confirmation_flow added",
-        "Grep patterns updated for phase4/phase5 swap",
-        "All tests pass when run",
-        "Typecheck passes"
-      ],
-      "priority": 12,
-      "passes": true,
-      "notes": ""
-    },
-    {
-      "id": "US-013",
-      "title": "Update README documentation",
-      "description": "As a developer, I want README.md updated with the new workflow diagram and phase descriptions so that documentation is accurate.",
-      "acceptanceCriteria": [
-        "Workflow diagram shows new phase order",
-        "Phase 6 User Confirmation documented",
-        "No references to automatic remediation loops",
-        "Phase descriptions match new behavior",
-        "Typecheck passes"
-      ],
-      "priority": 13,
-      "passes": true,
-      "notes": ""
-    }
-  ]
+    "project": "Ralph Advanced Plugin Audit Remediation",
+    "branchName": "ralph/audit-remediation",
+    "description": "Fix documentation drift and issues identified in ralph-advanced plugin audit after Schema 1.0 to 2.0 migration",
+    "userStories": [
+        {
+            "id": "US-001",
+            "title": "Fix state file path references in prompts",
+            "description": "As a developer, I want consistent state file path references in prompts so that the LLM writes files to the correct location",
+            "acceptanceCriteria": [
+                "All prompts reference state files using consistent path pattern",
+                "Phase 4-6 prompts use ${RALPH_STATE_DIR} or document working directory expectations",
+                "No hardcoded 'state/' paths without context",
+                "Typecheck passes"
+            ],
+            "priority": 1,
+            "passes": true,
+            "notes": "Committed in 52b8aaf"
+        },
+        {
+            "id": "US-002",
+            "title": "Update AGENTS.md phase order to match Schema 2.0",
+            "description": "As an agent consulting documentation, I want accurate phase order so that I understand the correct execution model",
+            "acceptanceCriteria": [
+                "AGENTS.md shows correct order: prd → implement → simplify → qa → review → confirm",
+                "Phase 4 is QA, Phase 5 is Review in all diagrams",
+                "Architecture diagram arrows updated to remove remediation loops",
+                "Typecheck passes"
+            ],
+            "priority": 2,
+            "passes": true,
+            "notes": "Committed in 4daa734"
+        },
+        {
+            "id": "US-003",
+            "title": "Remove needs_remediation status references",
+            "description": "As a developer, I want only valid Schema 2.0 status values documented so that there is no confusion about available statuses",
+            "acceptanceCriteria": [
+                "All references to 'needs_remediation' removed from AGENTS.md",
+                "'completed_with_findings' added to PHASE_STATUS list in AGENTS.md",
+                "No Schema 1.0 status remnants in documentation",
+                "Typecheck passes"
+            ],
+            "priority": 3,
+            "passes": true,
+            "notes": "Already satisfied - AGENTS.md was updated in US-002"
+        },
+        {
+            "id": "US-004",
+            "title": "Remove return code 2 documentation",
+            "description": "As a developer, I want accurate return code documentation so that I understand actual script behavior",
+            "acceptanceCriteria": [
+                "Return code 2 references removed from AGENTS.md",
+                "Only return codes that exist in code are documented",
+                "Typecheck passes"
+            ],
+            "priority": 4,
+            "passes": true,
+            "notes": "Committed in bc3aafd"
+        },
+        {
+            "id": "US-005",
+            "title": "Add Phase 6 Confirmation Agent documentation",
+            "description": "As an agent, I want Phase 6 documented so that I understand the confirmation workflow",
+            "acceptanceCriteria": [
+                "AGENTS.md contains Phase 6 (Confirm) agent description",
+                "Remediation Agent Section replaced with Confirmation Agent",
+                "Phase 6 responsibilities clearly documented",
+                "Typecheck passes"
+            ],
+            "priority": 5,
+            "passes": true,
+            "notes": "Committed in 9b9ca80"
+        },
+        {
+            "id": "US-006",
+            "title": "Add missing CLI options to README",
+            "description": "As a user, I want complete CLI documentation so that I can discover all available options",
+            "acceptanceCriteria": [
+                "README.md CLI options table includes --max-review-cycles",
+                "README.md CLI options table includes --max-qa-cycles",
+                "README.md CLI options table includes --max-total-iterations",
+                "Typecheck passes"
+            ],
+            "priority": 6,
+            "passes": true,
+            "notes": "Added 3 missing CLI options to README.md table. Also fixed stale needs_remediation reference in Test Coverage section."
+        },
+        {
+            "id": "US-007",
+            "title": "Add missing environment variables to AGENTS.md",
+            "description": "As a developer, I want complete environment variable documentation so that I can configure the plugin correctly",
+            "acceptanceCriteria": [
+                "RALPH_ORPHAN_MAX_AGE_SECONDS documented in AGENTS.md",
+                "RALPH_LOCK_TIMEOUT documented in AGENTS.md",
+                "CLAUDE_TIMEOUT documented in AGENTS.md",
+                "All environment variables from code are documented",
+                "Typecheck passes"
+            ],
+            "priority": 7,
+            "passes": true,
+            "notes": "Committed in f41aba7. Added RALPH_LOCK_TIMEOUT, RALPH_ORPHAN_MAX_AGE_SECONDS, and CLAUDE_TIMEOUT with defaults and descriptions."
+        },
+        {
+            "id": "US-008",
+            "title": "Standardize phase numbering documentation",
+            "description": "As a developer, I want consistent phase numbering so that documentation matches code",
+            "acceptanceCriteria": [
+                "AGENTS.md and SCHEMA.md use same phase numbering convention",
+                "Phase numbering is 1-indexed consistently across all docs",
+                "No conflicts between phase numbers in different files",
+                "Typecheck passes"
+            ],
+            "priority": 8,
+            "passes": true,
+            "notes": "Committed in 92de665. Fixed SCHEMA.md Current Phase Values section (was 0-indexed, now 1-indexed). Also fixed .claude/commands/ralph-advanced.md phase order and ralph-advanced.sh comments."
+        },
+        {
+            "id": "US-009",
+            "title": "Fix contradictory MEDIUM severity instructions in remediation-prd.md",
+            "description": "As an LLM following instructions, I want non-contradictory guidance so that I produce correct output",
+            "acceptanceCriteria": [
+                "remediation-prd.md table and text are aligned on MEDIUM findings",
+                "Either remove MEDIUM from inclusion table or update text",
+                "No contradictory instructions about severity levels",
+                "Typecheck passes"
+            ],
+            "priority": 9,
+            "passes": true,
+            "notes": "Committed in 3899409. Aligned table and text to exclude MEDIUM (advisory only). Removed MEDIUM example and MEDIUM story from Complete PRD Example."
+        },
+        {
+            "id": "US-010",
+            "title": "Make ralph-simple path configurable",
+            "description": "As a developer with non-standard installation, I want configurable paths so that the plugin works in my environment",
+            "acceptanceCriteria": [
+                "RALPH_SIMPLE_PATH environment variable supported in ralph-advanced.sh",
+                "Default falls back to $SCRIPT_DIR/ralph-simple/ralph.sh",
+                "Path override documented in AGENTS.md environment variables section",
+                "Typecheck passes"
+            ],
+            "priority": 10,
+            "passes": true,
+            "notes": "Committed in 9222e5e. Added RALPH_SIMPLE_PATH env var with default fallback. Documented in AGENTS.md."
+        }
+    ]
 }

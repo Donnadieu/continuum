@@ -1161,7 +1161,8 @@ run_phase_2_implement() {
     update_state "phase_status.implement" '"running"'
 
     # Run Ralph Simple loop
-    local ralph_script="$SCRIPT_DIR/ralph-simple/ralph.sh"
+    # Path configurable via RALPH_SIMPLE_PATH for non-standard installations
+    local ralph_script="${RALPH_SIMPLE_PATH:-$SCRIPT_DIR/ralph-simple/ralph.sh}"
 
     if [[ -f "$ralph_script" ]]; then
         # Pass skip-permissions flag to ralph-simple via environment variable
@@ -1488,35 +1489,35 @@ run_orchestration() {
         log_info "Skipping Phase 1 (PRD) - already completed"
     fi
 
-    # Phase 1: Implementation
+    # Phase 2: Implementation
     if [[ $start_phase_idx -le 1 ]]; then
         run_phase_2_implement || return 1
     else
         log_info "Skipping Phase 2 (Implementation) - already completed"
     fi
 
-    # Phase 2: Simplify (optional)
+    # Phase 3: Simplify (optional)
     if [[ $start_phase_idx -le 2 ]]; then
         run_phase_3_simplify || return 1
     else
         log_info "Skipping Phase 3 (Simplify) - already completed"
     fi
 
-    # Phase 3: QA (optional)
+    # Phase 4: QA (optional)
     if [[ $start_phase_idx -le 3 ]]; then
         run_phase_4_qa || return 1
     else
         log_info "Skipping Phase 4 (QA) - already completed"
     fi
 
-    # Phase 4: Review
+    # Phase 5: Review
     if [[ $start_phase_idx -le 4 ]]; then
         run_phase_5_review || return 1
     else
         log_info "Skipping Phase 5 (Review) - already completed"
     fi
 
-    # Phase 5: Confirmation
+    # Phase 6: Confirmation
     if [[ $start_phase_idx -le 5 ]]; then
         run_phase_6_confirm || return 1
     else

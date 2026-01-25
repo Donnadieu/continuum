@@ -59,10 +59,10 @@ Only convert issues that block the workflow:
 |----------|----------|----------|
 | CRITICAL | Yes | 1 |
 | HIGH | Yes | 2 |
-| MEDIUM | Yes | 3 |
+| MEDIUM | No | - |
 | LOW | No | - |
 
-Skip LOW severity issues - they are advisory only.
+Skip MEDIUM/LOW severity issues - they are advisory only and don't block the workflow.
 
 ### Step 3: Convert to User Stories
 
@@ -131,7 +131,8 @@ cp state/qa-remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd
 |----------|----------|-----------|
 | CRITICAL | 1 | Security/data loss risks - must fix first |
 | HIGH | 2 | Production bugs - high impact |
-| MEDIUM | 3 | Code quality issues - prevent future problems |
+
+MEDIUM and LOW severity issues are advisory only and don't block the workflow.
 
 ---
 
@@ -189,33 +190,7 @@ cp state/qa-remediation-prd.json .claude/plugins/ralph-advanced/ralph-simple/prd
 }
 ```
 
-### Example 3: Code Quality (MEDIUM)
-
-**Input Finding:**
-```
-[MEDIUM] backend/services/sync.py:156 - Missing error handling for OAuth token refresh failure
-```
-
-**Output Story:**
-```json
-{
-  "id": "REV-003",
-  "title": "Fix: Add error handling for OAuth token refresh",
-  "description": "As a developer, I need to handle OAuth token refresh failures so that sync operations fail gracefully with clear error messages.",
-  "acceptanceCriteria": [
-    "Address: Add exception handling at backend/services/sync.py:156",
-    "Log token refresh failures with appropriate level",
-    "Return meaningful error to caller",
-    "Verify fix doesn't introduce regressions",
-    "Typecheck passes"
-  ],
-  "priority": 3,
-  "passes": false,
-  "notes": "Code Review: Missing error handling for OAuth token refresh failure"
-}
-```
-
-### Example 4: QA Finding
+### Example 3: QA Finding
 
 **Input Finding:**
 ```
@@ -294,19 +269,6 @@ For a code review that found 1 CRITICAL and 2 HIGH issues:
       "priority": 2,
       "passes": false,
       "notes": "Code Review: Race condition when multiple syncs triggered"
-    },
-    {
-      "id": "REV-004",
-      "title": "Fix: Add error handling for OAuth token refresh",
-      "description": "As a developer, I need to handle OAuth token refresh failures gracefully.",
-      "acceptanceCriteria": [
-        "Address: Add exception handling at backend/services/sync.py:156",
-        "Log failures appropriately",
-        "Typecheck passes"
-      ],
-      "priority": 3,
-      "passes": false,
-      "notes": "Code Review: Missing error handling for OAuth token refresh"
     }
   ]
 }
@@ -337,7 +299,7 @@ Source: {Code Review|QA Verification}
 Issues converted: {count}
 - CRITICAL: {n}
 - HIGH: {n}
-- MEDIUM: {n}
+(MEDIUM/LOW issues are advisory only and not included)
 
 Saved to: {state/remediation-prd.json|state/qa-remediation-prd.json}
 Copied to: .claude/plugins/ralph-advanced/ralph-simple/prd.json

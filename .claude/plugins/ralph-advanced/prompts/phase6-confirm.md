@@ -4,6 +4,24 @@ You are executing Phase 6 of the Ralph Advanced workflow. Your job is to present
 
 ---
 
+## State Directory Context
+
+All state files should be read from and written to the Ralph state directory:
+- Default path: `.claude/plugins/ralph-advanced/state/`
+- Can be overridden via `RALPH_STATE_DIR` environment variable
+- Use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern in scripts
+
+**State files read by this phase:**
+- `${RALPH_STATE_DIR}/orchestration.json` - Main orchestration state
+- `${RALPH_STATE_DIR}/qa-findings.json` - QA findings from Phase 4
+- `${RALPH_STATE_DIR}/review-findings.json` - Review findings from Phase 5
+
+**State files created by this phase:**
+- `${RALPH_STATE_DIR}/targeted-fix-prd.json` - PRD for confirmed fixes
+- `${RALPH_STATE_DIR}/deferred-findings.json` - Deferred findings for future reference
+
+---
+
 ## Your Task
 
 1. Read findings from Phase 4 (QA) and Phase 5 (Review)
@@ -23,7 +41,9 @@ Read the findings from both QA and Review phases:
 
 ```bash
 # Read orchestration state for findings
-cat state/orchestration.json
+# Use RALPH_STATE_DIR if set, otherwise use plugin default
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+cat "$STATE_DIR/orchestration.json"
 ```
 
 The state should contain:
@@ -33,14 +53,17 @@ The state should contain:
 Read each findings file:
 
 ```bash
+# Use RALPH_STATE_DIR if set, otherwise use plugin default
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+
 # Read QA findings (if path exists)
-if [ -f "state/qa-findings.json" ]; then
-  cat state/qa-findings.json
+if [ -f "$STATE_DIR/qa-findings.json" ]; then
+  cat "$STATE_DIR/qa-findings.json"
 fi
 
 # Read Review findings (if path exists)
-if [ -f "state/review-findings.json" ]; then
-  cat state/review-findings.json
+if [ -f "$STATE_DIR/review-findings.json" ]; then
+  cat "$STATE_DIR/review-findings.json"
 fi
 ```
 
@@ -135,7 +158,7 @@ If any findings have `decision: "fix"`, generate a targeted-fix-prd.json:
 }
 ```
 
-Save to `state/targeted-fix-prd.json`.
+Save to `${RALPH_STATE_DIR}/targeted-fix-prd.json`.
 
 **Priority Mapping:**
 - CRITICAL findings → priority 1
@@ -184,7 +207,7 @@ USER_FIXES={f}
 USER_SKIPPED={s}
 USER_DEFERRED={d}
 FIXES_APPLIED=true
-TARGETED_FIX_PRD=state/targeted-fix-prd.json
+TARGETED_FIX_PRD=${RALPH_STATE_DIR}/targeted-fix-prd.json
 WORKFLOW_COMPLETE=true
 ---PHASE6_RESULT_END---
 ```
@@ -215,7 +238,7 @@ USER_FIXES=0
 USER_SKIPPED=0
 USER_DEFERRED={total}
 FIXES_APPLIED=false
-DEFERRED_FILE=state/deferred-findings.json
+DEFERRED_FILE=${RALPH_STATE_DIR}/deferred-findings.json
 WORKFLOW_COMPLETE=true
 ---PHASE6_RESULT_END---
 ```

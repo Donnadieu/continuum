@@ -4,6 +4,18 @@ You are executing Phase 4 of the Ralph Advanced workflow. Your job is to assess 
 
 ---
 
+## State Directory Context
+
+All state files should be written to the Ralph state directory:
+- Default path: `.claude/plugins/ralph-advanced/state/`
+- Can be overridden via `RALPH_STATE_DIR` environment variable
+- Use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern in scripts
+
+**State files created by this phase:**
+- `${RALPH_STATE_DIR}/qa-findings.json` - QA findings for Phase 6
+
+---
+
 ## Your Task
 
 1. Read the PRD and understand what was implemented
@@ -221,8 +233,11 @@ After verification, assess the results and save findings to state for Phase 6:
 **Save findings to state file:**
 
 ```bash
-# Save QA findings to state/qa-findings.json
-cat > state/qa-findings.json << 'EOF'
+# Save QA findings to the Ralph state directory
+# Use RALPH_STATE_DIR if set, otherwise use plugin default
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+mkdir -p "$STATE_DIR"
+cat > "$STATE_DIR/qa-findings.json" << 'EOF'
 {
   "phase": "qa",
   "timestamp": "{ISO timestamp}",
@@ -283,7 +298,7 @@ VERIFICATION_METHOD={method}
 CHECKS_PASSED={n}
 CHECKS_FAILED={m}
 ISSUES_FOUND={description}
-FINDINGS_FILE=state/qa-findings.json
+FINDINGS_FILE=${RALPH_STATE_DIR}/qa-findings.json
 ---PHASE4_RESULT_END---
 ```
 
@@ -384,7 +399,7 @@ Phase 4 is complete when ONE of these is true:
 3. Test GET /api/v1/users/{id}
 4. Expected: 200 with user data
 5. Actual: 500 Internal Server Error
-6. Save findings to state/qa-findings.json
+6. Save findings to ${RALPH_STATE_DIR}/qa-findings.json
 7. Output QA_STATUS=FINDINGS with findings file path
 8. Proceed to Phase 5 (Review)
 9. Phase 6 will present findings to user for confirmation
