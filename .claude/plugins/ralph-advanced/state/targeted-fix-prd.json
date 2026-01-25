@@ -1,0 +1,50 @@
+{
+  "project": "Targeted Fixes - Chat Experience Enhancement",
+  "branchName": "chat-experience-enhancement",
+  "description": "User-confirmed fixes from QA findings - test infrastructure issues",
+  "userStories": [
+    {
+      "id": "FIX-001",
+      "title": "Fix: Chat API URL Construction in Tests",
+      "description": "As a developer, I need to fix the streamChatResponse() URL parsing in tests so that the jsdom test environment can properly handle API calls.",
+      "acceptanceCriteria": [
+        "Add globalThis.fetch mock or configure base URL for jsdom environment",
+        "All 3 chat streaming tests pass without URL parsing errors",
+        "Verify fix doesn't introduce regressions in other tests",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "User confirmed from QA: streamChatResponse() uses relative URL /api/v1/chat/stream which fails in jsdom. File: frontend/src/pages/__tests__/chat.test.tsx"
+    },
+    {
+      "id": "FIX-002",
+      "title": "Fix: Chat Evidence Panel Test Mocking",
+      "description": "As a developer, I need to update the chat tests to properly mock streamChatResponse() with evidence data so that evidence panel tests can verify correct rendering.",
+      "acceptanceCriteria": [
+        "Mock streamChatResponse() to return messages with evidence arrays",
+        "All 4 evidence-related tests pass (evidence buttons, tooltips, panel)",
+        "Verify fix doesn't introduce regressions in other tests",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "User confirmed from QA: Tests expect MOCK_MESSAGES with evidence data but streaming API integration removed mock data. File: frontend/src/pages/__tests__/chat.test.tsx"
+    },
+    {
+      "id": "FIX-003",
+      "title": "Fix: PromptQueue Disabled State During Mutations",
+      "description": "As a developer, I need to fix the PromptQueue component to properly disable buttons during mutation operations so that users cannot trigger multiple actions simultaneously.",
+      "acceptanceCriteria": [
+        "Skip buttons are disabled when isSubmitting or isResponding is true",
+        "Submit buttons are disabled when isSubmitting or isResponding is true",
+        "All 3 PromptQueue mutation-related tests pass",
+        "Verify fix doesn't introduce regressions in other tests",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "User confirmed from QA: Skip and submit buttons remain enabled during mutation operations. File: frontend/src/components/prompts/__tests__/PromptQueue.test.tsx"
+    }
+  ]
+}

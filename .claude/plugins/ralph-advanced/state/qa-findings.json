@@ -1,0 +1,64 @@
+{
+  "phase": "qa",
+  "timestamp": "2026-01-25T21:15:00Z",
+  "feature_type": "UI_API",
+  "verification_method": "Test",
+  "findings": [
+    {
+      "id": "QA-001",
+      "criterion": "Typecheck passes (all user stories)",
+      "status": "PASS",
+      "expected": "No TypeScript errors",
+      "actual": "TypeScript check passed successfully",
+      "severity": "N/A",
+      "evidence": "npm run check completed with no errors"
+    },
+    {
+      "id": "QA-002",
+      "criterion": "Chat API URL construction in tests",
+      "status": "FAIL",
+      "expected": "Tests should properly mock fetch or handle relative URLs",
+      "actual": "TypeError: Failed to parse URL from /api/v1/chat/stream - streamChatResponse() uses relative URL which fails in jsdom test environment",
+      "severity": "HIGH",
+      "evidence": "src/pages/__tests__/chat.test.tsx - 3 failures with same URL error",
+      "file": "frontend/src/pages/__tests__/chat.test.tsx",
+      "fix_suggestion": "Add globalThis.fetch mock in test setup or use MSW to intercept API calls"
+    },
+    {
+      "id": "QA-003",
+      "criterion": "Chat evidence panel tests",
+      "status": "FAIL",
+      "expected": "Evidence buttons should be rendered when message has evidence",
+      "actual": "Unable to find element by: [data-testid=/^evidence-/] - Tests expect MOCK_MESSAGES with evidence data but streaming API integration removed mock data",
+      "severity": "HIGH",
+      "evidence": "src/pages/__tests__/chat.test.tsx - 4 evidence-related test failures",
+      "file": "frontend/src/pages/__tests__/chat.test.tsx",
+      "fix_suggestion": "Update test setup to mock streamChatResponse() and provide evidence data in mocked responses"
+    },
+    {
+      "id": "QA-004",
+      "criterion": "PromptQueue disabled state during mutations",
+      "status": "FAIL",
+      "expected": "All prompt cards should be disabled while submitting/responding",
+      "actual": "Skip buttons and submit buttons remain enabled during mutation operations",
+      "severity": "MEDIUM",
+      "evidence": "src/components/prompts/__tests__/PromptQueue.test.tsx - 3 failures: buttons not disabled as expected",
+      "file": "frontend/src/components/prompts/__tests__/PromptQueue.test.tsx",
+      "fix_suggestion": "Check isSubmitting/isResponding state propagation to PromptCard disabled props"
+    }
+  ],
+  "summary": {
+    "total_checks": 726,
+    "passed": 716,
+    "failed": 10,
+    "typecheck": "PASS",
+    "overall": "FAIL"
+  },
+  "affected_files": [
+    "frontend/src/pages/__tests__/chat.test.tsx",
+    "frontend/src/components/prompts/__tests__/PromptQueue.test.tsx",
+    "frontend/src/lib/api.ts",
+    "frontend/src/pages/chat.tsx"
+  ],
+  "notes": "Main issues are test infrastructure problems: 1) Missing fetch mock for streaming API in test environment, 2) Missing evidence data mocks after removing MOCK_MESSAGES, 3) Button disabled state not propagating correctly in PromptQueue component"
+}
