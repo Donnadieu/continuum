@@ -1226,14 +1226,14 @@ You are executing Phase 2 of the Ralph Advanced workflow.
 ## Your Task
 
 1. Read the PRD at \`.claude/plugins/ralph-advanced/ralph-simple/prd.json\`
-2. Read progress at \`state/progress.txt\` (check Codebase Patterns first)
+2. Read progress at \`.claude/plugins/ralph-advanced/ralph-simple/progress.txt\` (check Codebase Patterns first)
 3. Verify you're on the correct branch from PRD \`branchName\`
 4. Find the highest priority user story where \`passes: false\`
 5. Implement that single user story
 6. Run quality checks (typecheck, lint, test)
 7. Commit: \`git commit -m 'feat: [Story ID] - Story Title'\`
 8. Update PRD: set \`passes: true\` for completed story
-9. Append progress to \`state/progress.txt\`
+9. Append progress to \`.claude/plugins/ralph-advanced/ralph-simple/progress.txt\`
 10. Repeat until ALL stories have \`passes: true\`
 
 ## Important
