@@ -80,10 +80,13 @@ First, check if the dev-browser skill is available:
 ```bash
 # Check standard Claude Code skill paths
 # Also supports custom path via RALPH_DEV_BROWSER_PATH environment variable
+# First checks bundled location within ralph-advanced plugin
 DEV_BROWSER_PATHS=(
   "${RALPH_DEV_BROWSER_PATH:-}"
+  ".claude/plugins/ralph-advanced/skills/dev-browser"
   ".claude/skills/dev-browser"
   "$HOME/.claude/skills/dev-browser"
+  "$HOME/.claude/plugins/cache/claude-plugins-official/dev-browser/1.0.0"
   ".claude/plugins/dev-browser"
   "$HOME/.claude/plugins/dev-browser"
 )
