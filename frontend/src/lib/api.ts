@@ -184,6 +184,7 @@ interface RawSuggestedPrompt {
 export interface StreamChunk {
   token: string;
   done: boolean;
+  error?: boolean;  // True if this chunk represents an error
   conversation_id?: string;
   entities?: Array<{ name: string; type: string; confidence: number }>;
   confidence?: number;

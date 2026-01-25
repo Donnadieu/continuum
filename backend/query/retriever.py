@@ -12,6 +12,7 @@ This module serves as the main orchestrator, delegating to:
 - response.py: Response generation with citations
 """
 
+import asyncio
 import re
 import structlog
 from typing import Any, Dict, List, Optional, Union
@@ -264,30 +265,20 @@ class RetrievalOrchestrator:
         if error_result:
             return error_result
 
+        # Run all queries in parallel for better performance
+        entity_task = self.evidence_retriever.lookup_entity_by_name(user_id_str, person_name)
+        rel_task = self.evidence_retriever.query_relationships(user_id_str, [person_name], [])
+        episode_task = self.evidence_retriever.query_episodes(user_id_str, [person_name])
+        claim_task = self.evidence_retriever.query_semantic_knowledge(user_id_str, [person_name])
+
+        entity_results, rel_results, episode_results, claim_results = await asyncio.gather(
+            entity_task, rel_task, episode_task, claim_task
+        )
+
         evidence: List[Dict[str, Any]] = []
-
-        # Get the person entity with episodes
-        entity_results = await self.evidence_retriever.lookup_entity_by_name(
-            user_id_str, person_name
-        )
         evidence.extend(entity_results)
-
-        # Get relationships involving this person
-        rel_results = await self.evidence_retriever.query_relationships(
-            user_id_str, [person_name], []
-        )
         evidence.extend(rel_results)
-
-        # Get recent episodes involving this person
-        episode_results = await self.evidence_retriever.query_episodes(
-            user_id_str, [person_name]
-        )
         evidence.extend(episode_results)
-
-        # Get any claims about this person
-        claim_results = await self.evidence_retriever.query_semantic_knowledge(
-            user_id_str, [person_name]
-        )
         evidence.extend(claim_results)
 
         # Generate response using the collected evidence, with personalization
@@ -319,24 +310,18 @@ class RetrievalOrchestrator:
         if error_result:
             return error_result
 
+        # Run all queries in parallel for better performance
+        entity_task = self.evidence_retriever.lookup_entity_by_name(user_id_str, person_name)
+        rel_task = self.evidence_retriever.query_relationships(user_id_str, [person_name], [])
+        episode_task = self.evidence_retriever.query_episodes(user_id_str, [person_name])
+
+        entity_results, rel_results, episode_results = await asyncio.gather(
+            entity_task, rel_task, episode_task
+        )
+
         evidence: List[Dict[str, Any]] = []
-
-        # Get the person entity
-        entity_results = await self.evidence_retriever.lookup_entity_by_name(
-            user_id_str, person_name
-        )
         evidence.extend(entity_results)
-
-        # Focus on relationships for this query
-        rel_results = await self.evidence_retriever.query_relationships(
-            user_id_str, [person_name], []
-        )
         evidence.extend(rel_results)
-
-        # Get episodes that might show how they met
-        episode_results = await self.evidence_retriever.query_episodes(
-            user_id_str, [person_name]
-        )
         evidence.extend(episode_results)
 
         # Generate response using the collected evidence, with personalization

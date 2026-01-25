@@ -9,7 +9,6 @@ import { useOnboarding } from "@/hooks/use-onboarding";
 import { Loader2 } from "lucide-react";
 
 // Pages
-import HomePage from "@/pages/home";
 import MemoryPage from "@/pages/memory";
 import SourcesPage from "@/pages/sources";
 import LandingPage from "@/pages/landing";
@@ -18,6 +17,7 @@ import ChatPage from "@/pages/chat";
 import DashboardPage from "@/pages/dashboard";
 import ResetPasswordPage from "@/pages/reset-password";
 import NotFound from "@/pages/not-found";
+import { Redirect } from "wouter";
 
 function Router() {
   const { user, isLoading: authLoading } = useAuth();
@@ -62,7 +62,7 @@ function Router() {
   // User is authenticated and onboarded - show main app
   return (
     <Switch>
-      <Route path="/" component={HomePage} />
+      <Route path="/">{() => <Redirect to="/chat" />}</Route>
       <Route path="/chat" component={ChatPage} />
       <Route path="/dashboard" component={DashboardPage} />
       <Route path="/memory" component={MemoryPage} />

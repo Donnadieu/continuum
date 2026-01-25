@@ -20,7 +20,7 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
   const { logout, user } = useAuth();
 
   const navItems = [
-    { label: "Chat", icon: MessageSquare, href: "/" },
+    { label: "Chat", icon: MessageSquare, href: "/chat" },
     { label: "Memory", icon: Brain, href: "/memory" },
     { label: "Data Sources", icon: Database, href: "/sources" },
   ];

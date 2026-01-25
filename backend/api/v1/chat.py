@@ -24,7 +24,7 @@ from backend.api.v1.schemas.entities import EntityBrief
 from backend.config import get_settings
 from backend.db.models.user import User
 from backend.db.repositories import ConversationRepository, MessageRepository
-from backend.db.session import get_db_session
+from backend.db.session import get_db_session, get_session_factory
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
 from backend.middleware.rate_limit import limiter, RateLimitConfig
@@ -314,7 +314,7 @@ async def stream_message(
                     # Add space before word except for first word
                     token = word if i == 0 else " " + word
                     chunk = StreamChunk(token=token, done=False)
-                    yield json.dumps(chunk.model_dump()) + "\n"
+                    yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
                 # Build entities from result
                 entities = []
@@ -341,9 +341,9 @@ async def stream_message(
                     confidence=result.confidence,
                     suggested_prompts=suggested_prompts,
                 )
-                yield json.dumps(final_chunk.model_dump()) + "\n"
+                yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
                 # Store the response
-                async with get_db_session() as session:
+                async with get_session_factory()() as session:
                     msg_repo = MessageRepository(session)
                     await msg_repo.create_assistant_message(
                         conversation_id=conversation_id,
@@ -359,12 +359,55 @@ async def stream_message(
             )
 
             if not evidence:
-                chunk = StreamChunk(
-                    token="I don't have information about that in my knowledge base.",
+                # No evidence found - use conversational response like non-streaming path
+                conversational_prompt = f"""You are Continuum, a friendly personal AI assistant who knows the user well.
+Think of yourself as a helpful friend with great memory - casual, warm, and genuinely useful.
+
+The user's message doesn't require looking up specific facts, so just have a natural conversation.
+
+YOUR PERSONALITY:
+- Warm and friendly, like chatting with a knowledgeable friend
+- Casual but helpful - never stuffy or overly formal
+- Concise and to the point - no unnecessary filler
+- Genuine and honest - if you don't know something, just say so
+
+GUIDELINES:
+- Greet them warmly if they're saying hi, and let them know you're happy to help
+- For general questions, help them out naturally
+- If they ask about their personal data, mention you can help them search through
+  their emails, calendar, contacts, and notes - just ask!
+- Keep it brief and conversational - no need for formal sign-offs
+
+User message: {chat_request.message}
+
+Respond as a friendly, helpful companion:"""
+
+                full_response = ""
+                async for token in llm.generate_stream(
+                    prompt=conversational_prompt,
+                    temperature=0.7,
+                ):
+                    full_response += token
+                    chunk = StreamChunk(token=token, done=False)
+                    yield json.dumps(chunk.model_dump(mode="json")) + "\n"
+
+                # Final chunk
+                final_chunk = StreamChunk(
+                    token="",
                     done=True,
                     conversation_id=conversation_id,
+                    confidence=0.0,  # No evidence backing this response
                 )
-                yield json.dumps(chunk.model_dump()) + "\n"
+                yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
+
+                # Store the conversational response
+                async with get_session_factory()() as session:
+                    msg_repo = MessageRepository(session)
+                    await msg_repo.create_assistant_message(
+                        conversation_id=conversation_id,
+                        content=full_response,
+                    )
+                    await session.commit()
                 return
 
             # Format evidence for prompt
@@ -373,8 +416,8 @@ async def stream_message(
             )
 
             # Include user context for personalization (matches non-streaming path)
-            context_text = user_context.format_context() if hasattr(user_context, 'format_context') else ""
-            user_name = user_context.get_name() if hasattr(user_context, 'get_name') else "there"
+            context_text = user_context.format_context()
+            user_name = user_context.get_name()
 
             prompt = f"""You are answering questions for {user_name} based on their personal knowledge base.
 
@@ -396,7 +439,7 @@ Provide a helpful, personalized response:"""
             ):
                 full_response += token
                 chunk = StreamChunk(token=token, done=False)
-                yield json.dumps(chunk.model_dump()) + "\n"
+                yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
             # Calculate confidence (guard against empty evidence)
             avg_confidence = (
@@ -426,10 +469,10 @@ Provide a helpful, personalized response:"""
                 confidence=avg_confidence,
                 suggested_prompts=suggested_prompts,
             )
-            yield json.dumps(final_chunk.model_dump()) + "\n"
+            yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
 
             # Store the complete response using a new session
-            async with get_db_session() as session:
+            async with get_session_factory()() as session:
                 msg_repo = MessageRepository(session)
                 await msg_repo.create_assistant_message(
                     conversation_id=conversation_id,
@@ -443,9 +486,10 @@ Provide a helpful, personalized response:"""
             error_chunk = StreamChunk(
                 token="I encountered an issue processing your request. Please try again.",
                 done=True,
+                error=True,  # Distinguish error chunks from successful completion
                 conversation_id=conversation_id,
             )
-            yield json.dumps(error_chunk.model_dump()) + "\n"
+            yield json.dumps(error_chunk.model_dump(mode="json")) + "\n"
 
         finally:
             if graph.is_connected:

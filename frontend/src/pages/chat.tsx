@@ -1,12 +1,12 @@
-import { useState, useRef, useCallback } from "react";
+import { ChatInput, ChatMessage, EvidenceCard } from "@/components/chat";
 import { SidebarLayout } from "@/components/layout";
-import { ChatMessage, EvidenceCard, ChatInput } from "@/components/chat";
-import { AnimatePresence } from "framer-motion";
-import { streamChatResponse, promptsApi } from "@/lib/api";
+import { promptsApi, streamChatResponse } from "@/lib/api";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
+import { AnimatePresence } from "framer-motion";
+import { useCallback, useRef, useState } from "react";
 
 interface ChatMessageData {
-  id: string;  // Stable key for React rendering
+  id: string; // Stable key for React rendering
   role: "user" | "assistant";
   content: string;
   evidence?: EvidenceItem[];
@@ -22,148 +22,168 @@ export default function ChatPage() {
     {
       id: "initial-greeting",
       role: "assistant",
-      content: "Hello! I'm Continuum, your personal knowledge assistant. I have access to your connected notes, emails, and calendar. How can I help you today?"
-    }
+      content:
+        "Hello! I'm Continuum, your personal knowledge assistant. I have access to your connected notes, emails, and calendar. How can I help you today?",
+    },
   ]);
-  const [selectedEvidence, setSelectedEvidence] = useState<EvidenceItem | null>(null);
+  const [selectedEvidence, setSelectedEvidence] = useState<EvidenceItem | null>(
+    null,
+  );
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const handleSendMessage = useCallback(async (message: string) => {
-    // Clear any previous error
-    setError(null);
+  const handleSendMessage = useCallback(
+    async (message: string) => {
+      // Clear any previous error
+      setError(null);
 
-    // Generate stable IDs for this message pair
-    const userMsgId = generateMessageId();
-    const assistantMsgId = generateMessageId();
+      // Generate stable IDs for this message pair
+      const userMsgId = generateMessageId();
+      const assistantMsgId = generateMessageId();
 
-    // Add user message immediately
-    setMessages(prev => [...prev, { id: userMsgId, role: "user", content: message }]);
+      // Add user message immediately
+      setMessages((prev) => [
+        ...prev,
+        { id: userMsgId, role: "user", content: message },
+      ]);
 
-    // Start streaming state
-    setIsStreaming(true);
+      // Start streaming state
+      setIsStreaming(true);
 
-    // Create abort controller for cancellation
-    abortControllerRef.current = new AbortController();
+      // Abort any existing request before starting a new one (prevents race conditions)
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = new AbortController();
 
-    try {
-      let fullResponse = "";
+      try {
+        let fullResponse = "";
 
-      // Add placeholder for assistant message
-      setMessages(prev => [...prev, { id: assistantMsgId, role: "assistant", content: "" }]);
+        // Add placeholder for assistant message
+        setMessages((prev) => [
+          ...prev,
+          { id: assistantMsgId, role: "assistant", content: "" },
+        ]);
 
-      // Stream the response
-      for await (const chunk of streamChatResponse(
-        { message, conversationId: conversationId || undefined },
-        abortControllerRef.current.signal
-      )) {
-        if (chunk.token) {
-          fullResponse += chunk.token;
-          // Update the assistant message by ID (not assuming it's the last one)
-          setMessages(prev => {
-            return prev.map(msg =>
-              msg.id === assistantMsgId
-                ? { ...msg, content: fullResponse }
-                : msg
-            );
-          });
-        }
-
-        // Handle final chunk
-        if (chunk.done) {
-          // Update conversation ID for continuity
-          if (chunk.conversation_id) {
-            setConversationId(chunk.conversation_id);
-          }
-
-          // Process suggested_prompts for progressive capture
-          if (chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
-            // Convert snake_case from API to camelCase for frontend
-            const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(p => ({
-              promptType: p.prompt_type,
-              question: p.question,
-              entityId: p.entity_id || null,
-              entityName: p.entity_name || null,
-              options: p.options.map(opt => ({
-                value: opt.value,
-                label: opt.label,
-              })),
-            }));
-
-            // Update the assistant message with suggested prompts by ID
-            setMessages(prev => {
-              return prev.map(msg =>
+        // Stream the response
+        for await (const chunk of streamChatResponse(
+          { message, conversationId: conversationId || undefined },
+          abortControllerRef.current.signal,
+        )) {
+          if (chunk.token) {
+            fullResponse += chunk.token;
+            // Update the assistant message by ID (not assuming it's the last one)
+            setMessages((prev) => {
+              return prev.map((msg) =>
                 msg.id === assistantMsgId
-                  ? { ...msg, suggestedPrompts: prompts }
-                  : msg
+                  ? { ...msg, content: fullResponse }
+                  : msg,
               );
             });
           }
+
+          // Handle final chunk
+          if (chunk.done) {
+            // Update conversation ID for continuity (even on error, so user can retry)
+            if (chunk.conversation_id) {
+              setConversationId(chunk.conversation_id);
+            }
+
+            // Check if this is an error response
+            if (chunk.error) {
+              // The token contains the error message, message is already updated
+              // Don't process suggested prompts for error responses
+              break;
+            }
+
+            // Process suggested_prompts for progressive capture
+            if (chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
+              // Convert snake_case from API to camelCase for frontend
+              const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(
+                (p) => ({
+                  promptType: p.prompt_type,
+                  question: p.question,
+                  entityId: p.entity_id || null,
+                  entityName: p.entity_name || null,
+                  options: p.options.map((opt) => ({
+                    value: opt.value,
+                    label: opt.label,
+                  })),
+                }),
+              );
+
+              // Update the assistant message with suggested prompts by ID
+              setMessages((prev) => {
+                return prev.map((msg) =>
+                  msg.id === assistantMsgId
+                    ? { ...msg, suggestedPrompts: prompts }
+                    : msg,
+                );
+              });
+            }
+          }
         }
-      }
 
-      // Final message is already updated with full content
-
-    } catch (err) {
-      // Handle abort (user cancelled)
-      if (err instanceof Error && err.name === "AbortError") {
-        return;
-      }
-
-      setError(err instanceof Error ? err.message : "Failed to send message");
-
-      // Remove the empty assistant message on error
-      setMessages(prev => {
-        const lastMsg = prev[prev.length - 1];
-        if (lastMsg?.role === "assistant" && !lastMsg.content) {
-          return prev.slice(0, -1);
+        // Final message is already updated with full content
+      } catch (err) {
+        // Handle abort (user cancelled)
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
         }
-        return prev;
-      });
 
-      console.error("Chat error:", err);
-    } finally {
-      setIsStreaming(false);
-      abortControllerRef.current = null;
-    }
-  }, [conversationId]);
+        setError(err instanceof Error ? err.message : "Failed to send message");
+
+        // Remove the empty assistant message on error (use ID to avoid race conditions)
+        setMessages((prev) =>
+          prev.filter((msg) => msg.id !== assistantMsgId || msg.content),
+        );
+
+        console.error("Chat error:", err);
+      } finally {
+        setIsStreaming(false);
+        abortControllerRef.current = null;
+      }
+    },
+    [conversationId],
+  );
 
   // Handle responding to suggested prompts
   // Inline prompts are not persisted, so we create the prompt first, then respond to apply the answer to Neo4j
-  const handlePromptRespond = useCallback(async (prompt: SuggestedPrompt, answer: string) => {
-    let createdPromptId: string | null = null;
+  const handlePromptRespond = useCallback(
+    async (prompt: SuggestedPrompt, answer: string) => {
+      let createdPromptId: string | null = null;
 
-    try {
-      // Step 1: Create the prompt in the database
-      const createdPrompt = await promptsApi.create({
-        promptType: prompt.promptType,
-        question: prompt.question,
-        entityId: prompt.entityId,
-        entityType: "person", // Inline prompts are always for person entities
-        entityName: prompt.entityName,
-        options: prompt.options,
-        allowCustom: true,
-        priority: 0,
-      });
-      createdPromptId = createdPrompt.id;
+      try {
+        // Step 1: Create the prompt in the database
+        const createdPrompt = await promptsApi.create({
+          promptType: prompt.promptType,
+          question: prompt.question,
+          entityId: prompt.entityId,
+          entityType: "person", // Inline prompts are always for person entities
+          entityName: prompt.entityName,
+          options: prompt.options,
+          allowCustom: true,
+          priority: 0,
+        });
+        createdPromptId = createdPrompt.id;
 
-      // Step 2: Respond to the prompt (this applies the answer to Neo4j)
-      await promptsApi.respond(createdPrompt.id, { answer });
-    } catch (err) {
-      // If respond failed but create succeeded, clean up the orphaned prompt
-      if (createdPromptId) {
-        try {
-          await promptsApi.dismiss(createdPromptId);
-        } catch (cleanupErr) {
-          console.warn("Could not clean up orphaned prompt:", cleanupErr);
+        // Step 2: Respond to the prompt (this applies the answer to Neo4j)
+        await promptsApi.respond(createdPrompt.id, { answer });
+      } catch (err) {
+        // If respond failed but create succeeded, clean up the orphaned prompt
+        if (createdPromptId) {
+          try {
+            await promptsApi.dismiss(createdPromptId);
+          } catch (cleanupErr) {
+            console.warn("Could not clean up orphaned prompt:", cleanupErr);
+          }
         }
+        console.warn("Could not persist prompt response:", err);
+        throw err; // Re-throw so ChatMessage can handle the error state
       }
-      console.warn("Could not persist prompt response:", err);
-      throw err; // Re-throw so ChatMessage can handle the error state
-    }
-  }, []);
+    },
+    [],
+  );
 
   return (
     <SidebarLayout>
@@ -181,7 +201,12 @@ export default function ChatPage() {
                     content={msg.content}
                     evidence={msg.evidence}
                     onEvidenceClick={setSelectedEvidence}
-                    isStreaming={isStreaming && i === messages.length - 1 && msg.role === "assistant" && !msg.content}
+                    isStreaming={
+                      isStreaming &&
+                      i === messages.length - 1 &&
+                      msg.role === "assistant" &&
+                      !msg.content
+                    }
                     suggestedPrompts={msg.suggestedPrompts}
                     onPromptRespond={handlePromptRespond}
                   />
@@ -198,10 +223,7 @@ export default function ChatPage() {
           </div>
 
           {/* Chat Input */}
-          <ChatInput
-            onSend={handleSendMessage}
-            disabled={isStreaming}
-          />
+          <ChatInput onSend={handleSendMessage} disabled={isStreaming} />
         </div>
 
         {/* Evidence Panel */}
