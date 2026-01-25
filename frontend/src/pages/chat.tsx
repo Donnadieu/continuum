@@ -6,15 +6,21 @@ import { streamChatResponse, promptsApi } from "@/lib/api";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 
 interface ChatMessageData {
+  id: string;  // Stable key for React rendering
   role: "user" | "assistant";
   content: string;
   evidence?: EvidenceItem[];
   suggestedPrompts?: SuggestedPrompt[];
 }
 
+// Generate unique message IDs
+let messageIdCounter = 0;
+const generateMessageId = () => `msg-${Date.now()}-${++messageIdCounter}`;
+
 export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessageData[]>([
     {
+      id: "initial-greeting",
       role: "assistant",
       content: "Hello! I'm Continuum, your personal knowledge assistant. I have access to your connected notes, emails, and calendar. How can I help you today?"
     }
@@ -29,8 +35,12 @@ export default function ChatPage() {
     // Clear any previous error
     setError(null);
 
+    // Generate stable IDs for this message pair
+    const userMsgId = generateMessageId();
+    const assistantMsgId = generateMessageId();
+
     // Add user message immediately
-    setMessages(prev => [...prev, { role: "user", content: message }]);
+    setMessages(prev => [...prev, { id: userMsgId, role: "user", content: message }]);
 
     // Start streaming state
     setIsStreaming(true);
@@ -42,7 +52,7 @@ export default function ChatPage() {
       let fullResponse = "";
 
       // Add placeholder for assistant message
-      setMessages(prev => [...prev, { role: "assistant", content: "" }]);
+      setMessages(prev => [...prev, { id: assistantMsgId, role: "assistant", content: "" }]);
 
       // Stream the response
       for await (const chunk of streamChatResponse(
@@ -125,6 +135,8 @@ export default function ChatPage() {
   // Handle responding to suggested prompts
   // Inline prompts are not persisted, so we create the prompt first, then respond to apply the answer to Neo4j
   const handlePromptRespond = useCallback(async (prompt: SuggestedPrompt, answer: string) => {
+    let createdPromptId: string | null = null;
+
     try {
       // Step 1: Create the prompt in the database
       const createdPrompt = await promptsApi.create({
@@ -137,11 +149,19 @@ export default function ChatPage() {
         allowCustom: true,
         priority: 0,
       });
+      createdPromptId = createdPrompt.id;
 
       // Step 2: Respond to the prompt (this applies the answer to Neo4j)
       await promptsApi.respond(createdPrompt.id, { answer });
     } catch (err) {
-      // Log but don't fail - the UI already shows confirmation
+      // If respond failed but create succeeded, clean up the orphaned prompt
+      if (createdPromptId) {
+        try {
+          await promptsApi.dismiss(createdPromptId);
+        } catch (cleanupErr) {
+          console.warn("Could not clean up orphaned prompt:", cleanupErr);
+        }
+      }
       console.warn("Could not persist prompt response:", err);
       throw err; // Re-throw so ChatMessage can handle the error state
     }
@@ -158,7 +178,7 @@ export default function ChatPage() {
               <AnimatePresence initial={false}>
                 {messages.map((msg, i) => (
                   <ChatMessage
-                    key={i}
+                    key={msg.id}
                     role={msg.role}
                     content={msg.content}
                     evidence={msg.evidence}

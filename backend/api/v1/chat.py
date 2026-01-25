@@ -276,12 +276,37 @@ async def stream_message(
         graph = await get_neo4j_service()
         llm = get_llm_provider()
 
+        # Create user context for personalized responses (matches non-streaming path)
+        user_context = UserContext(
+            display_name=user_info.get("display_name") or "",
+            email=user_info.get("email") or "",
+            profession=user_info.get("profession") or "",
+            location=user_info.get("location") or "",
+            about=user_info.get("about") or "",
+        )
+
         try:
             orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
+
+            # Route queries consistently with non-streaming path
+            message_stripped = chat_request.message.strip()
+            message_lower = message_stripped.lower()
+            result = None
 
             # Check for self-referential queries first ("who am I?", etc.)
             if is_self_referential_query(chat_request.message):
                 result = await orchestrator.who_am_i(**user_info)
+            # Check for "who is X" queries
+            elif message_lower.startswith("who is"):
+                person_name = message_stripped[6:].strip().rstrip("?")
+                result = await orchestrator.who_is(user_id, person_name, user_context)
+            # Check for "how do i know X" queries
+            elif message_lower.startswith("how do i know"):
+                person_name = message_stripped[13:].strip().rstrip("?")
+                result = await orchestrator.how_do_i_know(user_id, person_name, user_context)
+
+            # If we got a result from specialized routing, stream it
+            if result is not None:
                 # Stream the response in word chunks (not character by character)
                 words = result.answer.split()
                 for i, word in enumerate(words):
@@ -289,13 +314,31 @@ async def stream_message(
                     token = word if i == 0 else " " + word
                     chunk = StreamChunk(token=token, done=False)
                     yield json.dumps(chunk.model_dump()) + "\n"
+
+                # Build entities from result
+                entities = []
+                for entity in result.entities_mentioned:
+                    if isinstance(entity, dict):
+                        entities.append({
+                            "name": entity.get("name", ""),
+                            "type": entity.get("type", ""),
+                            "confidence": entity.get("confidence", 0.5),
+                        })
+
+                # Generate inline prompts for low-confidence entities
+                suggested_prompts = generate_inline_prompts(
+                    entities=entities,
+                    evidence=[],
+                )
+
                 # Final chunk with metadata
                 final_chunk = StreamChunk(
                     token="",
                     done=True,
                     conversation_id=conversation_id,
-                    entities=[],
+                    entities=entities,
                     confidence=result.confidence,
+                    suggested_prompts=suggested_prompts,
                 )
                 yield json.dumps(final_chunk.model_dump()) + "\n"
                 # Store the response
@@ -308,7 +351,7 @@ async def stream_message(
                     await session.commit()
                 return
 
-            # Get evidence first
+            # General query path - get evidence first
             query_analysis = await orchestrator.analyzer.analyze(chat_request.message)
             evidence = await orchestrator.evidence_retriever.retrieve(
                 user_id, query_analysis, chat_request.message
@@ -328,19 +371,26 @@ async def stream_message(
                 [f"[{e['type'].upper()}] {json.dumps(e, default=str)}" for e in evidence]
             )
 
-            prompt = f"""Generate a helpful response based on this evidence:
+            # Include user context for personalization (matches non-streaming path)
+            context_text = user_context.format_context() if hasattr(user_context, 'format_context') else ""
+            user_name = user_context.get_name() if hasattr(user_context, 'get_name') else "there"
 
+            prompt = f"""You are answering questions for {user_name} based on their personal knowledge base.
+
+{context_text}
+
+Evidence from their data:
 {evidence_text}
 
 Query: {chat_request.message}
 
-Response:"""
+Provide a helpful, personalized response:"""
 
             # Stream response tokens
             full_response = ""
             async for token in llm.generate_stream(
                 prompt=prompt,
-                system_prompt="You are a helpful assistant answering from the user's personal knowledge base.",
+                system_prompt="You are a helpful personal assistant with access to the user's memories, contacts, and calendar. Address them personally and reference specific details from the evidence.",
                 temperature=0.3,
             ):
                 full_response += token
@@ -387,10 +437,12 @@ Response:"""
                 await session.commit()
 
         except Exception as e:
-            logger.error("Streaming error", error=str(e))
+            logger.error("Streaming error", error=str(e), exc_info=True)
+            # Never expose raw error messages to users - could leak sensitive info
             error_chunk = StreamChunk(
-                token=f"Error: {str(e)}",
+                token="I encountered an issue processing your request. Please try again.",
                 done=True,
+                conversation_id=conversation_id,
             )
             yield json.dumps(error_chunk.model_dump()) + "\n"
 

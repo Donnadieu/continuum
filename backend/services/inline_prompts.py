@@ -47,7 +47,7 @@ def generate_inline_prompts(
         List of SuggestedPrompt objects for display in chat UI
     """
     suggested_prompts: List[SuggestedPrompt] = []
-    seen_names: set = set()
+    seen_names: set[str] = set()
 
     # Process entities first - these are directly mentioned
     for entity in entities:
@@ -136,12 +136,15 @@ def _create_relationship_prompt(
     parsed_entity_id = None
     if entity_id:
         try:
-            # Handle URN format: urn:continuum:person:user_id:entity_id
+            # Handle URN format: urn:continuum:person:user_id:entity_id (5 parts)
+            # Or shorter: urn:continuum:type:entity_id (4 parts)
             if ":" in str(entity_id):
                 parts = str(entity_id).split(":")
-                if len(parts) >= 5:
+                # For URN formats, the UUID is always the last segment
+                if len(parts) >= 4 and parts[0] == "urn":
                     parsed_entity_id = UUID(parts[-1])
                 else:
+                    # Not a URN format, try parsing the whole thing
                     parsed_entity_id = UUID(str(entity_id))
             else:
                 parsed_entity_id = UUID(str(entity_id))

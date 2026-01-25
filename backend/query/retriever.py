@@ -68,7 +68,8 @@ def is_self_referential_query(query: str) -> bool:
     """
     query_lower = query.lower().strip()
     for pattern in SELF_REFERENTIAL_PATTERNS:
-        if re.match(pattern, query_lower, re.IGNORECASE):
+        # Query already lowercased, no need for IGNORECASE
+        if re.match(pattern, query_lower):
             return True
     return False
 

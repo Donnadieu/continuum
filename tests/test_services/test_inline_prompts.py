@@ -193,9 +193,18 @@ class TestCreateRelationshipPrompt:
         assert str(prompt.entity_id) == entity_id
 
     def test_parses_urn_format_entity_id(self):
-        """Should parse URN format entity IDs."""
+        """Should parse URN format entity IDs (5-part URN)."""
         entity_uuid = str(uuid4())
         urn = f"urn:continuum:person:user123:{entity_uuid}"
+        prompt = _create_relationship_prompt("John Doe", urn)
+
+        assert prompt.entity_id is not None
+        assert str(prompt.entity_id) == entity_uuid
+
+    def test_parses_short_urn_format_entity_id(self):
+        """Should parse short URN format entity IDs (4-part URN)."""
+        entity_uuid = str(uuid4())
+        urn = f"urn:continuum:person:{entity_uuid}"
         prompt = _create_relationship_prompt("John Doe", urn)
 
         assert prompt.entity_id is not None
