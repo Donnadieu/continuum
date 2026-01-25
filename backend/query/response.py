@@ -65,6 +65,7 @@ class UserContext:
         profession: User's profession for context
         location: User's location for context
         about: User's about text for context
+        custom_aliases: Optional list of custom aliases from user profile
     """
 
     display_name: str = ""
@@ -72,6 +73,7 @@ class UserContext:
     profession: str = ""
     location: str = ""
     about: str = ""
+    custom_aliases: List[str] = field(default_factory=list)
 
     def get_name(self) -> str:
         """Get the user's name for addressing them, with fallback to email prefix."""
@@ -86,6 +88,87 @@ class UserContext:
         name = self.get_name()
         return name.split()[0] if name else "there"
 
+    def get_aliases(self) -> List[str]:
+        """Derive all possible aliases for the user.
+
+        Automatically generates aliases from:
+        - Full display name
+        - First name
+        - Last name
+        - Initials (e.g., "JD" for "John Doe")
+        - Email prefix (part before @)
+        - Custom aliases provided by user
+
+        Returns:
+            List of lowercase aliases for matching
+        """
+        aliases: set[str] = set()
+
+        # Add custom aliases first
+        for alias in self.custom_aliases:
+            if alias:
+                aliases.add(alias.lower().strip())
+
+        # Derive from display_name
+        if self.display_name:
+            name = self.display_name.strip()
+            aliases.add(name.lower())
+
+            parts = name.split()
+            if parts:
+                # First name
+                aliases.add(parts[0].lower())
+                # Last name (if multi-part name)
+                if len(parts) > 1:
+                    aliases.add(parts[-1].lower())
+                    # Full name with just first and last
+                    aliases.add(f"{parts[0].lower()} {parts[-1].lower()}")
+                # Initials (e.g., "JD" for "John Doe")
+                if len(parts) >= 2:
+                    initials = "".join(p[0].upper() for p in parts if p)
+                    aliases.add(initials.lower())
+
+        # Derive from email prefix
+        if self.email:
+            prefix = self.email.split("@")[0].lower()
+            aliases.add(prefix)
+            # Handle common email patterns like john.doe or johndoe
+            if "." in prefix:
+                # Split by dot: john.doe -> ["john", "doe"]
+                email_parts = prefix.split(".")
+                for part in email_parts:
+                    aliases.add(part)
+                # Combined without dot
+                aliases.add("".join(email_parts))
+
+        return list(aliases)
+
+    def is_current_user(self, name: str) -> bool:
+        """Check if a name matches any of the user's aliases.
+
+        Args:
+            name: Name to check (case-insensitive)
+
+        Returns:
+            True if the name matches any known alias
+        """
+        if not name:
+            return False
+
+        name_lower = name.lower().strip()
+        aliases = self.get_aliases()
+
+        # Direct match
+        if name_lower in aliases:
+            return True
+
+        # Check if name contains an alias (for "John Doe <john@example.com>" patterns)
+        for alias in aliases:
+            if len(alias) > 2 and alias in name_lower:
+                return True
+
+        return False
+
     def format_context(self) -> str:
         """Format user context for inclusion in prompts."""
         parts = []
@@ -96,6 +179,20 @@ class UserContext:
         if self.about:
             parts.append(f"- About {self.get_first_name()}: {self.about}")
         return "\n".join(parts) if parts else ""
+
+    def format_aliases_for_prompt(self) -> str:
+        """Format user aliases for inclusion in LLM prompts.
+
+        Returns:
+            String listing user's aliases for the LLM to recognize
+        """
+        aliases = self.get_aliases()
+        if not aliases:
+            return ""
+
+        # Deduplicate and sort for consistent output
+        unique_aliases = sorted(set(aliases))
+        return f"User's name variations to recognize as 'you': {', '.join(unique_aliases)}"
 
 
 # ==============================================================================
@@ -131,6 +228,8 @@ IDENTITY RULES:
 2. When evidence mentions {user_name}'s name or aliases, refer to them as "you" (e.g., "Sarah emailed you" not "Sarah emailed {user_name}")
 3. Use "your" for possession (e.g., "your emails", "your calendar", "your meeting with Sarah")
 4. When describing relationships, frame from their perspective (e.g., "Kelsey is your colleague at Acme")
+5. IMPORTANT: Recognize these name variations as referring to the current user (replace with "you/your"):
+   {user_aliases}
 {user_context}
 
 RESPONSE RULES:
@@ -231,8 +330,11 @@ class ResponseGenerator:
         if user_context:
             user_name = user_context.get_name()
             context_text = user_context.format_context()
+            aliases = user_context.get_aliases()
+            aliases_text = ", ".join(aliases) if aliases else user_name
             prompt = RESPONSE_GENERATION_WITH_IDENTITY_PROMPT.format(
                 user_name=user_name,
+                user_aliases=aliases_text,
                 user_context=context_text,
                 evidence=formatted_evidence,
                 query=query,
