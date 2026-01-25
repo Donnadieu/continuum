@@ -154,12 +154,91 @@ interface ConversationListResponse {
   pagination: import('@/types').PaginationMetadata;
 }
 
+// Stream chunk type for NDJSON parsing
+export interface StreamChunk {
+  token: string;
+  done: boolean;
+  entities?: Array<{ name: string; type: string; confidence: number }>;
+  confidence?: number;
+  suggested_prompts?: import('@/types').SuggestedPrompt[];
+}
+
+/**
+ * Stream chat response from the API.
+ * Yields StreamChunk objects as they arrive via NDJSON.
+ */
+export async function* streamChatResponse(
+  data: import('@/types').ChatRequest,
+  signal?: AbortSignal
+): AsyncGenerator<StreamChunk, void, unknown> {
+  const token = await getAuthToken();
+
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+  };
+
+  if (token) {
+    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${API_BASE}/chat/stream`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(data),
+    signal,
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+    throw new Error(error.detail || `API error: ${response.status}`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('No response body');
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        // Process any remaining data in buffer
+        if (buffer.trim()) {
+          const chunk = JSON.parse(buffer) as StreamChunk;
+          yield chunk;
+        }
+        break;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+
+      // Process complete lines (NDJSON format)
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+
+      for (const line of lines) {
+        if (line.trim()) {
+          const chunk = JSON.parse(line) as StreamChunk;
+          yield chunk;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export const chatApi = {
   send: (data: import('@/types').ChatRequest) =>
     apiRequest<import('@/types').ChatResponse>('/chat', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  stream: streamChatResponse,
   listConversations: (page = 1, pageSize = 20) =>
     apiRequest<ConversationListResponse>(
       `/chat/conversations?page=${page}&page_size=${pageSize}`
