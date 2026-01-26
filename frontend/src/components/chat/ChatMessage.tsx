@@ -1,8 +1,31 @@
 import { cn } from "@/lib/utils";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { motion } from "framer-motion";
-import { Check, Sparkles, X } from "lucide-react";
+import { Calendar, Check, FileText, Mail, Sparkles, User, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
+
+// Map source types to icons and display names
+const sourceTypeConfig: Record<string, { icon: LucideIcon; label: string }> = {
+  google_gmail: { icon: Mail, label: "Email" },
+  gmail: { icon: Mail, label: "Email" },
+  email: { icon: Mail, label: "Email" },
+  google_calendar: { icon: Calendar, label: "Calendar" },
+  calendar: { icon: Calendar, label: "Calendar" },
+  google_contacts: { icon: User, label: "Contact" },
+  contacts: { icon: User, label: "Contact" },
+  contact: { icon: User, label: "Contact" },
+  person: { icon: User, label: "Person" },
+  entity: { icon: User, label: "Source" },
+  notes: { icon: FileText, label: "Note" },
+  manual_notes: { icon: FileText, label: "Note" },
+};
+
+function getSourceConfig(sourceType: string): { icon: LucideIcon; label: string } {
+  // Normalize the source type (lowercase, handle variations)
+  const normalized = sourceType.toLowerCase().replace(/[^a-z_]/g, "");
+  return sourceTypeConfig[normalized] || { icon: FileText, label: sourceType };
+}
 
 export interface ChatMessageProps {
   role: "user" | "assistant";
@@ -178,21 +201,24 @@ export function ChatMessage({
         {/* Evidence Footer */}
         {evidence && evidence.length > 0 && !isStreaming && (
           <div className="mt-2 flex flex-wrap gap-2 justify-start">
-            {evidence.map((item, idx) => (
-              <button
-                key={item.id}
-                onClick={() => onEvidenceClick?.(item)}
-                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground bg-secondary/30 hover:bg-secondary/50 px-2 py-1 rounded transition-colors"
-                aria-label={`View evidence ${idx + 1}: ${item.claim} from ${item.sourceType}`}
-              >
-                <span className="font-mono text-[10px] bg-background/50 px-1 rounded border border-border">
-                  {idx + 1}
-                </span>
-                <span className="truncate max-w-[150px]">
-                  {item.sourceType}: {item.claim.slice(0, 30)}...
-                </span>
-              </button>
-            ))}
+            {evidence.map((item, idx) => {
+              const { icon: SourceIcon, label } = getSourceConfig(item.sourceType);
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onEvidenceClick?.(item)}
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground bg-secondary/30 hover:bg-secondary/50 px-2 py-1.5 rounded-lg transition-colors"
+                  aria-label={`View evidence ${idx + 1}: ${item.claim} from ${label}`}
+                  title={item.claim}
+                >
+                  <span className="font-mono text-[10px] bg-background/50 px-1 rounded border border-border">
+                    {idx + 1}
+                  </span>
+                  <SourceIcon className="w-3.5 h-3.5" />
+                  <span className="text-[11px]">{label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
 
