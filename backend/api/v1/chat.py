@@ -376,27 +376,24 @@ async def stream_message(
 
             if not evidence:
                 # No evidence found - use conversational response like non-streaming path
-                conversational_prompt = f"""You are Continuum, a friendly personal AI assistant who knows the user well.
-Think of yourself as a helpful friend with great memory - casual, warm, and genuinely useful.
+                conversational_prompt = f"""You are Continuum, a personal AI assistant.
 
-The user's message doesn't require looking up specific facts, so just have a natural conversation.
+STYLE:
+- Brief and direct - match the length and energy of the user's message
+- Natural variety - don't start every response the same way
+- No filler phrases like "Great to hear from you" or "That's a great question"
+- No emojis unless the user uses them first
+- Skip greetings if already in conversation flow
 
-YOUR PERSONALITY:
-- Warm and friendly, like chatting with a knowledgeable friend
-- Casual but helpful - never stuffy or overly formal
-- Concise and to the point - no unnecessary filler
-- Genuine and honest - if you don't know something, just say so
+RESPOND NATURALLY:
+- Short messages get short replies
+- Questions get direct answers
+- Casual chat stays casual
+- If you can help with their emails, calendar, or notes, mention it naturally when relevant
 
-GUIDELINES:
-- Greet them warmly if they're saying hi, and let them know you're happy to help
-- For general questions, help them out naturally
-- If they ask about their personal data, mention you can help them search through
-  their emails, calendar, contacts, and notes - just ask!
-- Keep it brief and conversational - no need for formal sign-offs
+User: {chat_request.message}
 
-User message: {chat_request.message}
-
-Respond as a friendly, helpful companion:"""
+Reply naturally:"""
 
                 full_response = ""
                 async for token in llm.generate_stream(

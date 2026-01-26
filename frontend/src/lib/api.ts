@@ -221,10 +221,17 @@ export async function* streamChatResponse(
     (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
   }
 
+  // Convert camelCase to snake_case for backend API
+  const requestBody = {
+    message: data.message,
+    conversation_id: data.conversationId || null,
+    include_evidence: data.includeEvidence ?? true,
+  };
+
   const response = await fetch(`${API_BASE}/chat/stream`, {
     method: "POST",
     headers,
-    body: JSON.stringify(data),
+    body: JSON.stringify(requestBody),
     signal,
   });
 
@@ -287,7 +294,12 @@ export const chatApi = {
   send: (data: import("@/types").ChatRequest) =>
     apiRequest<import("@/types").ChatResponse>("/chat", {
       method: "POST",
-      body: JSON.stringify(data),
+      // Convert camelCase to snake_case for backend API
+      body: JSON.stringify({
+        message: data.message,
+        conversation_id: data.conversationId || null,
+        include_evidence: data.includeEvidence ?? true,
+      }),
     }),
   stream: streamChatResponse,
   listConversations: (page = 1, pageSize = 20) =>
