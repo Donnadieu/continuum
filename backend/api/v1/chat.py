@@ -471,19 +471,46 @@ Provide a helpful, personalized response:"""
             ]
 
             # Build evidence items from retrieved evidence
+            # Evidence can have evidence_content array with actual source details
             evidence_items: List[EvidenceItem] = []
             for e in evidence:
-                evidence_items.append(
-                    EvidenceItem(
-                        id=uuid4(),
-                        claim=e.get("content", "")[:200] if e.get("content") else "",
-                        source_type=e.get("type", "unknown"),
-                        source_date=datetime.now(timezone.utc),
-                        source_snippet=e.get("content", "") or e.get("name", ""),
-                        confidence=e.get("confidence", 0.5),
-                        extraction_method="retrieval",
+                # Check if this entity has evidence_content with actual sources
+                evidence_content = e.get("evidence_content") or e.get("data", {}).get("evidence_content")
+                if evidence_content:
+                    # Create evidence items from each source in evidence_content
+                    for ec in evidence_content:
+                        source_type = ec.get("source_type", "unknown")
+                        source_date_str = ec.get("source_date")
+                        source_date = datetime.now(timezone.utc)
+                        if source_date_str:
+                            try:
+                                source_date = datetime.strptime(source_date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                            except ValueError:
+                                pass
+                        evidence_items.append(
+                            EvidenceItem(
+                                id=uuid4(),
+                                claim=ec.get("text", "")[:200] if ec.get("text") else e.get("name", ""),
+                                source_type=source_type,
+                                source_date=source_date,
+                                source_snippet=ec.get("text", "")[:300] if ec.get("text") else "",
+                                confidence=e.get("confidence", 0.5),
+                                extraction_method="retrieval",
+                            )
+                        )
+                else:
+                    # Fallback for evidence without evidence_content
+                    evidence_items.append(
+                        EvidenceItem(
+                            id=uuid4(),
+                            claim=e.get("content", "")[:200] if e.get("content") else e.get("name", ""),
+                            source_type=e.get("source_type", e.get("type", "unknown")),
+                            source_date=datetime.now(timezone.utc),
+                            source_snippet=e.get("content", "") or e.get("name", ""),
+                            confidence=e.get("confidence", 0.5),
+                            extraction_method="retrieval",
+                        )
                     )
-                )
 
             # Generate inline prompts for low-confidence entities
             suggested_prompts = generate_inline_prompts(

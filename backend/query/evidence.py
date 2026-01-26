@@ -208,13 +208,14 @@ class EvidenceRetriever:
                     user_uuid, evidence_id
                 )
                 if evidence_record and evidence_record.extracted_text:
-                    # Build a descriptive evidence snippet
-                    source_info = f"[{evidence_record.source_type}]"
+                    # Build a descriptive evidence snippet with separate fields
+                    source_date = None
                     if evidence_record.occurred_at:
-                        source_info += f" ({evidence_record.occurred_at.strftime('%Y-%m-%d')})"
+                        source_date = evidence_record.occurred_at.strftime('%Y-%m-%d')
 
                     evidence_texts.append({
-                        "source": source_info,
+                        "source_type": evidence_record.source_type,  # e.g., "google_gmail"
+                        "source_date": source_date,
                         "text": evidence_record.extracted_text[:500],  # Limit length
                         "source_id": evidence_id,
                     })

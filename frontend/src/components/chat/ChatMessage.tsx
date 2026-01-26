@@ -21,9 +21,40 @@ const sourceTypeConfig: Record<string, { icon: LucideIcon; label: string }> = {
   manual_notes: { icon: FileText, label: "Note" },
 };
 
-function getSourceConfig(sourceType: string): { icon: LucideIcon; label: string } {
+function getSourceConfig(sourceType: string, claim?: string): { icon: LucideIcon; label: string } {
   // Normalize the source type (lowercase, handle variations)
   const normalized = sourceType.toLowerCase().replace(/[^a-z_]/g, "");
+
+  // If we have a known mapping, use it
+  if (sourceTypeConfig[normalized] && normalized !== "entity" && normalized !== "person") {
+    return sourceTypeConfig[normalized];
+  }
+
+  // For generic types like "entity" or "person", try to infer from claim content
+  if (claim && (normalized === "entity" || normalized === "person" || normalized === "source")) {
+    const claimLower = claim.toLowerCase();
+
+    // Check for email patterns
+    if (claimLower.includes("@gmail.com") ||
+        claimLower.includes("@") && claimLower.includes("subject:") ||
+        claimLower.includes("from:") && claimLower.includes("to:")) {
+      return { icon: Mail, label: "Email" };
+    }
+
+    // Check for calendar patterns
+    if (claimLower.includes("meeting") ||
+        claimLower.includes("calendar") ||
+        claimLower.includes("scheduled") ||
+        claimLower.includes("event")) {
+      return { icon: Calendar, label: "Calendar" };
+    }
+
+    // Check for contact patterns
+    if (claimLower.includes("contact") || claimLower.includes("phone")) {
+      return { icon: User, label: "Contact" };
+    }
+  }
+
   return sourceTypeConfig[normalized] || { icon: FileText, label: sourceType };
 }
 
@@ -202,7 +233,7 @@ export function ChatMessage({
         {evidence && evidence.length > 0 && !isStreaming && (
           <div className="mt-2 flex flex-wrap gap-2 justify-start">
             {evidence.map((item, idx) => {
-              const { icon: SourceIcon, label } = getSourceConfig(item.sourceType);
+              const { icon: SourceIcon, label } = getSourceConfig(item.sourceType, item.claim || item.sourceSnippet);
               return (
                 <button
                   key={item.id}
