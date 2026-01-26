@@ -180,6 +180,17 @@ interface RawSuggestedPrompt {
   options: RawSuggestedPromptOption[];
 }
 
+// Raw evidence item from backend (snake_case)
+interface RawEvidenceItem {
+  id: string;
+  claim: string;
+  source_type: string;
+  source_date: string;
+  source_snippet: string;
+  confidence: number;
+  extraction_method: string;
+}
+
 // Stream chunk type for NDJSON parsing
 export interface StreamChunk {
   token: string;
@@ -189,6 +200,7 @@ export interface StreamChunk {
   entities?: Array<{ name: string; type: string; confidence: number }>;
   confidence?: number;
   suggested_prompts?: RawSuggestedPrompt[];
+  evidence?: RawEvidenceItem[];  // Evidence supporting the response (final chunk only)
 }
 
 /**

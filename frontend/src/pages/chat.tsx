@@ -1,9 +1,12 @@
 import { ChatInput, ChatMessage, EvidenceCard } from "@/components/chat";
 import { SidebarLayout } from "@/components/layout";
-import { promptsApi, streamChatResponse } from "@/lib/api";
+import { chatApi, promptsApi, streamChatResponse } from "@/lib/api";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { AnimatePresence } from "framer-motion";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+// localStorage key for conversation persistence
+const CONVERSATION_ID_KEY = "continuum_conversation_id";
 
 interface ChatMessageData {
   id: string; // Stable key for React rendering
@@ -32,7 +35,41 @@ export default function ChatPage() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [isRestoring, setIsRestoring] = useState(true);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Restore conversation from localStorage on mount
+  useEffect(() => {
+    const restoreConversation = async () => {
+      const savedConversationId = localStorage.getItem(CONVERSATION_ID_KEY);
+      if (!savedConversationId) {
+        setIsRestoring(false);
+        return;
+      }
+
+      try {
+        const conversation = await chatApi.getConversation(savedConversationId);
+        if (conversation && conversation.messages && conversation.messages.length > 0) {
+          // Convert backend messages to frontend format
+          const restoredMessages: ChatMessageData[] = conversation.messages.map((msg) => ({
+            id: msg.id,
+            role: msg.role as "user" | "assistant",
+            content: msg.content,
+          }));
+          setMessages(restoredMessages);
+          setConversationId(savedConversationId);
+        }
+      } catch (err) {
+        // Conversation not found or expired - clear and start fresh
+        console.warn("Could not restore conversation:", err);
+        localStorage.removeItem(CONVERSATION_ID_KEY);
+      } finally {
+        setIsRestoring(false);
+      }
+    };
+
+    restoreConversation();
+  }, []);
 
   const handleSendMessage = useCallback(
     async (message: string) => {
@@ -87,6 +124,8 @@ export default function ChatPage() {
             // Update conversation ID for continuity (even on error, so user can retry)
             if (chunk.conversation_id) {
               setConversationId(chunk.conversation_id);
+              // Persist to localStorage for conversation restoration
+              localStorage.setItem(CONVERSATION_ID_KEY, chunk.conversation_id);
             }
 
             // Check if this is an error response
@@ -94,6 +133,29 @@ export default function ChatPage() {
               // The token contains the error message, message is already updated
               // Don't process suggested prompts for error responses
               break;
+            }
+
+            // Process evidence from final chunk
+            if (chunk.evidence && chunk.evidence.length > 0) {
+              // Convert snake_case from API to camelCase for frontend
+              const evidenceItems: EvidenceItem[] = chunk.evidence.map((e) => ({
+                id: e.id,
+                claim: e.claim,
+                sourceType: e.source_type,
+                sourceDate: e.source_date,
+                sourceSnippet: e.source_snippet,
+                confidence: e.confidence,
+                extractionMethod: e.extraction_method,
+              }));
+
+              // Update the assistant message with evidence by ID
+              setMessages((prev) => {
+                return prev.map((msg) =>
+                  msg.id === assistantMsgId
+                    ? { ...msg, evidence: evidenceItems }
+                    : msg,
+                );
+              });
             }
 
             // Process suggested_prompts for progressive capture
@@ -184,6 +246,21 @@ export default function ChatPage() {
     },
     [],
   );
+
+  // Show loading while restoring conversation
+  if (isRestoring) {
+    return (
+      <SidebarLayout>
+        <div className="flex-1 flex items-center justify-center">
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <span className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
+            <span className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
+            <span className="w-2 h-2 bg-primary rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+          </div>
+        </div>
+      </SidebarLayout>
+    );
+  }
 
   return (
     <SidebarLayout>

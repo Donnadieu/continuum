@@ -326,13 +326,28 @@ async def stream_message(
                             "confidence": entity.get("confidence", 0.5),
                         })
 
+                # Build evidence items from citations
+                evidence_items: List[EvidenceItem] = []
+                for citation in result.citations:
+                    evidence_items.append(
+                        EvidenceItem(
+                            id=uuid4(),
+                            claim=citation.excerpt[:200] if citation.excerpt else "",
+                            source_type=citation.source_type,
+                            source_date=datetime.now(timezone.utc),
+                            source_snippet=citation.excerpt or "",
+                            confidence=citation.confidence,
+                            extraction_method="retrieval",
+                        )
+                    )
+
                 # Generate inline prompts for low-confidence entities
                 suggested_prompts = generate_inline_prompts(
                     entities=entities,
                     evidence=[],
                 )
 
-                # Final chunk with metadata
+                # Final chunk with metadata and evidence
                 final_chunk = StreamChunk(
                     token="",
                     done=True,
@@ -340,6 +355,7 @@ async def stream_message(
                     entities=entities,
                     confidence=result.confidence,
                     suggested_prompts=suggested_prompts,
+                    evidence=evidence_items if evidence_items else None,
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
                 # Store the response
@@ -454,13 +470,28 @@ Provide a helpful, personalized response:"""
                 if e.get("type") in ("person", "entity")
             ]
 
+            # Build evidence items from retrieved evidence
+            evidence_items: List[EvidenceItem] = []
+            for e in evidence:
+                evidence_items.append(
+                    EvidenceItem(
+                        id=uuid4(),
+                        claim=e.get("content", "")[:200] if e.get("content") else "",
+                        source_type=e.get("type", "unknown"),
+                        source_date=datetime.now(timezone.utc),
+                        source_snippet=e.get("content", "") or e.get("name", ""),
+                        confidence=e.get("confidence", 0.5),
+                        extraction_method="retrieval",
+                    )
+                )
+
             # Generate inline prompts for low-confidence entities
             suggested_prompts = generate_inline_prompts(
                 entities=entities,
                 evidence=evidence,
             )
 
-            # Final message with metadata
+            # Final message with metadata and evidence
             final_chunk = StreamChunk(
                 token="",
                 done=True,
@@ -468,6 +499,7 @@ Provide a helpful, personalized response:"""
                 entities=entities,
                 confidence=avg_confidence,
                 suggested_prompts=suggested_prompts,
+                evidence=evidence_items if evidence_items else None,
             )
             yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
 

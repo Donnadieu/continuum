@@ -92,6 +92,10 @@ class StreamChunk(BaseModel):
         None,
         description="Suggested prompts for progressive capture (only in final chunk)"
     )
+    evidence: Optional[List["EvidenceItem"]] = Field(
+        None,
+        description="Evidence supporting the response (only in final chunk)"
+    )
 
 
 class MessageResponse(BaseModel):
