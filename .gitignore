@@ -81,3 +81,4 @@ epic-google-sync/
 
 .agent/
 .claude/plugins/ralph-orchestrator/
+.claude/skills/dev-browser/profiles/
