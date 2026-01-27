@@ -1,147 +1,113 @@
 {
-  "project": "Chat Experience Enhancement",
-  "branchName": "chat-experience-enhancement",
-  "description": "Fix the chat experience to make Continuum self-aware, show actual evidence content, use conversational tone, and integrate progressive capture for proactive knowledge building.",
+  "project": "Chat Architecture Improvement",
+  "branchName": "chat-architecture-improvement",
+  "description": "Transform the chat system from hardcoded pattern matching to an intelligent, privacy-first architecture that always leverages Neo4j and uses LLM for query understanding and memory extraction.",
   "userStories": [
     {
       "id": "US-001",
-      "title": "Fix blank evidence in citations",
-      "description": "As a user, I want to see actual evidence content (email excerpts, calendar details) in citation cards so that I can verify where information comes from.",
+      "title": "Remove hardcoded query routing",
+      "description": "As a user, I want all my queries to be intelligently understood so that natural language variations like 'Tell me about Sarah' work just as well as 'Who is Sarah?'.",
       "acceptanceCriteria": [
-        "Citation excerpts show actual evidence_content text instead of generic 'Entity: Name (type)' format",
-        "Evidence cards display source text (e.g., email content) when available",
-        "Falls back to generic description only when no evidence_content exists",
+        "Remove startswith('who is') and startswith('how do i know') branches from chat.py",
+        "All queries route through orchestrator.query() method",
+        "QueryAnalyzer classifies intents: who_is, how_do_i_know, self_referential, general, greeting",
+        "Move is_self_referential_query() logic into QueryAnalyzer",
+        "Query variations work: 'Who is X?', 'Tell me about X', 'What do you know about X?'",
+        "Unit tests verify intent classification for each query type",
+        "Integration tests verify query routing through unified path",
         "Typecheck passes"
       ],
       "priority": 1,
-      "passes": true,
-      "notes": "Root cause: _build_citations() in response.py creates generic excerpts instead of using evidence_content field that's already fetched"
+      "passes": false,
+      "notes": "This is foundational - must complete before other stories can build on unified query path"
     },
     {
       "id": "US-002",
-      "title": "Self-identity awareness for 'who am I' queries",
-      "description": "As a user, I want Continuum to know who I am and respond with my profile information when I ask 'who am I?' so that the AI feels personal.",
+      "title": "Always query Neo4j with caching",
+      "description": "As a user, I want the system to always check its memory for relevant context so that my queries are answered with personalized information when available.",
       "acceptanceCriteria": [
-        "Query 'who am I?' returns user's display_name, profession, location, and about info",
-        "Self-referential queries detected: 'who am I', 'tell me about myself', 'what do you know about me'",
-        "User profile data fetched from PostgreSQL users table",
-        "Response includes personalized greeting with user's name",
+        "Every non-greeting query triggers Neo4j lookup based on intent type",
+        "Query strategy follows intent matrix: who_is gets entity+relationships+episodes+semantic, how_do_i_know gets entity+relationships+episodes, etc.",
+        "Implement cache layer for Neo4j query results with 5-10 minute TTL",
+        "Cache is invalidated when new memory is extracted for an entity",
+        "Negative results (no data found) are NOT cached",
+        "Graceful degradation when Neo4j unavailable: serve from cache if available, else continue with conversational response",
+        "Log when serving from cache vs live query",
+        "Unit tests for cache hit/miss/invalidation scenarios",
+        "Integration tests verify Neo4j is queried for each intent type",
         "Typecheck passes"
       ],
       "priority": 2,
-      "passes": true,
-      "notes": "User profile fields: display_name, email, profession, location, about"
+      "passes": false,
+      "notes": "Implement alongside US-001 since both modify query routing. Cache invalidation ties into US-004 memory extraction."
     },
     {
       "id": "US-003",
-      "title": "Inject user identity into all responses",
-      "description": "As a user, I want Continuum to use 'you/your' when referring to me in responses so that it feels like the AI knows me personally.",
+      "title": "Anonymization layer for LLM calls",
+      "description": "As a user, I want my personal information protected so that third-party LLMs never see my real names, emails, or phone numbers.",
       "acceptanceCriteria": [
-        "Response generation prompt includes user_name and user_context placeholders",
-        "LLM instructed to use 'you' when referring to the current user",
-        "Chat API passes user profile to response generator",
-        "Responses about others reference 'your' relationship (e.g., 'Kelsey exchanged emails with you')",
+        "Create AnonymizationService in backend/services/anonymization.py",
+        "Anonymize names using: known entities from Neo4j + LLM-based NER for new names",
+        "Anonymize emails using regex pattern matching",
+        "Anonymize phone numbers using regex pattern matching",
+        "Replace PII with consistent tokens: [PERSON_1], [EMAIL_1], [PHONE_1]",
+        "Store token mapping per request for de-anonymization",
+        "De-anonymize LLM response before returning to user",
+        "Wrap ResponseGenerator LLM calls with anonymization",
+        "OpenAI requests contain tokens, not real PII (verifiable in logs)",
+        "User receives response with real names restored",
+        "Unit tests for anonymization and de-anonymization",
+        "Unit tests for each PII type detection (names, emails, phones)",
+        "Integration test verifying end-to-end flow",
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": true,
-      "notes": "Requires new RESPONSE_GENERATION_WITH_IDENTITY_PROMPT"
+      "passes": false,
+      "notes": "LLM-based NER uses existing OpenAI infrastructure, no new dependencies needed"
     },
     {
       "id": "US-004",
-      "title": "Source attribution with user alias detection",
-      "description": "As a user, I want Continuum to recognize my name variations (full name, nickname, email prefix) so that it correctly attributes sources to me.",
+      "title": "LLM-driven memory extraction",
+      "description": "As a user, I want the system to automatically learn facts about me and my relationships from our conversations so that it remembers important information without me explicitly telling it to.",
       "acceptanceCriteria": [
-        "Auto-derives aliases from display_name (first name, last name, initials)",
-        "Auto-derives aliases from email prefix",
-        "User can configure custom aliases via user profile",
-        "is_current_user(name) function correctly identifies user's aliases",
-        "Evidence text replaces user's name with 'you/your' in responses",
+        "Create MemoryExtractor service in backend/services/memory_extractor.py",
+        "Analyze user messages with LLM to extract: self_facts, relationships, person_facts, preferences",
+        "Run extraction asynchronously (don't block chat response)",
+        "Skip extraction for messages under 5 words",
+        "Store extracted memories to Supabase Storage via MemoryService",
+        "Index extracted memories in Neo4j via MemoryService",
+        "Implement retry queue for failed extractions (LLM timeout, parsing error)",
+        "Retry failed extractions up to 3 times with exponential backoff",
+        "Log extraction results and failures",
+        "Invalidate relevant cache entries when new memory is extracted",
+        "Extracted facts are queryable in subsequent conversations",
+        "Unit tests for extraction prompt parsing",
+        "Unit tests for retry queue logic",
+        "Integration test: say 'My sister Emily lives in Austin', then ask 'Who is Emily?'",
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": true,
-      "notes": "Aliases stored as JSON array in user profile or derived dynamically"
+      "passes": false,
+      "notes": "Most independent component. Cache invalidation connects to US-002 caching layer."
     },
     {
       "id": "US-005",
-      "title": "Conversational tone with personal assistant personality",
-      "description": "As a user, I want Continuum to respond in a casual, friendly tone like a helpful friend who knows me well.",
+      "title": "End-to-end integration verification",
+      "description": "As a developer, I want comprehensive tests verifying all components work together so that the architecture is production-ready.",
       "acceptanceCriteria": [
-        "CONVERSATIONAL_PROMPT updated with personal assistant personality",
-        "Responses use casual language: 'From what I found' instead of 'Based on the retrieved evidence'",
-        "Responses reference 'your emails/calendar/notes' instead of 'the data sources'",
-        "Uses 'I couldn't find' instead of 'I was unable to find'",
-        "Occasional conversational flair without being unprofessional",
+        "Integration test: Query variations all return same quality results",
+        "Integration test: Anonymization verified in LLM request logs",
+        "Integration test: Neo4j queried for all non-greeting queries",
+        "Integration test: Memory extraction stores and retrieves new facts",
+        "Integration test: Cache serves results when Neo4j unavailable",
+        "Integration test: System gracefully degrades without Neo4j",
+        "All existing chat tests continue to pass",
+        "No regressions in chat response quality",
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": true,
-      "notes": "Balance casual tone with helpfulness - like a knowledgeable friend"
-    },
-    {
-      "id": "US-006",
-      "title": "Add suggested prompts schema for progressive capture",
-      "description": "As a developer, I want a SuggestedPrompt schema in the API so that the frontend can render inline prompts for knowledge gaps.",
-      "acceptanceCriteria": [
-        "SuggestedPrompt Pydantic model added to backend/api/v1/schemas/chat.py",
-        "Model includes: prompt_type, question, entity_id, entity_name, options fields",
-        "ChatResponse schema includes optional suggested_prompts list",
-        "SuggestedPrompt TypeScript interface added to frontend/src/types/index.ts",
-        "Typecheck passes"
-      ],
-      "priority": 6,
-      "passes": true,
-      "notes": "Schema only - no logic yet"
-    },
-    {
-      "id": "US-007",
-      "title": "Generate inline prompts for low-confidence entities",
-      "description": "As a user, I want to see inline prompts after chat responses asking about people I might know so that I can help Continuum learn.",
-      "acceptanceCriteria": [
-        "After response generation, entities with confidence < 0.7 identified",
-        "PromptGenerator creates relationship/significance prompts for low-confidence entities",
-        "Maximum 2 suggested prompts per response",
-        "Prompts include quick-answer options (Colleague, Friend, Family, etc.)",
-        "Typecheck passes"
-      ],
-      "priority": 7,
-      "passes": true,
-      "notes": "Uses existing PromptGenerator from confidence service"
-    },
-    {
-      "id": "US-008",
-      "title": "Connect frontend chat to streaming API",
-      "description": "As a user, I want real-time streaming responses in the chat interface so that I see answers appearing token by token.",
-      "acceptanceCriteria": [
-        "MOCK_MESSAGES removed from chat.tsx",
-        "handleSendMessage calls POST /api/v1/chat/stream endpoint",
-        "Streaming response parsed as NDJSON and displayed token by token",
-        "Loading state shown while waiting for first token",
-        "Error handling for failed API calls",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 8,
-      "passes": true,
-      "notes": "Streaming-only approach, no fallback to non-streaming"
-    },
-    {
-      "id": "US-009",
-      "title": "Render inline prompts in chat UI",
-      "description": "As a user, I want to see and answer inline prompts after assistant messages so that I can quickly provide context about people I know.",
-      "acceptanceCriteria": [
-        "ChatMessage component renders suggested_prompts after assistant messages",
-        "Quick-answer buttons displayed for each prompt option",
-        "Clicking answer calls POST /api/v1/prompts/{id}/respond",
-        "Answer applied to Neo4j immediately with inline confirmation",
-        "Prompt disappears after answering",
-        "Typecheck passes",
-        "Verify in browser using dev-browser skill"
-      ],
-      "priority": 9,
-      "passes": true,
-      "notes": "Immediate update with inline confirmation per user preference"
+      "passes": false,
+      "notes": "Final verification story to ensure all components integrate correctly"
     }
   ]
 }
