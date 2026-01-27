@@ -2,9 +2,10 @@
 
 Provides evidence retrieval functionality:
 - Coordinated evidence retrieval based on query analysis
-- Graph query orchestration
+- Graph query orchestration with caching
 - Vector semantic search
 - Evidence deduplication
+- Graceful degradation when Neo4j unavailable (serve from cache)
 """
 
 import structlog
@@ -14,6 +15,7 @@ from uuid import UUID
 from backend.agents.llm_provider import LLMProvider
 from backend.graph.service import Neo4jService
 from backend.memory.service import MemoryService
+from backend.services.query_cache import QueryCacheService, get_query_cache
 
 from backend.query import graph_queries
 
@@ -29,6 +31,11 @@ class EvidenceRetriever:
     - Episode/event queries
     - Semantic knowledge queries
     - Vector semantic search fallback
+
+    Features caching layer for Neo4j queries with:
+    - TTL-based expiration (5 minutes default)
+    - Entity-based cache invalidation
+    - Graceful degradation when Neo4j unavailable
     """
 
     def __init__(
@@ -36,6 +43,7 @@ class EvidenceRetriever:
         graph: Optional[Neo4jService],
         memory_service: MemoryService,
         llm: LLMProvider,
+        cache: Optional[QueryCacheService] = None,
     ):
         """Initialize the evidence retriever.
 
@@ -43,10 +51,31 @@ class EvidenceRetriever:
             graph: Neo4j service for graph queries.
             memory_service: MemoryService for unified memory operations.
             llm: LLM provider for generating embeddings.
+            cache: Optional cache service (uses global instance if not provided).
         """
         self._graph = graph
         self._memory_service = memory_service
         self._llm = llm
+        self._cache = cache or get_query_cache()
+
+    async def _ensure_graph_connected(self) -> bool:
+        """Attempt to connect to Neo4j if not already connected.
+
+        Returns:
+            True if connected, False otherwise
+        """
+        if self._graph is None:
+            return False
+
+        if self._graph.is_connected:
+            return True
+
+        try:
+            await self._graph.connect()
+            return self._graph.is_connected
+        except Exception as e:
+            logger.warning("failed_to_connect_to_neo4j", error=str(e))
+            return False
 
     async def retrieve(
         self,
@@ -56,6 +85,11 @@ class EvidenceRetriever:
     ) -> List[Dict[str, Any]]:
         """Retrieve relevant evidence from the knowledge graph.
 
+        Implements caching with graceful degradation:
+        - Check cache first for known intent types
+        - If Neo4j unavailable, serve from cache if available
+        - Store results in cache after successful retrieval
+
         Args:
             user_id: User ID for data isolation
             query_analysis: Results from query analysis
@@ -64,44 +98,95 @@ class EvidenceRetriever:
         Returns:
             List of evidence items with source information
         """
-        evidence: List[Dict[str, Any]] = []
-
-        # Ensure graph is connected
-        if self._graph is None or not self._graph.is_connected:
-            try:
-                if self._graph:
-                    await self._graph.connect()
-            except Exception as e:
-                logger.warning("failed_to_connect_to_neo4j", error=str(e))
-                return evidence
-
-        if self._graph is None or not self._graph.is_connected:
-            logger.warning("neo4j_not_connected")
-            return evidence
-
-        # Strategy 1: Entity lookups by name
+        query_type = query_analysis.get("query_type", "general")
         entities = query_analysis.get("entities", [])
+
+        # Check cache first for structured queries
+        if query_type in ["who_is", "how_do_i_know", "relationship", "when", "event"]:
+            cached = self._cache.get(user_id, query_type, entities)
+            if cached is not None:
+                return cached
+
+        # Try to connect to Neo4j
+        graph_available = await self._ensure_graph_connected()
+
+        if not graph_available:
+            logger.warning("neo4j_unavailable_for_evidence_retrieval")
+            # Try to serve from cache for graceful degradation
+            # Check all relevant intent types that might have cached data
+            for intent in ["who_is", "how_do_i_know", "relationship", "general"]:
+                cached = self._cache.get(user_id, intent, entities)
+                if cached is not None:
+                    logger.info(
+                        "serving_from_cache_during_degradation",
+                        intent_type=intent,
+                        entities=entities,
+                    )
+                    return cached
+            # No cache available
+            return []
+
+        # Execute retrieval based on query type
+        evidence = await self._retrieve_by_strategy(
+            user_id, query_analysis, original_query
+        )
+
+        # Cache results for structured queries (not for empty results)
+        if evidence and query_type in ["who_is", "how_do_i_know", "relationship", "when", "event"]:
+            self._cache.set(user_id, query_type, entities, evidence)
+
+        return evidence
+
+    async def _retrieve_by_strategy(
+        self,
+        user_id: str,
+        query_analysis: Dict[str, Any],
+        original_query: str,
+    ) -> List[Dict[str, Any]]:
+        """Execute evidence retrieval strategies based on query analysis.
+
+        Intent-based strategy matrix:
+        - who_is: entity + relationships + episodes + semantic
+        - how_do_i_know: entity + relationships + episodes
+        - relationship: entity + relationships
+        - when/event: entity + episodes
+        - what_is/how: entity + semantic knowledge
+        - general: entity + semantic search
+
+        Args:
+            user_id: User ID for data isolation
+            query_analysis: Results from query analysis
+            original_query: The original query text for semantic search
+
+        Returns:
+            List of evidence items
+        """
+        evidence: List[Dict[str, Any]] = []
+        query_type = query_analysis.get("query_type", "general")
+        entities = query_analysis.get("entities", [])
+
+        # Strategy 1: Entity lookups by name (always executed if entities present)
         for entity_name in entities:
             entity_results = await self.lookup_entity_by_name(user_id, entity_name)
             evidence.extend(entity_results)
 
-        # Strategy 2: Relationship queries
-        if query_analysis.get("relationships") or query_analysis.get("query_type") == "relationship":
+        # Strategy 2: Relationship queries based on intent
+        if query_type in ["who_is", "how_do_i_know", "relationship"] or query_analysis.get("relationships"):
             for entity_name in entities:
                 rel_results = await self.query_relationships(
                     user_id, [entity_name], query_analysis.get("relationships", [])
                 )
                 evidence.extend(rel_results)
 
-        # Strategy 3: Episode/event queries
-        if query_analysis.get("query_type") in ["when", "event"]:
+        # Strategy 3: Episode/event queries based on intent
+        if query_type in ["who_is", "how_do_i_know", "when", "event"]:
             episode_results = await self.query_episodes(
                 user_id, entities, query_analysis.get("time_context")
             )
             evidence.extend(episode_results)
 
-        # Strategy 4: Semantic knowledge queries
-        if query_analysis.get("query_type") in ["what_is", "how"]:
+        # Strategy 4: Semantic knowledge queries based on intent
+        if query_type in ["who_is", "what_is", "how"]:
             semantic_results = await self.query_semantic_knowledge(user_id, entities)
             evidence.extend(semantic_results)
 
@@ -161,8 +246,6 @@ class EvidenceRetriever:
             user_id: User ID for data isolation
             entity: Entity dict to enrich with evidence content
         """
-        from uuid import UUID
-
         entity_data = entity.get("data", {})
         entity_id = entity.get("source_id") or entity_data.get("id")
 

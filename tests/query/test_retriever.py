@@ -24,6 +24,7 @@ from backend.query.retriever import (
 from backend.query.analysis import QueryAnalyzer
 from backend.query.evidence import EvidenceRetriever
 from backend.query.response import ResponseGenerator
+from backend.services.query_cache import QueryCacheService
 
 # ==============================================================================
 # Fixtures
@@ -93,12 +94,19 @@ def query_analyzer(mock_llm):
 
 
 @pytest.fixture
-def evidence_retriever(mock_graph, mock_memory_service, mock_llm):
+def mock_cache():
+    """Create a fresh cache instance for testing."""
+    return QueryCacheService(ttl=300)
+
+
+@pytest.fixture
+def evidence_retriever(mock_graph, mock_memory_service, mock_llm, mock_cache):
     """Create an EvidenceRetriever with mocked dependencies."""
     return EvidenceRetriever(
         graph=mock_graph,
         memory_service=mock_memory_service,
         llm=mock_llm,
+        cache=mock_cache,
     )
 
 
@@ -549,11 +557,15 @@ class TestResponseGeneration:
         assert result.confidence == 0.9
 
     @pytest.mark.asyncio
-    async def test_generate_response_no_evidence(self, response_generator):
-        """Test response generation with no evidence."""
+    async def test_generate_response_no_evidence(self, response_generator, mock_llm):
+        """Test response generation with no evidence uses conversational response."""
+        # When no evidence is found, the generator uses CONVERSATIONAL_PROMPT
+        mock_llm.generate.return_value = "I don't have much info on Jane, but I'm happy to help if you can tell me more!"
+
         result = await response_generator.generate("Who is Jane?", [])
 
-        assert "don't have enough information" in result.answer
+        # Should have called LLM with conversational prompt
+        mock_llm.generate.assert_called()
         assert result.citations == []
         assert result.confidence == 0.0
 
@@ -794,12 +806,15 @@ class TestWhoIsQuery:
 
     @pytest.mark.asyncio
     async def test_who_is_not_found(self, orchestrator, mock_graph, mock_llm, user_id):
-        """Test who_is query when person not found."""
+        """Test who_is query when person not found uses conversational response."""
         mock_graph.query.return_value = []
+        # When no evidence is found, the generator uses CONVERSATIONAL_PROMPT
+        mock_llm.generate.return_value = "I don't have any information about Unknown Person in my records."
 
         result = await orchestrator.who_is(user_id, "Unknown Person")
 
-        assert "don't have enough information" in result.answer
+        # Should have called LLM for conversational response
+        mock_llm.generate.assert_called()
         assert result.confidence == 0.0
 
     @pytest.mark.asyncio
@@ -932,21 +947,27 @@ class TestFullQueryPipeline:
 
     @pytest.mark.asyncio
     async def test_query_with_no_results(self, orchestrator, mock_graph, mock_llm, user_id):
-        """Test query when no results are found."""
-        mock_llm.generate.return_value = json.dumps({
-            "query_type": "who_is",
-            "entities": ["Unknown Person"],
-            "relationships": [],
-            "time_context": None,
-            "needs_semantic_search": True,
-        })
+        """Test query when no results are found uses conversational response."""
+        # First call: query analysis
+        # Second call: conversational response when no evidence
+        mock_llm.generate.side_effect = [
+            json.dumps({
+                "query_type": "who_is",
+                "entities": ["Unknown Person"],
+                "relationships": [],
+                "time_context": None,
+                "needs_semantic_search": True,
+            }),
+            "I couldn't find any information about Unknown Person. Would you like me to help with something else?",
+        ]
 
         mock_graph.query.return_value = []
         mock_graph.semantic_search.return_value = []
 
         result = await orchestrator.query(user_id, "Who is Unknown Person?")
 
-        assert "don't have enough information" in result.answer
+        # Should have called LLM for conversational response since no evidence
+        assert mock_llm.generate.call_count >= 2
         assert result.confidence == 0.0
 
 
@@ -1287,3 +1308,277 @@ class TestQueryVariationsIntegration:
 
             assert result.confidence == 1.0, f"Failed for query: {query}"
             assert "Jane" in result.answer, f"Failed for query: {query}"
+
+
+# ==============================================================================
+# Cache Integration Tests
+# ==============================================================================
+
+
+class TestEvidenceRetrieverCache:
+    """Tests for caching behavior in EvidenceRetriever."""
+
+    @pytest.fixture
+    def cache(self):
+        """Create a fresh cache for each test."""
+        return QueryCacheService(ttl=300)
+
+    @pytest.fixture
+    def retriever(self, mock_graph, mock_memory_service, mock_llm, cache):
+        """Create EvidenceRetriever with fresh cache."""
+        return EvidenceRetriever(
+            graph=mock_graph,
+            memory_service=mock_memory_service,
+            llm=mock_llm,
+            cache=cache,
+        )
+
+    @pytest.mark.asyncio
+    async def test_who_is_query_caches_results(self, retriever, mock_graph, cache, user_id):
+        """Test that who_is queries cache their results."""
+        mock_graph.query.return_value = [
+            {
+                "entity": {
+                    "id": "entity-sarah",
+                    "canonical_name": "Sarah",
+                    "entity_type": "person",
+                }
+            }
+        ]
+
+        query_analysis = {
+            "query_type": "who_is",
+            "entities": ["Sarah"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        # First call should query the graph
+        result1 = await retriever.retrieve(user_id, query_analysis, "Who is Sarah?")
+        assert len(result1) >= 1
+        call_count_after_first = mock_graph.query.call_count
+
+        # Second call should serve from cache
+        result2 = await retriever.retrieve(user_id, query_analysis, "Who is Sarah?")
+        assert result2 == result1  # Same results
+        assert mock_graph.query.call_count == call_count_after_first  # No new graph calls
+
+    @pytest.mark.asyncio
+    async def test_how_do_i_know_query_caches_results(self, retriever, mock_graph, cache, user_id):
+        """Test that how_do_i_know queries cache their results."""
+        mock_graph.query.return_value = [
+            {
+                "from_name": "User",
+                "to_name": "John",
+                "relationship_type": "colleague",
+                "relationship": {},
+                "from_id": "user",
+                "to_id": "john",
+            }
+        ]
+
+        query_analysis = {
+            "query_type": "how_do_i_know",
+            "entities": ["John"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        # First call queries graph
+        result1 = await retriever.retrieve(user_id, query_analysis, "How do I know John?")
+        call_count_after_first = mock_graph.query.call_count
+
+        # Second call serves from cache
+        result2 = await retriever.retrieve(user_id, query_analysis, "How do I know John?")
+        assert mock_graph.query.call_count == call_count_after_first
+
+    @pytest.mark.asyncio
+    async def test_empty_results_not_cached(self, retriever, mock_graph, cache, user_id):
+        """Test that empty results (negative results) are NOT cached."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "who_is",
+            "entities": ["Unknown"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        # First call returns empty (no data found)
+        result1 = await retriever.retrieve(user_id, query_analysis, "Who is Unknown?")
+        call_count_after_first = mock_graph.query.call_count
+
+        # Second call should ALSO query graph (empty not cached)
+        result2 = await retriever.retrieve(user_id, query_analysis, "Who is Unknown?")
+        assert mock_graph.query.call_count > call_count_after_first
+
+    @pytest.mark.asyncio
+    async def test_cache_serves_during_neo4j_unavailable(self, cache, mock_memory_service, mock_llm, user_id):
+        """Test graceful degradation: serve from cache when Neo4j unavailable."""
+        # First, create a retriever with working graph and populate cache
+        mock_graph_working = MagicMock()
+        mock_graph_working.is_connected = True
+        mock_graph_working.query = AsyncMock(return_value=[
+            {
+                "entity": {
+                    "id": "entity-cached",
+                    "canonical_name": "Cached Person",
+                    "entity_type": "person",
+                }
+            }
+        ])
+
+        retriever_with_graph = EvidenceRetriever(
+            graph=mock_graph_working,
+            memory_service=mock_memory_service,
+            llm=mock_llm,
+            cache=cache,
+        )
+
+        query_analysis = {
+            "query_type": "who_is",
+            "entities": ["Cached Person"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        # Populate cache
+        result1 = await retriever_with_graph.retrieve(user_id, query_analysis, "Who is Cached Person?")
+        assert len(result1) >= 1
+
+        # Now create retriever with unavailable graph
+        mock_graph_unavailable = MagicMock()
+        mock_graph_unavailable.is_connected = False
+        mock_graph_unavailable.connect = AsyncMock(side_effect=Exception("Connection failed"))
+
+        retriever_no_graph = EvidenceRetriever(
+            graph=mock_graph_unavailable,
+            memory_service=mock_memory_service,
+            llm=mock_llm,
+            cache=cache,  # Same cache instance!
+        )
+
+        # Should serve from cache even though graph is unavailable
+        result2 = await retriever_no_graph.retrieve(user_id, query_analysis, "Who is Cached Person?")
+        assert result2 == result1  # Same cached results
+
+    @pytest.mark.asyncio
+    async def test_general_queries_not_cached(self, retriever, mock_graph, cache, mock_memory_service, user_id):
+        """Test that general queries are NOT cached (only structured queries)."""
+        mock_graph.query.return_value = []
+        mock_memory_service.semantic_search.return_value = [
+            {"id": "sem-1", "canonical_name": "General Result", "score": 0.8}
+        ]
+
+        query_analysis = {
+            "query_type": "general",
+            "entities": [],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": True,
+        }
+
+        # First call
+        result1 = await retriever.retrieve(user_id, query_analysis, "What happened today?")
+        assert cache.size == 0  # General queries not cached
+
+
+class TestIntentBasedQueryStrategy:
+    """Tests for intent-based Neo4j query strategy matrix."""
+
+    @pytest.fixture
+    def cache(self):
+        """Create a fresh cache for each test."""
+        return QueryCacheService(ttl=300)
+
+    @pytest.fixture
+    def retriever(self, mock_graph, mock_memory_service, mock_llm, cache):
+        """Create EvidenceRetriever with fresh cache."""
+        return EvidenceRetriever(
+            graph=mock_graph,
+            memory_service=mock_memory_service,
+            llm=mock_llm,
+            cache=cache,
+        )
+
+    @pytest.mark.asyncio
+    async def test_who_is_queries_entity_relationships_episodes_semantic(
+        self, retriever, mock_graph, user_id
+    ):
+        """Test who_is intent queries: entity + relationships + episodes + semantic."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "who_is",
+            "entities": ["Sarah"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        await retriever.retrieve(user_id, query_analysis, "Who is Sarah?")
+
+        # Should have made multiple graph queries for different data types
+        call_count = mock_graph.query.call_count
+        assert call_count >= 3  # At least entity, relationships, episodes
+
+    @pytest.mark.asyncio
+    async def test_how_do_i_know_queries_entity_relationships_episodes(
+        self, retriever, mock_graph, user_id
+    ):
+        """Test how_do_i_know intent queries: entity + relationships + episodes."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "how_do_i_know",
+            "entities": ["John"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        await retriever.retrieve(user_id, query_analysis, "How do I know John?")
+
+        # Should query entity, relationships, and episodes
+        call_count = mock_graph.query.call_count
+        assert call_count >= 3
+
+    @pytest.mark.asyncio
+    async def test_event_queries_episodes(self, retriever, mock_graph, user_id):
+        """Test event/when intent queries episodes."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "event",
+            "entities": ["Meeting"],
+            "relationships": [],
+            "time_context": "last week",
+            "needs_semantic_search": False,
+        }
+
+        await retriever.retrieve(user_id, query_analysis, "What meetings did I have?")
+
+        # Should query episodes
+        assert mock_graph.query.called
+
+    @pytest.mark.asyncio
+    async def test_relationship_queries_relationships(self, retriever, mock_graph, user_id):
+        """Test relationship intent queries relationships."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "relationship",
+            "entities": ["Alice", "Bob"],
+            "relationships": ["works with"],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        await retriever.retrieve(user_id, query_analysis, "How do Alice and Bob know each other?")
+
+        # Should query relationships
+        assert mock_graph.query.called
