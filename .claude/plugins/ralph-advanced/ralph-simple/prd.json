@@ -18,7 +18,7 @@
         "Typecheck passes"
       ],
       "priority": 1,
-      "passes": false,
+      "passes": true,
       "notes": "This is foundational - must complete before other stories can build on unified query path"
     },
     {
@@ -38,7 +38,7 @@
         "Typecheck passes"
       ],
       "priority": 2,
-      "passes": false,
+      "passes": true,
       "notes": "Implement alongside US-001 since both modify query routing. Cache invalidation ties into US-004 memory extraction."
     },
     {
@@ -62,7 +62,7 @@
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": false,
+      "passes": true,
       "notes": "LLM-based NER uses existing OpenAI infrastructure, no new dependencies needed"
     },
     {
@@ -87,7 +87,7 @@
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": false,
+      "passes": true,
       "notes": "Most independent component. Cache invalidation connects to US-002 caching layer."
     },
     {
@@ -106,7 +106,7 @@
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": false,
+      "passes": true,
       "notes": "Final verification story to ensure all components integrate correctly"
     }
   ]
