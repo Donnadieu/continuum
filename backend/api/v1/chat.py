@@ -1,5 +1,6 @@
 """Chat/conversational interface endpoints."""
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Annotated, AsyncGenerator, List, Optional
@@ -33,6 +34,7 @@ from backend.query.retriever import RetrievalOrchestrator, UserContext
 from backend.agents.llm_provider import get_llm_provider
 from backend.services.inline_prompts import generate_inline_prompts
 from backend.services.user_fact_extractor import extract_user_relationship_fact, extract_self_fact
+from backend.services.memory_extractor import extract_memories_async
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -190,6 +192,11 @@ async def send_message(
                 {"type": e.source_type, "name": "", "confidence": e.confidence}
                 for e in evidence_items
             ],
+        )
+
+        # Trigger async memory extraction (fire-and-forget, don't block response)
+        asyncio.create_task(
+            extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
         )
 
         return ChatResponse(
@@ -410,6 +417,10 @@ async def stream_message(
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
                 await store_assistant_response(result.answer)
+                # Trigger async memory extraction (fire-and-forget)
+                asyncio.create_task(
+                    extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
+                )
                 return
 
             # General query path - get evidence first
@@ -582,6 +593,10 @@ Reply naturally:"""
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
                 await store_assistant_response(full_response)
+                # Trigger async memory extraction (fire-and-forget)
+                asyncio.create_task(
+                    extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
+                )
                 return
 
             # Format evidence for prompt
@@ -713,6 +728,10 @@ Provide a helpful, personalized response:"""
             )
             yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
             await store_assistant_response(full_response)
+            # Trigger async memory extraction (fire-and-forget)
+            asyncio.create_task(
+                extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
+            )
 
         except Exception as e:
             logger.error("Streaming error", error=str(e), exc_info=True)
