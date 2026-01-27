@@ -1084,3 +1084,206 @@ class TestHelperMethods:
 
         # Should return empty results (graceful degradation)
         assert results == []
+
+
+# ==============================================================================
+# Unified Query Routing Tests
+# ==============================================================================
+
+
+class TestUnifiedQueryRouting:
+    """Tests for the unified query() method with intent-based routing."""
+
+    @pytest.mark.asyncio
+    async def test_greeting_query_returns_greeting(self, orchestrator, mock_graph, mock_llm, user_id):
+        """Test that greeting queries return greeting response without Neo4j."""
+        from backend.query.response import UserContext
+
+        user_context = UserContext(
+            display_name="Test User",
+            email="test@example.com",
+            profession="Engineer",
+            location="San Francisco",
+            about="Test bio",
+        )
+
+        result = await orchestrator.query(user_id, "hello", user_context)
+
+        assert result.answer is not None
+        assert "Test" in result.answer  # Should include user's name
+        assert result.confidence == 1.0
+        # Greetings don't need LLM or graph queries
+        mock_graph.query.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_self_referential_query_returns_profile(self, orchestrator, mock_llm, user_id):
+        """Test that self-referential queries return user profile info."""
+        from backend.query.response import UserContext
+
+        user_context = UserContext(
+            display_name="John Doe",
+            email="john@example.com",
+            profession="Software Engineer",
+            location="Seattle",
+            about="I love coding",
+        )
+
+        result = await orchestrator.query(user_id, "who am I?", user_context)
+
+        assert "John" in result.answer
+        assert result.confidence == 1.0
+
+    @pytest.mark.asyncio
+    async def test_who_is_query_routes_to_who_is(self, orchestrator, mock_graph, mock_llm, user_id):
+        """Test that 'who is X' queries route to who_is handler."""
+        from backend.query.response import UserContext
+
+        # Setup mock for LLM query analysis
+        mock_llm.generate.side_effect = [
+            # First call: query analysis
+            '{"query_type": "who_is", "entities": ["Sarah"], "relationships": [], "time_context": null, "needs_semantic_search": false}',
+            # Second call: response generation (if needed)
+            "Sarah is your colleague.",
+        ]
+
+        mock_graph.query.return_value = [
+            {
+                "entity": {
+                    "id": "entity-sarah",
+                    "canonical_name": "Sarah",
+                    "entity_type": "person",
+                }
+            }
+        ]
+
+        user_context = UserContext(
+            display_name="Test User",
+            email="test@example.com",
+        )
+
+        result = await orchestrator.query(user_id, "Who is Sarah?", user_context)
+
+        # Should have called graph queries for who_is
+        assert mock_graph.query.called
+
+    @pytest.mark.asyncio
+    async def test_how_do_i_know_query_routes_to_how_do_i_know(
+        self, orchestrator, mock_graph, mock_llm, user_id
+    ):
+        """Test that 'how do I know X' queries route to how_do_i_know handler."""
+        from backend.query.response import UserContext
+
+        # Setup mock for LLM query analysis
+        mock_llm.generate.side_effect = [
+            # First call: query analysis
+            '{"query_type": "how_do_i_know", "entities": ["Mike"], "relationships": [], "time_context": null, "needs_semantic_search": false}',
+            # Second call: response generation (if needed)
+            "You know Mike from work.",
+        ]
+
+        mock_graph.query.return_value = []
+
+        user_context = UserContext(
+            display_name="Test User",
+            email="test@example.com",
+        )
+
+        result = await orchestrator.query(user_id, "How do I know Mike?", user_context)
+
+        # Should have called graph queries for relationship info
+        assert mock_graph.query.called
+
+    @pytest.mark.asyncio
+    async def test_tell_me_about_x_routes_to_who_is(self, orchestrator, mock_graph, mock_llm, user_id):
+        """Test that 'tell me about X' queries are classified as who_is."""
+        from backend.query.response import UserContext
+
+        mock_llm.generate.side_effect = [
+            '{"query_type": "who_is", "entities": ["Emily"], "relationships": [], "time_context": null, "needs_semantic_search": false}',
+            "Emily is your friend.",
+        ]
+
+        mock_graph.query.return_value = []
+
+        user_context = UserContext(display_name="Test User")
+
+        result = await orchestrator.query(user_id, "Tell me about Emily", user_context)
+
+        # Should trigger graph queries (who_is handler)
+        assert mock_graph.query.called
+
+    @pytest.mark.asyncio
+    async def test_general_query_uses_evidence_retrieval(
+        self, orchestrator, mock_graph, mock_llm, user_id
+    ):
+        """Test that general queries use the standard evidence retrieval path."""
+        from backend.query.response import UserContext
+
+        mock_llm.generate.side_effect = [
+            '{"query_type": "general", "entities": ["Acme Corp"], "relationships": [], "time_context": "last week", "needs_semantic_search": true}',
+            "You discussed the project timeline with Acme Corp.",
+        ]
+
+        mock_graph.query.return_value = []
+
+        user_context = UserContext(display_name="Test User")
+
+        result = await orchestrator.query(
+            user_id, "What did I discuss with Acme Corp last week?", user_context
+        )
+
+        # General queries should use the evidence retrieval path
+        assert result is not None
+
+
+class TestQueryVariationsIntegration:
+    """Integration tests for various query phrasings producing consistent results."""
+
+    @pytest.mark.asyncio
+    async def test_greeting_variations_all_return_greetings(self, mock_llm, mock_graph, mock_storage, mock_memory_service):
+        """Test that all greeting variations return greeting responses."""
+        from backend.query.response import UserContext
+
+        user_context = UserContext(display_name="Test User")
+
+        greetings = ["hi", "hello", "hey", "good morning", "howdy"]
+
+        for greeting in greetings:
+            orchestrator = RetrievalOrchestrator(
+                llm=mock_llm,
+                graph=mock_graph,
+                storage=mock_storage,
+                memory_service=mock_memory_service,
+            )
+            result = await orchestrator.query("user-123", greeting, user_context)
+
+            assert result.confidence == 1.0, f"Failed for greeting: {greeting}"
+            assert "help" in result.answer.lower() or "test" in result.answer.lower(), f"Failed for greeting: {greeting}"
+
+    @pytest.mark.asyncio
+    async def test_self_referential_variations_all_return_profile(self, mock_llm, mock_graph, mock_storage, mock_memory_service):
+        """Test that all self-referential variations return profile info."""
+        from backend.query.response import UserContext
+
+        user_context = UserContext(
+            display_name="Jane Smith",
+            profession="Data Scientist",
+        )
+
+        queries = [
+            "who am I?",
+            "tell me about myself",
+            "what do you know about me?",
+        ]
+
+        for query in queries:
+            orchestrator = RetrievalOrchestrator(
+                llm=mock_llm,
+                graph=mock_graph,
+                storage=mock_storage,
+                memory_service=mock_memory_service,
+            )
+            result = await orchestrator.query("user-123", query, user_context)
+
+            assert result.confidence == 1.0, f"Failed for query: {query}"
+            assert "Jane" in result.answer, f"Failed for query: {query}"

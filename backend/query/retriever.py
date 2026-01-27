@@ -13,7 +13,6 @@ This module serves as the main orchestrator, delegating to:
 """
 
 import asyncio
-import re
 import structlog
 from typing import Any, Dict, List, Optional, Union
 from uuid import UUID
@@ -23,59 +22,15 @@ from backend.graph.service import Neo4jService
 from backend.memory.service import MemoryService, get_memory_service
 from backend.storage.interface import StorageService, get_storage_service
 
-from backend.query.analysis import QueryAnalyzer
+from backend.query.analysis import QueryAnalyzer, is_self_referential_query, is_greeting
 from backend.query.evidence import EvidenceRetriever
 from backend.query.response import Citation, QueryResult, ResponseGenerator, UserContext
 
 logger = structlog.get_logger(__name__)
 
 
-# Re-export data classes for backward compatibility
-__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "UserContext", "is_self_referential_query"]
-
-
-# ==============================================================================
-# Self-Referential Query Detection
-# ==============================================================================
-
-# Patterns that indicate the user is asking about themselves
-# Pre-compiled at module load time for performance
-_SELF_REFERENTIAL_PATTERNS = [
-    r"^\s*who\s+am\s+i\s*\??$",
-    r"^\s*tell\s+me\s+about\s+myself\s*\??$",
-    r"^\s*what\s+do\s+you\s+know\s+about\s+me\s*\??$",
-    r"^\s*what\s+do\s+you\s+know\s+about\s+myself\s*\??$",
-    r"^\s*describe\s+me\s*\??$",
-    r"^\s*who\s+do\s+you\s+think\s+i\s+am\s*\??$",
-    r"^\s*what\s+can\s+you\s+tell\s+me\s+about\s+myself\s*\??$",
-    r"^\s*what\s+information\s+do\s+you\s+have\s+about\s+me\s*\??$",
-    r"^\s*what\s+am\s+i\s+like\s*\??$",
-    r"^\s*summarize\s+what\s+you\s+know\s+about\s+me\s*\??$",
-]
-
-# Pre-compile patterns at module load time for better performance
-SELF_REFERENTIAL_COMPILED = [re.compile(p) for p in _SELF_REFERENTIAL_PATTERNS]
-
-
-def is_self_referential_query(query: str) -> bool:
-    """Check if a query is asking about the user themselves.
-
-    Detects patterns like:
-    - "who am I?"
-    - "tell me about myself"
-    - "what do you know about me?"
-
-    Args:
-        query: The user's query string
-
-    Returns:
-        True if the query is self-referential, False otherwise
-    """
-    query_lower = query.lower().strip()
-    for pattern in SELF_REFERENTIAL_COMPILED:
-        if pattern.match(query_lower):
-            return True
-    return False
+# Re-export data classes and functions for backward compatibility
+__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "UserContext", "is_self_referential_query", "is_greeting"]
 
 
 # ==============================================================================
@@ -213,6 +168,13 @@ class RetrievalOrchestrator:
     ) -> QueryResult:
         """Process a user query and return an evidence-backed response.
 
+        Routes queries based on analyzed intent:
+        - greeting: Returns a friendly greeting
+        - self_referential: Returns user profile information
+        - who_is: Retrieves person information with relationships and episodes
+        - how_do_i_know: Focuses on relationship information
+        - general/other: Standard evidence retrieval and response generation
+
         Args:
             user_id: The user's ID for data isolation
             query: The natural language query from the user
@@ -225,18 +187,69 @@ class RetrievalOrchestrator:
 
         # Step 1: Analyze the query to understand intent
         query_analysis = await self.analyzer.analyze(query)
-        logger.debug("query_analysis_complete", analysis=query_analysis)
+        query_type = query_analysis.get("query_type", "general")
+        logger.debug("query_analysis_complete", analysis=query_analysis, query_type=query_type)
 
-        # Step 2: Retrieve relevant evidence from the graph
+        # Step 2: Route based on query type
+        if query_type == "greeting":
+            return self._handle_greeting(user_context)
+
+        if query_type == "self_referential":
+            # Use user_context to build response
+            return await self.who_am_i(
+                display_name=user_context.display_name if user_context else None,
+                email=user_context.email if user_context else None,
+                profession=user_context.profession if user_context else None,
+                location=user_context.location if user_context else None,
+                about=user_context.about if user_context else None,
+            )
+
+        if query_type == "who_is":
+            # Extract person name from entities
+            entities = query_analysis.get("entities", [])
+            if entities:
+                person_name = entities[0]  # Use first entity as the person
+                return await self.who_is(user_id_str, person_name, user_context)
+
+        if query_type == "how_do_i_know":
+            # Extract person name from entities
+            entities = query_analysis.get("entities", [])
+            if entities:
+                person_name = entities[0]  # Use first entity as the person
+                return await self.how_do_i_know(user_id_str, person_name, user_context)
+
+        # Step 3: For general queries, retrieve evidence from the graph
         evidence = await self.evidence_retriever.retrieve(
             user_id_str, query_analysis, query
         )
         logger.debug("evidence_retrieved", count=len(evidence))
 
-        # Step 3: Generate response with citations, including user context for personalization
+        # Step 4: Generate response with citations, including user context for personalization
         result = await self.response_generator.generate(query, evidence, user_context)
 
         return result
+
+    def _handle_greeting(self, user_context: Optional[UserContext] = None) -> QueryResult:
+        """Handle greeting queries with a friendly response.
+
+        Args:
+            user_context: Optional user context for personalized greeting
+
+        Returns:
+            QueryResult with greeting response
+        """
+        if user_context and user_context.display_name:
+            first_name = user_context.display_name.split()[0]
+            greeting = f"Hey {first_name}! How can I help you today?"
+        else:
+            greeting = "Hey! How can I help you today?"
+
+        return QueryResult(
+            answer=greeting,
+            citations=[],
+            entities_mentioned=[],
+            confidence=1.0,
+        )
 
     async def who_is(
         self,

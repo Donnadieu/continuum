@@ -29,7 +29,7 @@ from backend.db.session import get_db_session, get_session_factory
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
 from backend.middleware.rate_limit import limiter, RateLimitConfig
-from backend.query.retriever import RetrievalOrchestrator, UserContext, is_self_referential_query
+from backend.query.retriever import RetrievalOrchestrator, UserContext
 from backend.agents.llm_provider import get_llm_provider
 from backend.services.inline_prompts import generate_inline_prompts
 from backend.services.user_fact_extractor import extract_user_relationship_fact, extract_self_fact
@@ -134,26 +134,9 @@ async def send_message(
     try:
         orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
-        # Detect query type and route appropriately
-        message_lower = chat_request.message.lower().strip()
-
-        # Check for self-referential queries first ("who am I?", "tell me about myself", etc.)
-        if is_self_referential_query(chat_request.message):
-            result = await orchestrator.who_am_i(
-                display_name=current_user.display_name,
-                email=current_user.email,
-                profession=current_user.profession,
-                location=current_user.location,
-                about=current_user.about,
-            )
-        elif message_lower.startswith("who is"):
-            person_name = chat_request.message[6:].strip().rstrip("?")
-            result = await orchestrator.who_is(user_id, person_name, user_context)
-        elif message_lower.startswith("how do i know"):
-            person_name = chat_request.message[13:].strip().rstrip("?")
-            result = await orchestrator.how_do_i_know(user_id, person_name, user_context)
-        else:
-            result = await orchestrator.query(user_id, chat_request.message, user_context)
+        # All queries go through the unified query method
+        # The orchestrator analyzes intent and routes appropriately
+        result = await orchestrator.query(user_id, chat_request.message, user_context)
 
         # Build evidence items
         evidence_items: List[EvidenceItem] = []
@@ -317,55 +300,39 @@ async def stream_message(
         try:
             orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
-            # Route queries consistently with non-streaming path
-            message_stripped = chat_request.message.strip()
-            message_lower = message_stripped.lower()
-            result = None
+            # Step 1: Analyze the query to understand intent
+            query_analysis = await orchestrator.analyzer.analyze(chat_request.message)
+            query_type = query_analysis.get("query_type", "general")
+            logger.debug("stream_query_analysis", query_type=query_type, entities=query_analysis.get("entities"))
 
-            # Check for self-referential queries first ("who am I?", etc.)
-            if is_self_referential_query(chat_request.message):
-                result = await orchestrator.who_am_i(**user_info)
-            # Check for "who is X" queries
-            elif message_lower.startswith("who is"):
-                person_name = message_stripped[6:].strip().rstrip("?")
-                result = await orchestrator.who_is(user_id, person_name, user_context)
-            # Check for "how do i know X" queries
-            elif message_lower.startswith("how do i know"):
-                person_name = message_stripped[13:].strip().rstrip("?")
-                result = await orchestrator.how_do_i_know(user_id, person_name, user_context)
+            # Step 2: Handle special query types that return complete responses
+            # (greetings, self-referential, who_is, how_do_i_know)
+            if query_type in ("greeting", "self_referential", "who_is", "how_do_i_know"):
+                # Use the unified query method for all intent types
+                result = await orchestrator.query(user_id, chat_request.message, user_context)
 
-            # If we got a result from specialized routing, stream it
-            if result is not None:
-                # Stream the response in word chunks (not character by character)
+                # Stream the response in word chunks
                 words = result.answer.split()
                 for i, word in enumerate(words):
-                    # Add space before word except for first word
                     token = word if i == 0 else " " + word
                     chunk = StreamChunk(token=token, done=False)
                     yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
-                # Build entities from citations and query
+                # Build entities from query analysis and result
                 entities = []
                 seen_names: set[str] = set()
 
-                # Extract person name from query pattern
-                query_person = None
-                if message_lower.startswith("who is"):
-                    query_person = message_stripped[6:].strip().rstrip("?")
-                elif message_lower.startswith("how do i know"):
-                    query_person = message_stripped[13:].strip().rstrip("?")
+                # Add entities from query analysis
+                for entity_name in query_analysis.get("entities", []):
+                    if entity_name and entity_name.lower() not in seen_names:
+                        entities.append({
+                            "name": entity_name,
+                            "type": "person",
+                            "confidence": 0.5,
+                        })
+                        seen_names.add(entity_name.lower())
 
-                # Add queried person as entity with low confidence to trigger prompts
-                # The answered_entity_names filter will suppress prompts for already-answered entities
-                if query_person and query_person.lower() not in seen_names:
-                    entities.append({
-                        "name": query_person,
-                        "type": "person",
-                        "confidence": 0.5,  # Low confidence triggers prompt generation
-                    })
-                    seen_names.add(query_person.lower())
-
-                # Also check entities_mentioned (handles both dict and string formats)
+                # Add entities from result
                 for entity in result.entities_mentioned:
                     if isinstance(entity, dict):
                         name = entity.get("name", "")
@@ -446,7 +413,6 @@ async def stream_message(
                 return
 
             # General query path - get evidence first
-            query_analysis = await orchestrator.analyzer.analyze(chat_request.message)
             evidence = await orchestrator.evidence_retriever.retrieve(
                 user_id, query_analysis, chat_request.message
             )
