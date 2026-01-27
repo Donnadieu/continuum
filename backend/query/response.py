@@ -4,15 +4,19 @@ Provides response generation functionality:
 - Formatting evidence for LLM prompts
 - Generating responses with proper citations
 - Building citation objects from evidence
+- Anonymization wrapper for privacy protection
 """
 
 import json
 import re
 import structlog
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from backend.agents.llm_provider import LLMProvider
+
+if TYPE_CHECKING:
+    from backend.services.anonymization import AnonymizationService, TokenMapping
 
 logger = structlog.get_logger(__name__)
 
@@ -568,3 +572,282 @@ class ResponseGenerator:
             ))
 
         return citations
+
+
+# ==============================================================================
+# Anonymized Response Generator
+# ==============================================================================
+
+
+class AnonymizedResponseGenerator(ResponseGenerator):
+    """Response generator with PII anonymization for privacy protection.
+
+    Wraps the base ResponseGenerator to:
+    1. Anonymize the query and evidence before sending to LLM
+    2. De-anonymize the LLM response before returning to user
+
+    This ensures that third-party LLMs never see real names, emails,
+    or phone numbers from the user's personal data.
+    """
+
+    def __init__(
+        self,
+        llm: LLMProvider,
+        anonymizer: "AnonymizationService",
+    ):
+        """Initialize the anonymized response generator.
+
+        Args:
+            llm: LLM provider for response generation.
+            anonymizer: Anonymization service for PII protection.
+        """
+        super().__init__(llm)
+        self._anonymizer = anonymizer
+
+    async def generate(
+        self,
+        query: str,
+        evidence: List[Dict[str, Any]],
+        user_context: UserContext | None = None,
+        user_id: Optional[str] = None,
+    ) -> QueryResult:
+        """Generate a response with anonymization for privacy.
+
+        Args:
+            query: The original user query
+            evidence: List of evidence items
+            user_context: Optional user context for personalized responses
+            user_id: User ID for entity lookup during anonymization
+
+        Returns:
+            QueryResult with answer and citations (de-anonymized)
+        """
+        from backend.services.anonymization import TokenMapping
+
+        # If no user_id provided, fall back to non-anonymized generation
+        if not user_id:
+            logger.warning("anonymized_generate_no_user_id")
+            return await super().generate(query, evidence, user_context)
+
+        # Step 1: Collect all text that will be sent to LLM
+        combined_text = self._collect_text_for_anonymization(query, evidence, user_context)
+
+        # Step 2: Anonymize the combined text to build token mapping
+        _, mapping = await self._anonymizer.anonymize(
+            user_id=user_id,
+            text=combined_text,
+            skip_llm_ner=False,  # Use LLM NER for thorough detection
+        )
+
+        # Step 3: Apply anonymization to query
+        anon_query = self._apply_mapping_to_text(query, mapping)
+
+        # Step 4: Apply anonymization to evidence
+        anon_evidence = self._anonymize_evidence(evidence, mapping)
+
+        # Step 5: Apply anonymization to user_context if present
+        anon_user_context = self._anonymize_user_context(user_context, mapping)
+
+        # Log anonymization for debugging/verification
+        if mapping.person_tokens or mapping.email_tokens or mapping.phone_tokens:
+            logger.info(
+                "llm_request_anonymized",
+                user_id=user_id,
+                persons_anonymized=len(mapping.person_tokens),
+                emails_anonymized=len(mapping.email_tokens),
+                phones_anonymized=len(mapping.phone_tokens),
+            )
+
+        # Step 6: Call parent generate with anonymized inputs
+        result = await super().generate(anon_query, anon_evidence, anon_user_context)
+
+        # Step 7: De-anonymize the response
+        result.answer = self._anonymizer.deanonymize(result.answer, mapping)
+
+        # Step 8: De-anonymize citation excerpts
+        for citation in result.citations:
+            citation.excerpt = self._anonymizer.deanonymize(citation.excerpt, mapping)
+
+        return result
+
+    def _collect_text_for_anonymization(
+        self,
+        query: str,
+        evidence: List[Dict[str, Any]],
+        user_context: UserContext | None,
+    ) -> str:
+        """Collect all text that will be sent to LLM for unified anonymization.
+
+        This ensures consistent tokenization across all text.
+        """
+        parts = [query]
+
+        # Add evidence text
+        for item in evidence:
+            # Entity names
+            name = item.get("name", "")
+            if name:
+                parts.append(name)
+
+            # Relationship names
+            from_name = item.get("from_name", "")
+            to_name = item.get("to_name", "")
+            if from_name:
+                parts.append(from_name)
+            if to_name:
+                parts.append(to_name)
+
+            # Evidence content text
+            evidence_content = item.get("evidence_content", [])
+            for ev in evidence_content:
+                text = ev.get("text", "")
+                if text:
+                    parts.append(text)
+
+            # Episode summaries
+            data = item.get("data", {})
+            episodes = data.get("episodes", [])
+            for ep in episodes:
+                summary = ep.get("summary", "")
+                if summary:
+                    parts.append(summary)
+
+            # Claim text
+            claim_text = item.get("claim_text", "")
+            if claim_text:
+                parts.append(claim_text)
+
+            # Emails in data
+            emails = data.get("emails", [])
+            for email in emails:
+                parts.append(email)
+
+        # Add user context
+        if user_context:
+            parts.append(user_context.display_name)
+            parts.append(user_context.email)
+            for alias in user_context.custom_aliases:
+                parts.append(alias)
+
+        return "\n".join(filter(None, parts))
+
+    def _apply_mapping_to_text(
+        self,
+        text: str,
+        mapping: "TokenMapping",
+    ) -> str:
+        """Apply token mapping to anonymize text."""
+        result = text
+
+        # Apply all token mappings
+        all_tokens = mapping.get_all_tokens()
+        # Sort by value length (longest first) for proper replacement
+        sorted_items = sorted(
+            all_tokens.items(),
+            key=lambda x: len(x[1]),
+            reverse=True,
+        )
+
+        for token, real_value in sorted_items:
+            # Case-insensitive replacement
+            pattern = re.compile(re.escape(real_value), re.IGNORECASE)
+            result = pattern.sub(token, result)
+
+        return result
+
+    def _anonymize_evidence(
+        self,
+        evidence: List[Dict[str, Any]],
+        mapping: "TokenMapping",
+    ) -> List[Dict[str, Any]]:
+        """Create anonymized copies of evidence items."""
+        anon_evidence = []
+
+        for item in evidence:
+            anon_item = item.copy()
+
+            # Anonymize name field
+            if "name" in anon_item:
+                anon_item["name"] = self._apply_mapping_to_text(
+                    anon_item["name"], mapping
+                )
+
+            # Anonymize relationship names
+            if "from_name" in anon_item:
+                anon_item["from_name"] = self._apply_mapping_to_text(
+                    anon_item["from_name"], mapping
+                )
+            if "to_name" in anon_item:
+                anon_item["to_name"] = self._apply_mapping_to_text(
+                    anon_item["to_name"], mapping
+                )
+
+            # Anonymize claim text
+            if "claim_text" in anon_item:
+                anon_item["claim_text"] = self._apply_mapping_to_text(
+                    anon_item["claim_text"], mapping
+                )
+
+            # Anonymize evidence_content
+            if "evidence_content" in anon_item:
+                anon_content = []
+                for ev in anon_item["evidence_content"]:
+                    ev_copy = ev.copy()
+                    if "text" in ev_copy:
+                        ev_copy["text"] = self._apply_mapping_to_text(
+                            ev_copy["text"], mapping
+                        )
+                    anon_content.append(ev_copy)
+                anon_item["evidence_content"] = anon_content
+
+            # Anonymize data dict
+            if "data" in anon_item:
+                anon_data = anon_item["data"].copy() if anon_item["data"] else {}
+
+                # Anonymize emails
+                if "emails" in anon_data:
+                    anon_data["emails"] = [
+                        self._apply_mapping_to_text(email, mapping)
+                        for email in anon_data.get("emails", [])
+                    ]
+
+                # Anonymize episode summaries
+                if "episodes" in anon_data:
+                    anon_episodes = []
+                    for ep in anon_data.get("episodes", []):
+                        ep_copy = ep.copy() if ep else {}
+                        if "summary" in ep_copy:
+                            ep_copy["summary"] = self._apply_mapping_to_text(
+                                ep_copy["summary"], mapping
+                            )
+                        anon_episodes.append(ep_copy)
+                    anon_data["episodes"] = anon_episodes
+
+                anon_item["data"] = anon_data
+
+            anon_evidence.append(anon_item)
+
+        return anon_evidence
+
+    def _anonymize_user_context(
+        self,
+        user_context: UserContext | None,
+        mapping: "TokenMapping",
+    ) -> UserContext | None:
+        """Create anonymized copy of user context."""
+        if not user_context:
+            return None
+
+        return UserContext(
+            display_name=self._apply_mapping_to_text(
+                user_context.display_name, mapping
+            ),
+            email=self._apply_mapping_to_text(user_context.email, mapping),
+            profession=user_context.profession,  # Keep profession as-is
+            location=user_context.location,  # Keep location as-is
+            about=self._apply_mapping_to_text(user_context.about, mapping),
+            custom_aliases=[
+                self._apply_mapping_to_text(alias, mapping)
+                for alias in user_context.custom_aliases
+            ],
+        )

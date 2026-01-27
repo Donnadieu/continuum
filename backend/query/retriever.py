@@ -24,13 +24,28 @@ from backend.storage.interface import StorageService, get_storage_service
 
 from backend.query.analysis import QueryAnalyzer, is_self_referential_query, is_greeting
 from backend.query.evidence import EvidenceRetriever
-from backend.query.response import Citation, QueryResult, ResponseGenerator, UserContext
+from backend.query.response import (
+    Citation,
+    QueryResult,
+    ResponseGenerator,
+    AnonymizedResponseGenerator,
+    UserContext,
+)
+from backend.services.anonymization import AnonymizationService
 
 logger = structlog.get_logger(__name__)
 
 
 # Re-export data classes and functions for backward compatibility
-__all__ = ["Citation", "QueryResult", "RetrievalOrchestrator", "UserContext", "is_self_referential_query", "is_greeting"]
+__all__ = [
+    "Citation",
+    "QueryResult",
+    "RetrievalOrchestrator",
+    "UserContext",
+    "is_self_referential_query",
+    "is_greeting",
+    "AnonymizedResponseGenerator",
+]
 
 
 # ==============================================================================
@@ -51,6 +66,7 @@ class RetrievalOrchestrator:
         graph: Optional[Neo4jService] = None,
         storage: Optional[StorageService] = None,
         memory_service: Optional[MemoryService] = None,
+        enable_anonymization: bool = True,
     ):
         """Initialize the retrieval orchestrator.
 
@@ -64,14 +80,18 @@ class RetrievalOrchestrator:
             memory_service: MemoryService for unified memory operations.
                            If None, initialized lazily on first use.
                            This is the preferred interface for semantic search.
+            enable_anonymization: If True, enable PII anonymization for LLM calls.
+                                  Default True for privacy protection.
         """
         self._llm = llm
         self._graph = graph
         self._storage = storage
         self._memory_service = memory_service
+        self._enable_anonymization = enable_anonymization
         self._analyzer: Optional[QueryAnalyzer] = None
         self._evidence_retriever: Optional[EvidenceRetriever] = None
         self._response_generator: Optional[ResponseGenerator] = None
+        self._anonymizer: Optional[AnonymizationService] = None
 
     @property
     def llm(self) -> LLMProvider:
@@ -123,10 +143,31 @@ class RetrievalOrchestrator:
         return self._evidence_retriever
 
     @property
+    def anonymizer(self) -> AnonymizationService:
+        """Get the anonymization service, initializing if needed."""
+        if self._anonymizer is None:
+            self._anonymizer = AnonymizationService(
+                graph=self.graph,
+                llm=self.llm,
+            )
+        return self._anonymizer
+
+    @property
     def response_generator(self) -> ResponseGenerator:
-        """Get the response generator, initializing if needed."""
+        """Get the response generator, initializing if needed.
+
+        Returns AnonymizedResponseGenerator if anonymization is enabled,
+        otherwise returns a standard ResponseGenerator.
+        """
         if self._response_generator is None:
-            self._response_generator = ResponseGenerator(self.llm)
+            if self._enable_anonymization:
+                self._response_generator = AnonymizedResponseGenerator(
+                    llm=self.llm,
+                    anonymizer=self.anonymizer,
+                )
+                logger.debug("anonymized_response_generator_initialized")
+            else:
+                self._response_generator = ResponseGenerator(self.llm)
         return self._response_generator
 
     async def _ensure_graph_connected(self, context: str) -> QueryResult | None:
@@ -225,7 +266,13 @@ class RetrievalOrchestrator:
         logger.debug("evidence_retrieved", count=len(evidence))
 
         # Step 4: Generate response with citations, including user context for personalization
-        result = await self.response_generator.generate(query, evidence, user_context)
+        # Pass user_id for anonymization when using AnonymizedResponseGenerator
+        if isinstance(self.response_generator, AnonymizedResponseGenerator):
+            result = await self.response_generator.generate(
+                query, evidence, user_context, user_id=user_id_str
+            )
+        else:
+            result = await self.response_generator.generate(query, evidence, user_context)
 
         return result
 
@@ -295,9 +342,15 @@ class RetrievalOrchestrator:
         evidence.extend(claim_results)
 
         # Generate response using the collected evidence, with personalization
-        return await self.response_generator.generate(
-            f"Who is {person_name}?", evidence, user_context
-        )
+        # Pass user_id for anonymization when using AnonymizedResponseGenerator
+        if isinstance(self.response_generator, AnonymizedResponseGenerator):
+            return await self.response_generator.generate(
+                f"Who is {person_name}?", evidence, user_context, user_id=user_id_str
+            )
+        else:
+            return await self.response_generator.generate(
+                f"Who is {person_name}?", evidence, user_context
+            )
 
     async def how_do_i_know(
         self,
@@ -338,9 +391,15 @@ class RetrievalOrchestrator:
         evidence.extend(episode_results)
 
         # Generate response using the collected evidence, with personalization
-        return await self.response_generator.generate(
-            f"How do I know {person_name}?", evidence, user_context
-        )
+        # Pass user_id for anonymization when using AnonymizedResponseGenerator
+        if isinstance(self.response_generator, AnonymizedResponseGenerator):
+            return await self.response_generator.generate(
+                f"How do I know {person_name}?", evidence, user_context, user_id=user_id_str
+            )
+        else:
+            return await self.response_generator.generate(
+                f"How do I know {person_name}?", evidence, user_context
+            )
 
     async def who_am_i(
         self,

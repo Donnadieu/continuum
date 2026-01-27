@@ -208,10 +208,10 @@ class MemoryService:
         invalidated = 0
         # Invalidate by canonical name
         if person.canonical_name:
-            invalidated += invalidate_cache_for_entity(user_id, person.canonical_name)
+            invalidated += self._cache.invalidate_for_entity(user_id, person.canonical_name)
         # Invalidate by aliases
         for alias in (person.aliases or []):
-            invalidated += invalidate_cache_for_entity(user_id, alias)
+            invalidated += self._cache.invalidate_for_entity(user_id, alias)
 
         if invalidated > 0:
             logger.debug(

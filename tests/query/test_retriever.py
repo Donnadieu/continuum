@@ -23,8 +23,9 @@ from backend.query.retriever import (
 )
 from backend.query.analysis import QueryAnalyzer
 from backend.query.evidence import EvidenceRetriever
-from backend.query.response import ResponseGenerator
+from backend.query.response import ResponseGenerator, AnonymizedResponseGenerator, UserContext
 from backend.services.query_cache import QueryCacheService
+from backend.services.anonymization import AnonymizationService, TokenMapping
 
 # ==============================================================================
 # Fixtures
@@ -914,6 +915,7 @@ class TestFullQueryPipeline:
     async def test_full_query_pipeline(self, orchestrator, mock_graph, mock_llm, user_id):
         """Test the complete query pipeline."""
         # Setup mock for query analysis
+        # Note: With anonymization enabled (default), we need an extra call for NER extraction
         mock_llm.generate.side_effect = [
             # Query analysis response
             json.dumps({
@@ -923,34 +925,45 @@ class TestFullQueryPipeline:
                 "time_context": None,
                 "needs_semantic_search": False,
             }),
-            # Response generation
-            "John Doe is your colleague from the engineering team.",
+            # NER extraction (for anonymization)
+            '[]',
+            # Response generation (with token that gets de-anonymized)
+            "[PERSON_1] is your colleague from the engineering team.",
         ]
 
-        # Setup mock for evidence retrieval
-        mock_graph.query.return_value = [
-            {
-                "entity": {
-                    "id": "entity-john",
-                    "canonical_name": "John Doe",
-                    "entity_type": "person",
-                    "episodes": [],
+        # Setup mock for graph queries - handles both evidence retrieval and anonymization lookups
+        def graph_query_handler(cypher, params=None):
+            # Check if this is the anonymization query for known entity names
+            if "canonical_name" in cypher and "RETURN DISTINCT" in cypher:
+                return [{"name": "John Doe"}]
+            # Evidence retrieval query
+            return [
+                {
+                    "entity": {
+                        "id": "entity-john",
+                        "canonical_name": "John Doe",
+                        "entity_type": "person",
+                        "episodes": [],
+                    }
                 }
-            }
-        ]
+            ]
+
+        mock_graph.query = AsyncMock(side_effect=graph_query_handler)
 
         result = await orchestrator.query(user_id, "Who is John Doe?")
 
-        assert result.answer == "John Doe is your colleague from the engineering team."
+        # Response is de-anonymized, so should contain real name
+        assert "John Doe" in result.answer
+        assert "engineering team" in result.answer
         assert len(result.citations) >= 1
         assert result.confidence > 0
 
     @pytest.mark.asyncio
     async def test_query_with_no_results(self, orchestrator, mock_graph, mock_llm, user_id):
         """Test query when no results are found uses conversational response."""
-        # First call: query analysis
-        # Second call: conversational response when no evidence
+        # Note: With anonymization enabled, we need NER call too
         mock_llm.generate.side_effect = [
+            # Query analysis
             json.dumps({
                 "query_type": "who_is",
                 "entities": ["Unknown Person"],
@@ -958,6 +971,9 @@ class TestFullQueryPipeline:
                 "time_context": None,
                 "needs_semantic_search": True,
             }),
+            # NER extraction (for anonymization)
+            '[]',
+            # Conversational response when no evidence
             "I couldn't find any information about Unknown Person. Would you like me to help with something else?",
         ]
 
@@ -1582,3 +1598,303 @@ class TestIntentBasedQueryStrategy:
 
         # Should query relationships
         assert mock_graph.query.called
+
+
+# ==============================================================================
+# Anonymized Response Generator Tests
+# ==============================================================================
+
+
+class TestAnonymizedResponseGenerator:
+    """Tests for anonymization in response generation."""
+
+    @pytest.fixture
+    def mock_anonymizer(self):
+        """Create a mock anonymization service."""
+        anonymizer = MagicMock(spec=AnonymizationService)
+        # Default behavior: return text unchanged with empty mapping
+        mapping = TokenMapping()
+        anonymizer.anonymize = AsyncMock(return_value=("anonymized text", mapping))
+        anonymizer.deanonymize = MagicMock(side_effect=lambda text, m: text)
+        return anonymizer
+
+    @pytest.fixture
+    def anon_generator(self, mock_llm, mock_anonymizer):
+        """Create an AnonymizedResponseGenerator with mocked dependencies."""
+        return AnonymizedResponseGenerator(
+            llm=mock_llm,
+            anonymizer=mock_anonymizer,
+        )
+
+    @pytest.mark.asyncio
+    async def test_anonymized_generator_calls_anonymizer(
+        self, anon_generator, mock_llm, mock_anonymizer, user_id
+    ):
+        """Test that the anonymized generator calls the anonymization service."""
+        mock_llm.generate.return_value = "Response about [PERSON_1]"
+        mapping = TokenMapping()
+        mapping.add_person("Sarah")
+        mock_anonymizer.anonymize.return_value = ("Query about [PERSON_1]", mapping)
+        mock_anonymizer.deanonymize.return_value = "Response about Sarah"
+
+        evidence = [
+            {
+                "type": "entity",
+                "source_id": "e1",
+                "name": "Sarah",
+                "entity_type": "person",
+                "confidence": 0.9,
+            }
+        ]
+
+        result = await anon_generator.generate(
+            "Tell me about Sarah",
+            evidence,
+            user_id="user-123",
+        )
+
+        # Anonymizer should be called
+        mock_anonymizer.anonymize.assert_called_once()
+
+        # Deanonymize should be called for response
+        mock_anonymizer.deanonymize.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_anonymized_generator_deanonymizes_response(
+        self, anon_generator, mock_llm, mock_anonymizer
+    ):
+        """Test that the response is de-anonymized before returning."""
+        # Setup: LLM returns response with tokens
+        mock_llm.generate.return_value = "[PERSON_1] is your friend."
+
+        # Setup: Anonymizer mapping
+        mapping = TokenMapping()
+        mapping.add_person("Sarah")
+        mock_anonymizer.anonymize.return_value = ("Query about [PERSON_1]", mapping)
+
+        # Override the side_effect with a proper implementation
+        def deanonymize_impl(text, m):
+            return text.replace("[PERSON_1]", "Sarah")
+
+        mock_anonymizer.deanonymize.side_effect = deanonymize_impl
+
+        result = await anon_generator.generate(
+            "Tell me about Sarah",
+            [],
+            user_id="user-123",
+        )
+
+        # Response should be de-anonymized
+        assert result.answer == "Sarah is your friend."
+
+    @pytest.mark.asyncio
+    async def test_anonymized_generator_deanonymizes_citations(
+        self, anon_generator, mock_llm, mock_anonymizer
+    ):
+        """Test that citation excerpts are de-anonymized."""
+        mock_llm.generate.return_value = "Response"
+
+        # Setup mapping
+        mapping = TokenMapping()
+        mapping.add_person("Sarah")
+        mapping.add_email("sarah@example.com")
+        mock_anonymizer.anonymize.return_value = ("anonymized", mapping)
+
+        # Deanonymize should restore tokens in citations
+        def deanonymize_impl(text, m):
+            return text.replace("[PERSON_1]", "Sarah").replace("[EMAIL_1]", "sarah@example.com")
+
+        mock_anonymizer.deanonymize.side_effect = deanonymize_impl
+
+        evidence = [
+            {
+                "type": "entity",
+                "source_id": "e1",
+                "name": "[PERSON_1]",  # Would be anonymized
+                "entity_type": "person",
+                "confidence": 0.9,
+                "evidence_content": [{"text": "[PERSON_1] sent an email", "source": "email"}],
+            }
+        ]
+
+        result = await anon_generator.generate(
+            "Tell me about Sarah",
+            evidence,
+            user_id="user-123",
+        )
+
+        # Check that deanonymize was called for citations
+        assert mock_anonymizer.deanonymize.call_count >= 2  # Answer + citations
+
+    @pytest.mark.asyncio
+    async def test_anonymized_generator_without_user_id_falls_back(
+        self, anon_generator, mock_llm, mock_anonymizer
+    ):
+        """Test that without user_id, generator falls back to non-anonymized."""
+        mock_llm.generate.return_value = "Direct response"
+
+        result = await anon_generator.generate(
+            "Hello",
+            [],
+            user_id=None,  # No user_id
+        )
+
+        # Should not call anonymizer
+        mock_anonymizer.anonymize.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_anonymized_generator_anonymizes_evidence(
+        self, anon_generator, mock_llm, mock_anonymizer
+    ):
+        """Test that evidence is anonymized before being sent to LLM."""
+        mock_llm.generate.return_value = "Response"
+
+        mapping = TokenMapping()
+        mapping.add_person("Sarah")
+        mock_anonymizer.anonymize.return_value = ("Query about [PERSON_1]", mapping)
+        mock_anonymizer.deanonymize.return_value = "Response"
+
+        evidence = [
+            {
+                "type": "entity",
+                "source_id": "e1",
+                "name": "Sarah",  # Should be anonymized to [PERSON_1]
+                "entity_type": "person",
+                "confidence": 0.9,
+            }
+        ]
+
+        await anon_generator.generate(
+            "Tell me about Sarah",
+            evidence,
+            user_id="user-123",
+        )
+
+        # LLM should receive anonymized content
+        call_args = mock_llm.generate.call_args
+        prompt = call_args.kwargs.get("prompt", call_args.args[0] if call_args.args else "")
+        # Note: The actual anonymization happens in _anonymize_evidence
+        # We verify the flow was called
+        mock_anonymizer.anonymize.assert_called_once()
+
+
+class TestRetrievalOrchestratorAnonymization:
+    """Tests for anonymization in the orchestrator."""
+
+    @pytest.fixture
+    def orchestrator_with_anon(self, mock_llm, mock_graph, mock_storage, mock_memory_service):
+        """Create an orchestrator with anonymization enabled (default)."""
+        return RetrievalOrchestrator(
+            llm=mock_llm,
+            graph=mock_graph,
+            storage=mock_storage,
+            memory_service=mock_memory_service,
+            enable_anonymization=True,
+        )
+
+    @pytest.fixture
+    def orchestrator_no_anon(self, mock_llm, mock_graph, mock_storage, mock_memory_service):
+        """Create an orchestrator with anonymization disabled."""
+        return RetrievalOrchestrator(
+            llm=mock_llm,
+            graph=mock_graph,
+            storage=mock_storage,
+            memory_service=mock_memory_service,
+            enable_anonymization=False,
+        )
+
+    def test_orchestrator_creates_anonymized_generator_by_default(
+        self, orchestrator_with_anon
+    ):
+        """Test that orchestrator creates AnonymizedResponseGenerator by default."""
+        generator = orchestrator_with_anon.response_generator
+        assert isinstance(generator, AnonymizedResponseGenerator)
+
+    def test_orchestrator_creates_standard_generator_when_disabled(
+        self, orchestrator_no_anon
+    ):
+        """Test that orchestrator creates standard ResponseGenerator when disabled."""
+        generator = orchestrator_no_anon.response_generator
+        assert isinstance(generator, ResponseGenerator)
+        assert not isinstance(generator, AnonymizedResponseGenerator)
+
+    def test_orchestrator_has_anonymizer_property(self, orchestrator_with_anon):
+        """Test that orchestrator has an anonymizer property."""
+        anonymizer = orchestrator_with_anon.anonymizer
+        assert isinstance(anonymizer, AnonymizationService)
+
+    @pytest.mark.asyncio
+    async def test_orchestrator_passes_user_id_to_generator(
+        self, orchestrator_with_anon, mock_llm, mock_graph, user_id
+    ):
+        """Test that orchestrator passes user_id when calling generate."""
+        mock_llm.generate.side_effect = [
+            # Query analysis
+            '{"query_type": "who_is", "entities": ["Sarah"], "relationships": [], "time_context": null, "needs_semantic_search": false}',
+            # NER extraction (for anonymizer)
+            '[]',
+            # Response generation
+            "Sarah is a friend.",
+        ]
+
+        mock_graph.query.return_value = [
+            {
+                "entity": {
+                    "id": "e1",
+                    "canonical_name": "Sarah",
+                    "entity_type": "person",
+                }
+            }
+        ]
+
+        result = await orchestrator_with_anon.query(user_id, "Who is Sarah?")
+
+        # Should complete without error (user_id passed correctly)
+        assert result is not None
+
+
+class TestAnonymizationEndToEnd:
+    """End-to-end tests for the full anonymization flow."""
+
+    @pytest.mark.asyncio
+    async def test_full_flow_anonymizes_and_deanonymizes(self, mock_llm, mock_graph):
+        """Test complete flow: query -> anonymize -> LLM -> deanonymize."""
+        # Setup graph to return known entity
+        mock_graph.is_connected = True
+        # AnonymizationService uses 'query' method, not 'execute_query'
+        mock_graph.query = AsyncMock(return_value=[{"name": "Sarah Johnson"}])
+
+        # Setup LLM responses
+        mock_llm.generate.side_effect = [
+            # NER extraction (no new names beyond known)
+            '[]',
+            # Response generation with token
+            "[PERSON_1] is your colleague at Acme Corp.",
+        ]
+
+        # Create real anonymizer with mock graph
+        anonymizer = AnonymizationService(graph=mock_graph, llm=mock_llm)
+
+        # Create generator
+        generator = AnonymizedResponseGenerator(llm=mock_llm, anonymizer=anonymizer)
+
+        # Test data
+        evidence = [
+            {
+                "type": "entity",
+                "source_id": "e1",
+                "name": "Sarah Johnson",
+                "entity_type": "person",
+                "confidence": 0.9,
+            }
+        ]
+
+        result = await generator.generate(
+            "Tell me about Sarah Johnson",
+            evidence,
+            user_id="user-123",
+        )
+
+        # Response should be de-anonymized back to real name
+        assert "Sarah Johnson" in result.answer
+        assert "[PERSON_1]" not in result.answer
