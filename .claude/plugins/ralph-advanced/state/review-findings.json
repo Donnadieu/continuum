@@ -1,0 +1,394 @@
+{
+  "phase": "review",
+  "timestamp": "2026-01-27T15:30:00Z",
+  "review_file": "tmp/code-reviews/chat-architecture-improvement-review.md",
+  "findings": [
+    {
+      "id": "REV-001",
+      "severity": "HIGH",
+      "category": "bug",
+      "title": "Unhandled Fire-and-Forget Task Exceptions",
+      "description": "The asyncio.create_task() pattern for fire-and-forget memory extraction does not handle exceptions. If the extraction task fails, the exception will be silently swallowed.",
+      "file": "backend/api/v1/chat.py",
+      "line": "197-200, 417-420, 593-596, 728-731",
+      "suggestion": "Wrap the async task in a try/except block and log errors"
+    },
+    {
+      "id": "REV-002",
+      "severity": "HIGH",
+      "category": "security",
+      "title": "Phone Pattern May Match Non-Phone Numbers",
+      "description": "The 10-digit phone pattern \\b\\d{10}\\b is too permissive and may match non-phone numbers like SSNs or account numbers.",
+      "file": "backend/services/anonymization.py",
+      "line": "52-56",
+      "suggestion": "Require phone-related context or document the limitation"
+    },
+    {
+      "id": "REV-003",
+      "severity": "HIGH",
+      "category": "bug",
+      "title": "Global Mutable State in Retry Queue",
+      "description": "The _global_extractor and its _retry_queue are mutable global state that could cause issues in multi-worker deployments.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "~650-680",
+      "suggestion": "Use proper task queue (Redis, Celery) or document single-process limitation"
+    },
+    {
+      "id": "REV-004",
+      "severity": "HIGH",
+      "category": "bug",
+      "title": "Fire-and-Forget Memory Extraction Creates Orphaned State",
+      "description": "The extract_memories_async function creates a new MemoryExtractor instance on each call. When extraction fails, retry queue items are lost immediately.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "647-679",
+      "suggestion": "Use the global extractor or implement proper background task queue"
+    },
+    {
+      "id": "REV-005",
+      "severity": "HIGH",
+      "category": "bug",
+      "title": "Race Condition Between Cache Invalidation and Concurrent Queries",
+      "description": "There's a race window where stale data can be cached after cache invalidation during concurrent operations.",
+      "file": "backend/services/query_cache.py",
+      "line": "multiple",
+      "suggestion": "Implement version-based cache invalidation or double-check pattern"
+    },
+    {
+      "id": "REV-006",
+      "severity": "HIGH",
+      "category": "quality",
+      "title": "In-Memory Cache Not Suitable for Multi-Instance Deployments",
+      "description": "The QueryCacheService uses in-memory dict cache. In production with multiple workers, each process has its own cache leading to inconsistency.",
+      "file": "backend/services/query_cache.py",
+      "line": "41-70",
+      "suggestion": "Use Redis or distributed cache for production"
+    },
+    {
+      "id": "REV-007",
+      "severity": "HIGH",
+      "category": "bug",
+      "title": "Retry Queue Lost on Process Restart",
+      "description": "The retry queue for failed extractions is stored as an instance variable and lost on process restart.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "155, 559-577",
+      "suggestion": "Persist retry queue to database or use existing worker infrastructure"
+    },
+    {
+      "id": "REV-008",
+      "severity": "HIGH",
+      "category": "quality",
+      "title": "Missing async test await handling",
+      "description": "Test patches asyncio.sleep with synchronous function, which could lead to unreliable behavior.",
+      "file": "tests/services/test_memory_extractor.py",
+      "line": "6269-6288",
+      "suggestion": "Use AsyncMock properly for async patches"
+    },
+    {
+      "id": "REV-009",
+      "severity": "HIGH",
+      "category": "quality",
+      "title": "Potential race condition in TTL expiration test",
+      "description": "Test uses time.sleep(1.1) which can cause flaky tests on slow CI/CD systems.",
+      "file": "tests/services/test_query_cache.py",
+      "line": "6837-6851",
+      "suggestion": "Mock time.time() instead of actual sleep"
+    },
+    {
+      "id": "REV-010",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "MD5 Hash Used for Cache Keys",
+      "description": "MD5 is used for generating cache key hashes. While not a security vulnerability here, MD5 is deprecated.",
+      "file": "backend/services/query_cache.py",
+      "line": "88-89",
+      "suggestion": "Use SHA-256 instead"
+    },
+    {
+      "id": "REV-011",
+      "severity": "MEDIUM",
+      "category": "bug",
+      "title": "Incomplete Cache Invalidation for Relationships",
+      "description": "When saving a relationship, cache invalidation cannot properly invalidate by person name because it only has the person_ref_id.",
+      "file": "backend/memory/service.py",
+      "line": "261-307",
+      "suggestion": "Pass person name explicitly or look it up during save"
+    },
+    {
+      "id": "REV-012",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Import Inside Method",
+      "description": "The json module is imported inside the _extract_names_with_llm method, which is inefficient for repeated calls.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "~2185-2186",
+      "suggestion": "Move import to top of file"
+    },
+    {
+      "id": "REV-013",
+      "severity": "MEDIUM",
+      "category": "bug",
+      "title": "No Maximum Cache Size Limit",
+      "description": "The cache has no maximum size limit and could grow unbounded.",
+      "file": "backend/services/query_cache.py",
+      "line": "63-70",
+      "suggestion": "Add max size limit with LRU eviction"
+    },
+    {
+      "id": "REV-014",
+      "severity": "MEDIUM",
+      "category": "bug",
+      "title": "Hardcoded First Name Extraction",
+      "description": "The greeting handler splits display name on whitespace and assumes first element is first name. May not work for all name formats.",
+      "file": "backend/query/retriever.py",
+      "line": "1247-1248",
+      "suggestion": "Use more robust name parsing strategy"
+    },
+    {
+      "id": "REV-015",
+      "severity": "MEDIUM",
+      "category": "bug",
+      "title": "Missing Null Check for User ID",
+      "description": "The _store_relationship method converts user_id string to UUID without validating format first.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "2088-2089",
+      "suggestion": "Add validation or use try-except with clearer error message"
+    },
+    {
+      "id": "REV-016",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Neo4j Entity Query Without Index Hint",
+      "description": "Cypher query for fetching entity names doesn't use an index hint, which could cause performance issues.",
+      "file": "backend/services/anonymization.py",
+      "line": "323-328",
+      "suggestion": "Ensure index exists on user_id"
+    },
+    {
+      "id": "REV-017",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Global Singleton State Without Thread Safety",
+      "description": "Both _query_cache and _global_extractor are initialized lazily without thread-safety mechanisms.",
+      "file": "backend/services/query_cache.py",
+      "line": "324-340",
+      "suggestion": "Use asyncio.Lock() or initialize at application startup"
+    },
+    {
+      "id": "REV-018",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Unbounded In-Memory Cache Growth",
+      "description": "No mechanism to limit total memory usage or evict entries under memory pressure.",
+      "file": "backend/services/query_cache.py",
+      "line": "multiple",
+      "suggestion": "Schedule periodic cleanup_expired() calls"
+    },
+    {
+      "id": "REV-019",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "No Cancellation Mechanism for Background Extraction",
+      "description": "No way to cancel running extraction tasks or track which extractions are in progress.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "multiple",
+      "suggestion": "Integrate with existing BackgroundWorker and TaskRegistry"
+    },
+    {
+      "id": "REV-020",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Anonymization Token Ordering Vulnerability",
+      "description": "Inconsistent replacement order between anonymize and deanonymize could cause issues with substring matching.",
+      "file": "backend/services/anonymization.py",
+      "line": "multiple",
+      "suggestion": "Unify replacement strategy using regex word boundaries"
+    },
+    {
+      "id": "REV-021",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Incomplete assertion for LLM call in test",
+      "description": "Test only asserts mock_graph.query.called without verifying query content.",
+      "file": "tests/query/test_retriever.py",
+      "line": "4433-4463",
+      "suggestion": "Add more specific assertions"
+    },
+    {
+      "id": "REV-022",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Missing test for concurrent cache access",
+      "description": "No tests for thread-safety or concurrent access to the cache.",
+      "file": "tests/services/test_query_cache.py",
+      "line": "n/a",
+      "suggestion": "Add concurrent access test"
+    },
+    {
+      "id": "REV-023",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Hard-coded test user ID format",
+      "description": "Uses hard-coded UUID string which could mask UUID validation issues.",
+      "file": "tests/services/test_memory_extractor.py",
+      "line": "5758-5759",
+      "suggestion": "Use uuid.uuid4() to generate test UUIDs"
+    },
+    {
+      "id": "REV-024",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Missing boundary test for MIN_MESSAGE_WORDS",
+      "description": "Tests the boundary but doesn't verify the constant value itself is reasonable.",
+      "file": "tests/services/test_memory_extractor.py",
+      "line": "5833-5846",
+      "suggestion": "Add sanity check for constant value"
+    },
+    {
+      "id": "REV-025",
+      "severity": "MEDIUM",
+      "category": "quality",
+      "title": "Test fixture reuse causing potential state leakage",
+      "description": "Global cache tests don't cleanup between tests, which could affect other tests.",
+      "file": "tests/services/test_query_cache.py",
+      "line": "7033-7056",
+      "suggestion": "Use pytest fixture with cleanup"
+    },
+    {
+      "id": "REV-026",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Inconsistent Logging Levels",
+      "description": "Cache hits logged at INFO, misses at DEBUG - inconsistent.",
+      "file": "backend/services/query_cache.py",
+      "line": "various",
+      "suggestion": "Make both consistent"
+    },
+    {
+      "id": "REV-027",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Unused Imports",
+      "description": "Several imports appear to be unused: RelationshipSubtype, TrustLevel, EmotionalValence, VerificationStatus, create_urn.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "25-31",
+      "suggestion": "Remove unused imports"
+    },
+    {
+      "id": "REV-028",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Magic Number for MIN_MESSAGE_WORDS",
+      "description": "MIN_MESSAGE_WORDS = 5 is arbitrary without explanation.",
+      "file": "backend/services/memory_extractor.py",
+      "line": "40",
+      "suggestion": "Make configurable via environment variable"
+    },
+    {
+      "id": "REV-029",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Incomplete Docstring",
+      "description": "The _retrieve_by_strategy method doesn't document the return structure of evidence items.",
+      "file": "backend/query/evidence.py",
+      "line": "637-660",
+      "suggestion": "Add return structure documentation"
+    },
+    {
+      "id": "REV-030",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Deprecation Warning - datetime.utcnow()",
+      "description": "datetime.utcnow() is deprecated in Python 3.12+ in favor of datetime.now(timezone.utc).",
+      "file": "backend/services/memory_extractor.py",
+      "line": "73-74, 84",
+      "suggestion": "Use datetime.now(timezone.utc)"
+    },
+    {
+      "id": "REV-031",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Logger Using __name__ Inconsistently",
+      "description": "Some files use structlog.get_logger(__name__) while others don't.",
+      "file": "various",
+      "line": "n/a",
+      "suggestion": "Standardize on structlog.get_logger(__name__)"
+    },
+    {
+      "id": "REV-032",
+      "severity": "LOW",
+      "category": "quality",
+      "title": "Test Uses time.sleep() Instead of Mocking Time",
+      "description": "Tests use actual time.sleep(1.1) which makes tests slow.",
+      "file": "tests/services/test_query_cache.py",
+      "line": "153-157, 168-171",
+      "suggestion": "Mock time.time() to control TTL expiration"
+    },
+    {
+      "id": "REV-033",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Inconsistent test class naming convention",
+      "description": "Some test classes could be more specific in naming.",
+      "file": "various test files",
+      "line": "n/a",
+      "suggestion": "Make TestEdgeCases more specific"
+    },
+    {
+      "id": "REV-034",
+      "severity": "LOW",
+      "category": "style",
+      "title": "Magic numbers in test data",
+      "description": "Uses magic numbers like 300 for TTL without explaining significance.",
+      "file": "tests/services/test_query_cache.py",
+      "line": "various",
+      "suggestion": "Define constants"
+    },
+    {
+      "id": "REV-035",
+      "severity": "LOW",
+      "category": "quality",
+      "title": "Test file organization could be improved",
+      "description": "Test file is very large (1000+ lines). Consider splitting by category.",
+      "file": "tests/query/test_retriever.py",
+      "line": "n/a",
+      "suggestion": "Split into multiple files"
+    },
+    {
+      "id": "REV-036",
+      "severity": "LOW",
+      "category": "quality",
+      "title": "Query Type State Machine Has Implicit Default",
+      "description": "QueryAnalyzer.analyze() falls back to 'general' on LLM parsing failure without metrics.",
+      "file": "backend/query/analysis.py",
+      "line": "n/a",
+      "suggestion": "Add structured logging for monitoring"
+    },
+    {
+      "id": "REV-037",
+      "severity": "LOW",
+      "category": "quality",
+      "title": "Evidence Deduplication Key Selection",
+      "description": "Items without any of source_id, entity_id, or name bypass deduplication.",
+      "file": "backend/query/evidence.py",
+      "line": "201-215",
+      "suggestion": "Log warning when evidence items lack identifiable keys"
+    },
+    {
+      "id": "REV-038",
+      "severity": "LOW",
+      "category": "quality",
+      "title": "UserContext Alias Generation Could Produce False Positives",
+      "description": "Short aliases like two-letter initials could match unrelated text.",
+      "file": "backend/query/response.py",
+      "line": "n/a",
+      "suggestion": "Require minimum alias length of 3 characters"
+    }
+  ],
+  "summary": {
+    "critical_count": 0,
+    "high_count": 9,
+    "medium_count": 16,
+    "low_count": 13,
+    "blocking": true
+  }
+}
