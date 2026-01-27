@@ -33,15 +33,20 @@ async def lookup_entity_by_name(
     if not graph or not graph.is_connected:
         return []
 
-    # Case-insensitive name search across Entity and PersonRecord nodes
+    # Case-insensitive name search across PersonRecord nodes
+    # Also include relationship info if available
     cypher = """
-    MATCH (e {user_id: $user_id})
-    WHERE (e:Entity OR e:PersonRecord)
-      AND (toLower(e.canonical_name) CONTAINS toLower($name)
-           OR toLower(e.name) CONTAINS toLower($name))
-    OPTIONAL MATCH (e)-[:PARTICIPATED_IN]->(ep:Episode)
-    WITH e, collect(DISTINCT ep {.id, .summary, .occurred_at})[0..5] as episodes
-    RETURN e {.*, episodes: episodes} as entity
+    MATCH (person:PersonRecord {user_id: $user_id})
+    WHERE toLower(person.canonical_name) CONTAINS toLower($name)
+       OR toLower(person.name) CONTAINS toLower($name)
+    OPTIONAL MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person)
+    WITH person, rel
+    RETURN person {
+        .*,
+        relationship_type: rel.relationship_type,
+        relationship_verified: rel.is_verified,
+        relationship_user_provided: rel.user_provided
+    } as entity
     LIMIT 10
     """
 
@@ -89,18 +94,19 @@ async def query_relationships(
         return []
 
     # Query for relationships involving any of the named entities
+    # Architecture: (RelationshipRecord)-[:RELATES_TO]->(PersonRecord)
     cypher = """
-    MATCH (e1 {user_id: $user_id})-[r]->(e2 {user_id: $user_id})
-    WHERE (e1:Entity OR e1:PersonRecord)
-      AND (e2:Entity OR e2:PersonRecord)
-      AND ((toLower(e1.canonical_name) IN $names OR toLower(e1.name) IN $names)
-           OR (toLower(e2.canonical_name) IN $names OR toLower(e2.name) IN $names))
-    RETURN e1.canonical_name as from_name,
-           type(r) as relationship_type,
-           r as relationship,
-           e2.canonical_name as to_name,
-           e1.id as from_id,
-           e2.id as to_id
+    MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord {user_id: $user_id})
+    WHERE toLower(person.canonical_name) IN $names
+       OR toLower(person.name) IN $names
+    RETURN 'User' as from_name,
+           rel.relationship_type as relationship_type,
+           rel as relationship,
+           person.canonical_name as to_name,
+           rel.id as from_id,
+           person.id as to_id,
+           rel.is_verified as is_verified,
+           rel.user_provided as user_provided
     LIMIT 20
     """
 
@@ -115,6 +121,10 @@ async def query_relationships(
         from_name = result.get("from_name", "?")
         to_name = result.get("to_name", "?")
         rel_type = result.get("relationship_type", "RELATES_TO")
+        is_verified = result.get("is_verified", False)
+        user_provided = result.get("user_provided", False)
+        # User-provided relationships have highest confidence
+        confidence = 1.0 if user_provided else (0.95 if is_verified else 0.8)
         evidence.append({
             "type": "relationship",
             "source_type": "relationship",
@@ -123,7 +133,9 @@ async def query_relationships(
             "to_name": to_name,
             "relationship_type": rel_type,
             "data": result.get("relationship", {}),
-            "confidence": 0.8,
+            "confidence": confidence,
+            "is_verified": is_verified,
+            "user_provided": user_provided,
         })
 
     return evidence

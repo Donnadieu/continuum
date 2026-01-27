@@ -141,19 +141,19 @@ def _find_person_name(
         if potential_name and not _is_pronoun(potential_name):
             return potential_name.title()
 
-    # Look in recent conversation for "Who is X" queries
+    # Look in recent conversation for "Who is X" or "How do I know X" queries
+    name_query_patterns = [
+        r"who\s+is\s+(\w+(?:\s+\w+)?)",
+        r"how\s+do\s+i\s+know\s+(\w+(?:\s+\w+)?)",
+    ]
     if conversation_history:
         for msg in reversed(conversation_history):
             if msg.get("role") == "user":
                 content = msg.get("content", "").lower()
-                # Check for "who is X" pattern
-                who_match = re.search(r"who\s+is\s+(\w+(?:\s+\w+)?)", content)
-                if who_match:
-                    return who_match.group(1).title()
-                # Check for "how do i know X" pattern
-                how_match = re.search(r"how\s+do\s+i\s+know\s+(\w+(?:\s+\w+)?)", content)
-                if how_match:
-                    return how_match.group(1).title()
+                for pattern in name_query_patterns:
+                    match = re.search(pattern, content)
+                    if match:
+                        return match.group(1).title()
 
     return None
 
@@ -168,29 +168,23 @@ def _is_pronoun(word: str) -> bool:
     return word.lower() in pronouns
 
 
+VALID_RELATIONSHIP_TYPES = frozenset({
+    "family", "friend", "colleague", "client", "acquaintance",
+    "manager", "direct_report", "mentor", "mentee", "vendor",
+})
+
+
 def get_relationship_type_from_answer(answer: str) -> str:
-    """Map prompt answer values to relationship types.
+    """Validate and normalize relationship type from prompt answer.
 
     Args:
         answer: The answer value from a prompt (e.g., "family", "colleague")
 
     Returns:
-        The canonical relationship type
+        The canonical relationship type (lowercase), or original if not recognized
     """
-    # Mapping of answer values to canonical relationship types
-    answer_mapping = {
-        "family": "family",
-        "friend": "friend",
-        "colleague": "colleague",
-        "client": "client",
-        "acquaintance": "acquaintance",
-        "manager": "manager",
-        "direct_report": "direct_report",
-        "mentor": "mentor",
-        "mentee": "mentee",
-        "vendor": "vendor",
-    }
-    return answer_mapping.get(answer.lower(), answer)
+    normalized = answer.lower()
+    return normalized if normalized in VALID_RELATIONSHIP_TYPES else answer
 
 
 def extract_self_fact(message: str) -> Optional[Dict[str, Any]]:

@@ -21,41 +21,35 @@ const sourceTypeConfig: Record<string, { icon: LucideIcon; label: string }> = {
   manual_notes: { icon: FileText, label: "Note" },
 };
 
+// Patterns for inferring source type from claim content
+const claimInferencePatterns: Array<{ patterns: string[]; config: { icon: LucideIcon; label: string } }> = [
+  { patterns: ["@gmail.com", "subject:", "from:"], config: { icon: Mail, label: "Email" } },
+  { patterns: ["meeting", "calendar", "scheduled", "event"], config: { icon: Calendar, label: "Calendar" } },
+  { patterns: ["contact", "phone"], config: { icon: User, label: "Contact" } },
+];
+
+const GENERIC_SOURCE_TYPES = new Set(["entity", "person", "source"]);
+
 function getSourceConfig(sourceType: string, claim?: string): { icon: LucideIcon; label: string } {
-  // Normalize the source type (lowercase, handle variations)
   const normalized = sourceType.toLowerCase().replace(/[^a-z_]/g, "");
 
-  // If we have a known mapping, use it
-  if (sourceTypeConfig[normalized] && normalized !== "entity" && normalized !== "person") {
-    return sourceTypeConfig[normalized];
+  // Use direct mapping for known non-generic types
+  const directConfig = sourceTypeConfig[normalized];
+  if (directConfig && !GENERIC_SOURCE_TYPES.has(normalized)) {
+    return directConfig;
   }
 
-  // For generic types like "entity" or "person", try to infer from claim content
-  if (claim && (normalized === "entity" || normalized === "person" || normalized === "source")) {
+  // For generic types, try to infer from claim content
+  if (claim && GENERIC_SOURCE_TYPES.has(normalized)) {
     const claimLower = claim.toLowerCase();
-
-    // Check for email patterns
-    if (claimLower.includes("@gmail.com") ||
-        claimLower.includes("@") && claimLower.includes("subject:") ||
-        claimLower.includes("from:") && claimLower.includes("to:")) {
-      return { icon: Mail, label: "Email" };
-    }
-
-    // Check for calendar patterns
-    if (claimLower.includes("meeting") ||
-        claimLower.includes("calendar") ||
-        claimLower.includes("scheduled") ||
-        claimLower.includes("event")) {
-      return { icon: Calendar, label: "Calendar" };
-    }
-
-    // Check for contact patterns
-    if (claimLower.includes("contact") || claimLower.includes("phone")) {
-      return { icon: User, label: "Contact" };
+    for (const { patterns, config } of claimInferencePatterns) {
+      if (patterns.some((p) => claimLower.includes(p))) {
+        return config;
+      }
     }
   }
 
-  return sourceTypeConfig[normalized] || { icon: FileText, label: sourceType };
+  return directConfig || { icon: FileText, label: sourceType };
 }
 
 export interface ChatMessageProps {

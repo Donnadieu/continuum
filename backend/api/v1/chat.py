@@ -304,6 +304,16 @@ async def stream_message(
             about=user_info.get("about") or "",
         )
 
+        async def store_assistant_response(content: str) -> None:
+            """Store assistant message in a new session."""
+            async with get_session_factory()() as session:
+                msg_repo = MessageRepository(session)
+                await msg_repo.create_assistant_message(
+                    conversation_id=conversation_id,
+                    content=content,
+                )
+                await session.commit()
+
         try:
             orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
@@ -334,40 +344,26 @@ async def stream_message(
                     chunk = StreamChunk(token=token, done=False)
                     yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
-                # Build entities from citations (which have name and confidence)
-                # Also extract entity from query for "who is X" queries
+                # Build entities from citations and query
                 entities = []
-                seen_names = set()
+                seen_names: set[str] = set()
 
-                # For "who is X" and "how do i know X" queries, add the person as an entity
-                # Use confidence from citations or default to 0.5 (triggers prompt)
+                # Extract person name from query pattern
+                query_person = None
                 if message_lower.startswith("who is"):
                     query_person = message_stripped[6:].strip().rstrip("?")
-                    if query_person and query_person.lower() not in seen_names:
-                        # Get average confidence from citations for this person
-                        person_confidence = 0.5  # Default - triggers prompt
-                        for citation in result.citations:
-                            if citation.confidence:
-                                person_confidence = min(person_confidence, citation.confidence)
-                        entities.append({
-                            "name": query_person,
-                            "type": "person",
-                            "confidence": person_confidence,
-                        })
-                        seen_names.add(query_person.lower())
                 elif message_lower.startswith("how do i know"):
                     query_person = message_stripped[13:].strip().rstrip("?")
-                    if query_person and query_person.lower() not in seen_names:
-                        person_confidence = 0.5
-                        for citation in result.citations:
-                            if citation.confidence:
-                                person_confidence = min(person_confidence, citation.confidence)
-                        entities.append({
-                            "name": query_person,
-                            "type": "person",
-                            "confidence": person_confidence,
-                        })
-                        seen_names.add(query_person.lower())
+
+                # Add queried person as entity with low confidence to trigger prompts
+                # The answered_entity_names filter will suppress prompts for already-answered entities
+                if query_person and query_person.lower() not in seen_names:
+                    entities.append({
+                        "name": query_person,
+                        "type": "person",
+                        "confidence": 0.5,  # Low confidence triggers prompt generation
+                    })
+                    seen_names.add(query_person.lower())
 
                 # Also check entities_mentioned (handles both dict and string formats)
                 for entity in result.entities_mentioned:
@@ -408,14 +404,31 @@ async def stream_message(
                                 entity_name=entity_name,
                                 prompt_type="relationship",
                             )
+                            logger.info(
+                                "Checked prompt status",
+                                entity_name=entity_name,
+                                has_answer=has_answer,
+                            )
                             if has_answer:
                                 answered_names.append(entity_name)
+
+                logger.info(
+                    "Generating inline prompts",
+                    entities=entities,
+                    answered_names=answered_names,
+                )
 
                 # Generate inline prompts for low-confidence entities (excluding answered)
                 suggested_prompts = generate_inline_prompts(
                     entities=entities,
                     evidence=[],
                     answered_entity_names=answered_names,
+                )
+
+                logger.info(
+                    "Generated prompts",
+                    prompt_count=len(suggested_prompts),
+                    prompts=[p.model_dump() for p in suggested_prompts] if suggested_prompts else [],
                 )
 
                 # Final chunk with metadata and evidence
@@ -429,14 +442,7 @@ async def stream_message(
                     evidence=evidence_items if evidence_items else None,
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                # Store the response
-                async with get_session_factory()() as session:
-                    msg_repo = MessageRepository(session)
-                    await msg_repo.create_assistant_message(
-                        conversation_id=conversation_id,
-                        content=result.answer,
-                    )
-                    await session.commit()
+                await store_assistant_response(result.answer)
                 return
 
             # General query path - get evidence first
@@ -481,15 +487,7 @@ async def stream_message(
                         confidence=1.0,
                     )
                     yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-
-                    # Store the response
-                    async with get_session_factory()() as session:
-                        msg_repo = MessageRepository(session)
-                        await msg_repo.create_assistant_message(
-                            conversation_id=conversation_id,
-                            content=ack_response,
-                        )
-                        await session.commit()
+                    await store_assistant_response(ack_response)
                     return
 
                 # Check for relationship facts (e.g., "She is my wife")
@@ -525,16 +523,33 @@ async def stream_message(
                         )
 
                         # Apply to graph if available
+                        logger.info(
+                            "Applying relationship to graph",
+                            graph_connected=graph.is_connected,
+                            person_name=person_name,
+                            rel_type=rel_type,
+                        )
                         if graph.is_connected:
                             from backend.services.confidence import ConfidenceScoringService
                             conf_service = ConfidenceScoringService(session, graph)
-                            await conf_service.apply_answer_to_graph(
+                            entity_id = f"urn:continuum:person:{user_id}:{person_name.lower().replace(' ', '-')}"
+                            logger.info(
+                                "Calling apply_answer_to_graph",
+                                entity_id=entity_id,
+                            )
+                            result = await conf_service.apply_answer_to_graph(
                                 user_id=UUID(user_id),
-                                entity_id=f"urn:continuum:person:{user_id}:{person_name.lower().replace(' ', '-')}",
+                                entity_id=entity_id,
                                 prompt_type="relationship",
                                 answer=rel_type,
                                 custom_input=raw_rel,
                             )
+                            logger.info(
+                                "apply_answer_to_graph result",
+                                success=result,
+                            )
+                        else:
+                            logger.warning("Graph not connected, skipping relationship storage")
 
                         await session.commit()
 
@@ -551,15 +566,7 @@ async def stream_message(
                         confidence=1.0,
                     )
                     yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-
-                    # Store the response
-                    async with get_session_factory()() as session:
-                        msg_repo = MessageRepository(session)
-                        await msg_repo.create_assistant_message(
-                            conversation_id=conversation_id,
-                            content=ack_response,
-                        )
-                        await session.commit()
+                    await store_assistant_response(ack_response)
                     return
 
                 # No fact extracted - use conversational response
@@ -608,15 +615,7 @@ Reply naturally:"""
                     confidence=0.0,  # No evidence backing this response
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-
-                # Store the conversational response
-                async with get_session_factory()() as session:
-                    msg_repo = MessageRepository(session)
-                    await msg_repo.create_assistant_message(
-                        conversation_id=conversation_id,
-                        content=full_response,
-                    )
-                    await session.commit()
+                await store_assistant_response(full_response)
                 return
 
             # Format evidence for prompt
@@ -747,15 +746,7 @@ Provide a helpful, personalized response:"""
                 evidence=evidence_items if evidence_items else None,
             )
             yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-
-            # Store the complete response using a new session
-            async with get_session_factory()() as session:
-                msg_repo = MessageRepository(session)
-                await msg_repo.create_assistant_message(
-                    conversation_id=conversation_id,
-                    content=full_response,
-                )
-                await session.commit()
+            await store_assistant_response(full_response)
 
         except Exception as e:
             logger.error("Streaming error", error=str(e), exc_info=True)

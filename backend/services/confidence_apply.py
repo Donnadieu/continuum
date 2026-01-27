@@ -118,25 +118,139 @@ class AnswerApplicator:
         answer: str,
         custom_input: Optional[str],
     ) -> None:
-        """Apply relationship type answer."""
-        relationship_type = custom_input if answer == "other" else answer
+        """Apply relationship type answer.
 
-        # Update relationship type on edges from user's self node
-        query = """
-        MATCH (from:Entity {user_id: $user_id})-[r:RELATES_TO]->(to:Entity {id: $entity_id})
-        SET r.relationship_type = $rel_type,
-            r.confidence = 1.0,
-            r.is_verified = true,
-            r.verified_at = datetime()
+        Creates or updates a relationship between the user and a person entity.
+        The entity can be matched by ID (URN) or by name extracted from the URN.
         """
-        await self.neo4j.query(
-            query,
+        # Prefer custom_input (e.g., "wife") over category (e.g., "family") when available
+        relationship_type = custom_input if custom_input else answer
+        user_id_str = str(user_id)
+
+        # Extract person name from URN if entity_id is a URN
+        # Format: urn:continuum:person:{user_id}:{person-name-slug}
+        person_name = None
+        if entity_id and entity_id.startswith("urn:continuum:person:"):
+            parts = entity_id.split(":")
+            if len(parts) >= 5:
+                # Get the slug and convert back to name
+                person_name = parts[-1].replace("-", " ").title()
+
+        # First try to update existing RelationshipRecord by person ID
+        update_query = """
+        MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord)
+        WHERE person.id = $entity_id
+        SET rel.relationship_type = $rel_type,
+            rel.relationship_subtype = $rel_subtype,
+            rel.confidence = 1.0,
+            rel.is_verified = true,
+            rel.user_provided = true
+        RETURN count(rel) as updated
+        """
+        result = await self.neo4j.query(
+            update_query,
             {
                 "entity_id": entity_id,
-                "user_id": str(user_id),
+                "user_id": user_id_str,
                 "rel_type": relationship_type,
+                "rel_subtype": answer,  # Category (family, friend, etc.)
             },
         )
+
+        # Check if any relationships were updated
+        updated_count = result[0].get("updated", 0) if result else 0
+
+        logger.info(
+            "Relationship update result",
+            updated_count=updated_count,
+            person_name=person_name,
+            entity_id=entity_id,
+            relationship_type=relationship_type,
+            relationship_subtype=answer,
+        )
+
+        if updated_count == 0 and person_name:
+            # No existing relationship found - try to find PersonRecord by name
+            find_query = """
+            MATCH (person:PersonRecord {user_id: $user_id})
+            WHERE toLower(person.canonical_name) = toLower($person_name)
+               OR toLower(person.name) = toLower($person_name)
+            RETURN person.id as entity_id
+            LIMIT 1
+            """
+            find_result = await self.neo4j.query(
+                find_query,
+                {"user_id": user_id_str, "person_name": person_name},
+            )
+
+            logger.info(
+                "Find entity by name result",
+                person_name=person_name,
+                find_result=find_result,
+            )
+
+            if find_result:
+                found_person_id = find_result[0].get("entity_id")
+                logger.info("Found PersonRecord", person_id=found_person_id)
+            else:
+                # PersonRecord doesn't exist in Neo4j - create it
+                found_person_id = f"urn:continuum:person:{user_id_str}:{person_name.lower().replace(' ', '-')}"
+                logger.info("PersonRecord not found, will create", person_id=found_person_id)
+
+            if found_person_id:
+                # Use the correct architecture:
+                # 1. PersonRecord node for the person
+                # 2. RelationshipRecord node for the relationship
+                # 3. Edge: (RelationshipRecord)-[:RELATES_TO]->(PersonRecord)
+                relationship_id = f"urn:continuum:relationship:{user_id_str}:{person_name.lower().replace(' ', '-')}"
+
+                merge_query = """
+                // Ensure PersonRecord exists
+                MERGE (person:PersonRecord {id: $person_id})
+                ON CREATE SET person.user_id = $user_id,
+                              person.canonical_name = $person_name,
+                              person.name = $person_name,
+                              person.user_provided = true,
+                              person.confidence = 1.0,
+                              person.is_verified = true
+
+                // Create or update RelationshipRecord
+                MERGE (rel:RelationshipRecord {id: $relationship_id})
+                ON CREATE SET rel.user_id = $user_id,
+                              rel.relationship_type = $rel_type,
+                              rel.relationship_subtype = $rel_subtype,
+                              rel.confidence = 1.0,
+                              rel.is_verified = true,
+                              rel.user_provided = true
+                ON MATCH SET rel.relationship_type = $rel_type,
+                             rel.relationship_subtype = $rel_subtype,
+                             rel.confidence = 1.0,
+                             rel.is_verified = true,
+                             rel.user_provided = true
+
+                // Create edge from RelationshipRecord to PersonRecord
+                MERGE (rel)-[:RELATES_TO]->(person)
+                """
+                await self.neo4j.query(
+                    merge_query,
+                    {
+                        "person_id": found_person_id,
+                        "relationship_id": relationship_id,
+                        "user_id": user_id_str,
+                        "rel_type": relationship_type,
+                        "rel_subtype": answer,  # Category (family, friend, etc.)
+                        "person_name": person_name,
+                    },
+                )
+                logger.info(
+                    "Created user-provided relationship",
+                    user_id=user_id_str,
+                    person_name=person_name,
+                    relationship_type=relationship_type,
+                    relationship_subtype=answer,
+                    person_id=found_person_id,
+                    relationship_id=relationship_id,
+                )
 
     async def _apply_significance(
         self,

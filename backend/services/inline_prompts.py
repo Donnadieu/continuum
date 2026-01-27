@@ -114,6 +114,28 @@ def generate_inline_prompts(
     return suggested_prompts
 
 
+def _parse_entity_id(entity_id: Optional[str]) -> Optional[UUID]:
+    """Parse an entity ID string to UUID, handling URN formats.
+
+    Handles:
+    - Plain UUIDs: "abc123..."
+    - URN format: "urn:continuum:person:user_id:entity_id"
+
+    Returns None if the ID cannot be parsed as a UUID.
+    """
+    if not entity_id:
+        return None
+
+    entity_id_str = str(entity_id)
+    try:
+        # For URN format, extract the last segment (always the UUID)
+        if entity_id_str.startswith("urn:") and entity_id_str.count(":") >= 3:
+            return UUID(entity_id_str.rsplit(":", 1)[-1])
+        return UUID(entity_id_str)
+    except (ValueError, TypeError):
+        return None
+
+
 def _create_relationship_prompt(
     entity_name: str,
     entity_id: Optional[str] = None,
@@ -130,39 +152,16 @@ def _create_relationship_prompt(
     if not entity_name or not entity_name.strip():
         return None
 
-    # Clean up the name for display
     display_name = entity_name.strip()
-
-    # Build options from simplified list
     options = [
         SuggestedPromptOption(value=opt["value"], label=opt["label"])
         for opt in INLINE_RELATIONSHIP_OPTIONS
     ]
 
-    # Parse entity_id to UUID if possible, otherwise use None
-    parsed_entity_id = None
-    if entity_id:
-        try:
-            # Handle URN format: urn:continuum:person:user_id:entity_id (5 parts)
-            # Or shorter: urn:continuum:type:entity_id (4 parts)
-            if ":" in str(entity_id):
-                parts = str(entity_id).split(":")
-                # For URN formats, the UUID is always the last segment
-                if len(parts) >= 4 and parts[0] == "urn":
-                    parsed_entity_id = UUID(parts[-1])
-                else:
-                    # Not a URN format, try parsing the whole thing
-                    parsed_entity_id = UUID(str(entity_id))
-            else:
-                parsed_entity_id = UUID(str(entity_id))
-        except (ValueError, TypeError):
-            # Invalid UUID format, skip
-            pass
-
     return SuggestedPrompt(
         prompt_type="relationship",
         question=f"How do you know {display_name}?",
-        entity_id=parsed_entity_id,
+        entity_id=_parse_entity_id(entity_id),
         entity_name=display_name,
         options=options,
     )
