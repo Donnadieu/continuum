@@ -5,7 +5,7 @@ enabling users to provide quick clarifications inline.
 """
 
 import structlog
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
 from backend.api.v1.schemas.chat import SuggestedPrompt, SuggestedPromptOption
@@ -32,6 +32,7 @@ def generate_inline_prompts(
     entities: List[Dict[str, Any]],
     evidence: List[Dict[str, Any]],
     max_prompts: int = MAX_SUGGESTED_PROMPTS,
+    answered_entity_names: Optional[List[str]] = None,
 ) -> List[SuggestedPrompt]:
     """Generate inline suggested prompts for low-confidence entities.
 
@@ -42,12 +43,18 @@ def generate_inline_prompts(
         entities: List of entity dicts with name, type, and confidence fields
         evidence: List of evidence dicts with entity and confidence information
         max_prompts: Maximum number of prompts to generate (default 2)
+        answered_entity_names: Optional list of entity names that already have answered prompts
 
     Returns:
         List of SuggestedPrompt objects for display in chat UI
     """
     suggested_prompts: List[SuggestedPrompt] = []
     seen_names: set[str] = set()
+
+    # Pre-populate seen_names with already answered entities (case-insensitive)
+    if answered_entity_names:
+        for name in answered_entity_names:
+            seen_names.add(name.lower())
 
     # Process entities first - these are directly mentioned
     for entity in entities:
@@ -58,7 +65,7 @@ def generate_inline_prompts(
         entity_type = entity.get("type") or entity.get("entity_type", "unknown")
         confidence = entity.get("confidence", entity.get("relevance_score", 1.0))
 
-        # Skip if: no name, already seen, wrong type, or confidence too high
+        # Skip if: no name, already seen/answered, wrong type, or confidence too high
         if (
             not entity_name
             or entity_name.lower() in seen_names

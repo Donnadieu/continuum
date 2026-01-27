@@ -253,3 +253,60 @@ class PromptRepository(BaseRepository[UserPrompt]):
         result = await self.session.execute(query)
         count = result.scalar() or 0
         return count > 0
+
+    async def has_answered_prompt_for_entity(
+        self,
+        user_id: UUID,
+        entity_name: str,
+        prompt_type: Optional[str] = None,
+    ) -> bool:
+        """Check if a prompt was already answered for an entity by name.
+
+        Args:
+            user_id: The user's UUID
+            entity_name: The entity's display name (case-insensitive)
+            prompt_type: Optional prompt type to check for
+
+        Returns:
+            True if an answered prompt exists, False otherwise
+        """
+        query = select(func.count(UserPrompt.id)).where(
+            UserPrompt.user_id == user_id,
+            func.lower(UserPrompt.entity_name) == entity_name.lower(),
+            UserPrompt.status == "answered",
+        )
+        if prompt_type:
+            query = query.where(UserPrompt.prompt_type == prompt_type)
+
+        result = await self.session.execute(query)
+        count = result.scalar() or 0
+        return count > 0
+
+    async def get_answered_prompt_for_entity(
+        self,
+        user_id: UUID,
+        entity_name: str,
+        prompt_type: str,
+    ) -> Optional[UserPrompt]:
+        """Get the answered prompt for an entity by name.
+
+        Args:
+            user_id: The user's UUID
+            entity_name: The entity's display name (case-insensitive)
+            prompt_type: The prompt type to look for
+
+        Returns:
+            The answered UserPrompt if found, None otherwise
+        """
+        result = await self.session.execute(
+            select(UserPrompt)
+            .where(
+                UserPrompt.user_id == user_id,
+                func.lower(UserPrompt.entity_name) == entity_name.lower(),
+                UserPrompt.prompt_type == prompt_type,
+                UserPrompt.status == "answered",
+            )
+            .order_by(UserPrompt.answered_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()

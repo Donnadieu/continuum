@@ -24,6 +24,7 @@ from backend.api.v1.schemas.entities import EntityBrief
 from backend.config import get_settings
 from backend.db.models.user import User
 from backend.db.repositories import ConversationRepository, MessageRepository
+from backend.db.repositories.prompts import PromptRepository
 from backend.db.session import get_db_session, get_session_factory
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
@@ -31,6 +32,7 @@ from backend.middleware.rate_limit import limiter, RateLimitConfig
 from backend.query.retriever import RetrievalOrchestrator, UserContext, is_self_referential_query
 from backend.agents.llm_provider import get_llm_provider
 from backend.services.inline_prompts import generate_inline_prompts
+from backend.services.user_fact_extractor import extract_user_relationship_fact, extract_self_fact
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -256,6 +258,21 @@ async def stream_message(
             title=chat_request.message[:100],
         )
 
+    # Get conversation history for multi-turn context (before adding new message)
+    conversation_history = []
+    if chat_request.conversation_id:
+        conv_with_msgs = await conversation_repo.get_with_messages(
+            conversation_id=conversation.id,
+            user_id=current_user.id,
+        )
+        if conv_with_msgs and conv_with_msgs.messages:
+            # Get last N messages for context (avoid token limits)
+            recent_messages = conv_with_msgs.messages[-10:]  # Last 10 messages
+            conversation_history = [
+                {"role": msg.role, "content": msg.content}
+                for msg in recent_messages
+            ]
+
     # Store user message
     await message_repo.create_user_message(
         conversation_id=conversation.id,
@@ -265,6 +282,7 @@ async def stream_message(
 
     # Capture values for use in the generator (closures)
     conversation_id = conversation.id
+    conv_history = conversation_history  # Closure capture
     user_info = {
         "display_name": current_user.display_name,
         "email": current_user.email,
@@ -316,15 +334,52 @@ async def stream_message(
                     chunk = StreamChunk(token=token, done=False)
                     yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
-                # Build entities from result
+                # Build entities from citations (which have name and confidence)
+                # Also extract entity from query for "who is X" queries
                 entities = []
+                seen_names = set()
+
+                # For "who is X" and "how do i know X" queries, add the person as an entity
+                # Use confidence from citations or default to 0.5 (triggers prompt)
+                if message_lower.startswith("who is"):
+                    query_person = message_stripped[6:].strip().rstrip("?")
+                    if query_person and query_person.lower() not in seen_names:
+                        # Get average confidence from citations for this person
+                        person_confidence = 0.5  # Default - triggers prompt
+                        for citation in result.citations:
+                            if citation.confidence:
+                                person_confidence = min(person_confidence, citation.confidence)
+                        entities.append({
+                            "name": query_person,
+                            "type": "person",
+                            "confidence": person_confidence,
+                        })
+                        seen_names.add(query_person.lower())
+                elif message_lower.startswith("how do i know"):
+                    query_person = message_stripped[13:].strip().rstrip("?")
+                    if query_person and query_person.lower() not in seen_names:
+                        person_confidence = 0.5
+                        for citation in result.citations:
+                            if citation.confidence:
+                                person_confidence = min(person_confidence, citation.confidence)
+                        entities.append({
+                            "name": query_person,
+                            "type": "person",
+                            "confidence": person_confidence,
+                        })
+                        seen_names.add(query_person.lower())
+
+                # Also check entities_mentioned (handles both dict and string formats)
                 for entity in result.entities_mentioned:
                     if isinstance(entity, dict):
-                        entities.append({
-                            "name": entity.get("name", ""),
-                            "type": entity.get("type", ""),
-                            "confidence": entity.get("confidence", 0.5),
-                        })
+                        name = entity.get("name", "")
+                        if name and name.lower() not in seen_names:
+                            entities.append({
+                                "name": name,
+                                "type": entity.get("type", "person"),
+                                "confidence": entity.get("confidence", 0.5),
+                            })
+                            seen_names.add(name.lower())
 
                 # Build evidence items from citations
                 evidence_items: List[EvidenceItem] = []
@@ -341,10 +396,26 @@ async def stream_message(
                         )
                     )
 
-                # Generate inline prompts for low-confidence entities
+                # Check for already answered prompts to avoid re-showing
+                answered_names = []
+                async with get_session_factory()() as session:
+                    prompt_repo = PromptRepository(session)
+                    for entity in entities:
+                        entity_name = entity.get("name", "")
+                        if entity_name:
+                            has_answer = await prompt_repo.has_answered_prompt_for_entity(
+                                user_id=UUID(user_id),
+                                entity_name=entity_name,
+                                prompt_type="relationship",
+                            )
+                            if has_answer:
+                                answered_names.append(entity_name)
+
+                # Generate inline prompts for low-confidence entities (excluding answered)
                 suggested_prompts = generate_inline_prompts(
                     entities=entities,
                     evidence=[],
+                    answered_entity_names=answered_names,
                 )
 
                 # Final chunk with metadata and evidence
@@ -375,7 +446,131 @@ async def stream_message(
             )
 
             if not evidence:
-                # No evidence found - use conversational response like non-streaming path
+                # No evidence found - check for user-provided facts first
+
+                # Check for self-facts first (e.g., "I work at Anthropic")
+                self_fact = extract_self_fact(chat_request.message)
+                if self_fact:
+                    field = self_fact["field"]
+                    value = self_fact["value"]
+
+                    # Persist to user profile
+                    async with get_session_factory()() as session:
+                        from backend.db.repositories.user_repository import UserRepository
+                        user_repo = UserRepository(session)
+                        update_kwargs = {field: value}
+                        await user_repo.update_profile(UUID(user_id), **update_kwargs)
+                        await session.commit()
+
+                    # Generate acknowledgment response
+                    if field == "profession":
+                        ack_response = f"Got it! I'll remember that you work at {value}."
+                    elif field == "location":
+                        ack_response = f"Got it! I'll remember that you're based in {value}."
+                    else:
+                        ack_response = f"Got it! I've updated your profile."
+
+                    for word in ack_response.split():
+                        chunk = StreamChunk(token=word + " ", done=False)
+                        yield json.dumps(chunk.model_dump(mode="json")) + "\n"
+
+                    final_chunk = StreamChunk(
+                        token="",
+                        done=True,
+                        conversation_id=conversation_id,
+                        confidence=1.0,
+                    )
+                    yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
+
+                    # Store the response
+                    async with get_session_factory()() as session:
+                        msg_repo = MessageRepository(session)
+                        await msg_repo.create_assistant_message(
+                            conversation_id=conversation_id,
+                            content=ack_response,
+                        )
+                        await session.commit()
+                    return
+
+                # Check for relationship facts (e.g., "She is my wife")
+                user_fact = extract_user_relationship_fact(
+                    chat_request.message,
+                    conv_history,
+                )
+
+                # If user provided a fact, store it and acknowledge
+                if user_fact and user_fact.get("person_name"):
+                    person_name = user_fact["person_name"]
+                    rel_type = user_fact["relationship_type"]
+                    raw_rel = user_fact["raw_relationship"]
+
+                    # Store as answered prompt to prevent re-prompting
+                    async with get_session_factory()() as session:
+                        from backend.services.prompt_queue import PromptQueueService
+                        prompt_queue = PromptQueueService(session)
+
+                        # Create and immediately answer the prompt
+                        prompt = await prompt_queue.create_prompt(
+                            user_id=UUID(user_id),
+                            prompt_type="relationship",
+                            question=f"How do you know {person_name}?",
+                            entity_name=person_name,
+                            entity_type="person",
+                        )
+                        await prompt_queue.respond_to_prompt(
+                            prompt_id=prompt.id,
+                            user_id=UUID(user_id),
+                            answer=rel_type,
+                            custom_input=raw_rel,
+                        )
+
+                        # Apply to graph if available
+                        if graph.is_connected:
+                            from backend.services.confidence import ConfidenceScoringService
+                            conf_service = ConfidenceScoringService(session, graph)
+                            await conf_service.apply_answer_to_graph(
+                                user_id=UUID(user_id),
+                                entity_id=f"urn:continuum:person:{user_id}:{person_name.lower().replace(' ', '-')}",
+                                prompt_type="relationship",
+                                answer=rel_type,
+                                custom_input=raw_rel,
+                            )
+
+                        await session.commit()
+
+                    # Generate acknowledgment response
+                    ack_response = f"Got it! I'll remember that {person_name} is your {raw_rel}."
+                    for word in ack_response.split():
+                        chunk = StreamChunk(token=word + " ", done=False)
+                        yield json.dumps(chunk.model_dump(mode="json")) + "\n"
+
+                    final_chunk = StreamChunk(
+                        token="",
+                        done=True,
+                        conversation_id=conversation_id,
+                        confidence=1.0,
+                    )
+                    yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
+
+                    # Store the response
+                    async with get_session_factory()() as session:
+                        msg_repo = MessageRepository(session)
+                        await msg_repo.create_assistant_message(
+                            conversation_id=conversation_id,
+                            content=ack_response,
+                        )
+                        await session.commit()
+                    return
+
+                # No fact extracted - use conversational response
+                # Format conversation history for context
+                history_text = ""
+                if conv_history:
+                    history_text = "\n\nRecent conversation:\n"
+                    for msg in conv_history:
+                        role = "User" if msg["role"] == "user" else "Assistant"
+                        history_text += f"{role}: {msg['content']}\n"
+
                 conversational_prompt = f"""You are Continuum, a personal AI assistant.
 
 STYLE:
@@ -390,7 +585,8 @@ RESPOND NATURALLY:
 - Questions get direct answers
 - Casual chat stays casual
 - If you can help with their emails, calendar, or notes, mention it naturally when relevant
-
+- When user refers to something from the conversation (like "her", "that", "it"), use the conversation history to understand context
+{history_text}
 User: {chat_request.message}
 
 Reply naturally:"""
@@ -432,15 +628,24 @@ Reply naturally:"""
             context_text = user_context.format_context()
             user_name = user_context.get_name()
 
+            # Format conversation history for context
+            history_text = ""
+            if conv_history:
+                history_text = "\nRecent conversation:\n"
+                for msg in conv_history:
+                    role = "User" if msg["role"] == "user" else "Assistant"
+                    history_text += f"{role}: {msg['content']}\n"
+                history_text += "\n"
+
             prompt = f"""You are answering questions for {user_name} based on their personal knowledge base.
 
 {context_text}
-
-Evidence from their data:
+{history_text}Evidence from their data:
 {evidence_text}
 
 Query: {chat_request.message}
 
+When the user refers to something from the conversation (like "her", "that", "it", "more"), use the conversation history to understand context.
 Provide a helpful, personalized response:"""
 
             # Stream response tokens
@@ -509,10 +714,26 @@ Provide a helpful, personalized response:"""
                         )
                     )
 
-            # Generate inline prompts for low-confidence entities
+            # Check for already answered prompts to avoid re-showing
+            answered_names = []
+            async with get_session_factory()() as session:
+                prompt_repo = PromptRepository(session)
+                for entity in entities:
+                    entity_name = entity.get("name", "")
+                    if entity_name:
+                        has_answer = await prompt_repo.has_answered_prompt_for_entity(
+                            user_id=UUID(user_id),
+                            entity_name=entity_name,
+                            prompt_type="relationship",
+                        )
+                        if has_answer:
+                            answered_names.append(entity_name)
+
+            # Generate inline prompts for low-confidence entities (excluding answered)
             suggested_prompts = generate_inline_prompts(
                 entities=entities,
                 evidence=evidence,
+                answered_entity_names=answered_names,
             )
 
             # Final message with metadata and evidence

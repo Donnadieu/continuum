@@ -75,3 +75,42 @@ class UserRepository(BaseRepository[User]):
             True if onboarding is complete, False otherwise
         """
         return user.onboarding_completed_at is not None
+
+    async def update_profile(
+        self,
+        user_id: UUID,
+        profession: Optional[str] = None,
+        location: Optional[str] = None,
+        about: Optional[str] = None,
+        display_name: Optional[str] = None,
+    ) -> Optional[User]:
+        """Update a user's profile fields.
+
+        Only updates fields that are provided (not None).
+
+        Args:
+            user_id: The user's UUID
+            profession: User's profession/job
+            location: User's location
+            about: About text
+            display_name: Display name
+
+        Returns:
+            The updated User instance, or None if user not found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+
+        if profession is not None:
+            user.profession = profession
+        if location is not None:
+            user.location = location
+        if about is not None:
+            user.about = about
+        if display_name is not None:
+            user.display_name = display_name
+
+        await self.session.flush()
+        await self.session.refresh(user)
+        return user
