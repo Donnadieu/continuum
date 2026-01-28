@@ -62,15 +62,22 @@ Run the appropriate quality checks for your project:
 - Linting: `npm run lint` or equivalent
 - Tests: `npm test` or equivalent
 
-### Step 6: Commit Changes
+### Step 6: Commit After Each Story
 
-After quality checks pass:
+After quality checks pass, use the commit command with auto-mode:
 
 ```bash
-git add {specific files}
-git commit -m "feat: [US-XXX] - Story title here"
-git push origin {branchName}
+# Enable auto-mode for non-interactive commit
+export COMMIT_AUTO_MODE=true
+
+# Use the commit command (will NOT push)
+/commit
 ```
+
+**Rules:**
+- Do NOT push - commit only
+- Orchestrator controls push timing
+- Each story should be a separate commit
 
 ### Step 7: Update PRD
 
