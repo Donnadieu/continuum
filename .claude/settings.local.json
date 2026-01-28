@@ -38,7 +38,8 @@
       "Bash(lsof:*)",
       "Bash(pgrep:*)",
       "Bash(git push:*)",
-      "Bash(npx tsc:*)"
+      "Bash(npx tsc:*)",
+      "Bash(npm run lint:*)"
     ]
   }
 }

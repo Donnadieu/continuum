@@ -1,8 +1,10 @@
 import { ChatInput, ChatMessage, EvidenceCard } from "@/components/chat";
 import { SidebarLayout } from "@/components/layout";
+import { Button } from "@/components/ui/button";
 import { chatApi, promptsApi, streamChatResponse } from "@/lib/api";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { AnimatePresence } from "framer-motion";
+import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // localStorage key for conversation persistence
@@ -20,15 +22,16 @@ interface ChatMessageData {
 let messageIdCounter = 0;
 const generateMessageId = () => `msg-${Date.now()}-${++messageIdCounter}`;
 
+// Initial greeting message shown when starting a new conversation
+const INITIAL_GREETING: ChatMessageData = {
+  id: "initial-greeting",
+  role: "assistant",
+  content:
+    "Hello! I'm Continuum, your personal knowledge assistant. I have access to your connected notes, emails, and calendar. How can I help you today?",
+};
+
 export default function ChatPage() {
-  const [messages, setMessages] = useState<ChatMessageData[]>([
-    {
-      id: "initial-greeting",
-      role: "assistant",
-      content:
-        "Hello! I'm Continuum, your personal knowledge assistant. I have access to your connected notes, emails, and calendar. How can I help you today?",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessageData[]>([INITIAL_GREETING]);
   const [selectedEvidence, setSelectedEvidence] = useState<EvidenceItem | null>(
     null,
   );
@@ -209,6 +212,23 @@ export default function ChatPage() {
     [conversationId],
   );
 
+  // Clear conversation and start fresh
+  const handleClearChat = useCallback(() => {
+    // Abort any ongoing request
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+
+    // Clear localStorage
+    localStorage.removeItem(CONVERSATION_ID_KEY);
+
+    // Reset state
+    setConversationId(null);
+    setMessages([INITIAL_GREETING]);
+    setSelectedEvidence(null);
+    setError(null);
+    setIsStreaming(false);
+  }, []);
+
   // Handle responding to suggested prompts
   // Inline prompts are not persisted, so we create the prompt first, then respond to apply the answer to Neo4j
   const handlePromptRespond = useCallback(
@@ -262,11 +282,29 @@ export default function ChatPage() {
     );
   }
 
+  // Check if there's an actual conversation (more than just the greeting)
+  const hasConversation = messages.length > 1 || conversationId !== null;
+
   return (
     <SidebarLayout>
       <div className="relative flex-1 h-full flex overflow-hidden">
         {/* Main Chat Area */}
         <div className="flex-1 flex flex-col h-full bg-background transition-all duration-300">
+          {/* Chat Header with New Chat button */}
+          {hasConversation && (
+            <div className="flex justify-end px-4 py-2 border-b border-border/50">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleClearChat}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-4 w-4 mr-2" />
+                New Chat
+              </Button>
+            </div>
+          )}
+
           {/* Messages Container */}
           <div className="flex-1 overflow-y-auto">
             <div className="max-w-3xl mx-auto w-full p-4 md:p-6 space-y-8">
