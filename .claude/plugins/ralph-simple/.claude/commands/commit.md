@@ -4,7 +4,7 @@ description: Commit current changes (auto-mode)
 
 ## Behavior
 
-This is an automated commit command for Ralph Simple. It commits and pushes without user confirmation.
+This is an automated commit command for Ralph Simple. It commits without user confirmation (no auto-push - orchestrator controls push timing).
 
 ### Step 1: Check Repository State
 
@@ -18,12 +18,12 @@ This is an automated commit command for Ralph Simple. It commits and pushes with
 - [ ] Write body following style guidelines below
 - [ ] Keep it concise (no "First pass"/"Second pass" iterations)
 
-### Step 3: Commit and Push
+### Step 3: Commit
 
 - [ ] Stage all relevant files with `git add`
 - [ ] Commit immediately using HEREDOC format
 - [ ] Use `--no-gpg-sign` if GPG signing fails
-- [ ] Push to origin: `git push -u origin <branch>`
+- [ ] Do NOT push - orchestrator controls push timing
 
 ## Commit Message Style
 
@@ -89,5 +89,5 @@ credentials before allowing access to protected resources. The
 endpoint returns a 401 status for invalid tokens.
 EOF
 )"
-git push -u origin feature-name
+# No auto-push - commit only, orchestrator controls push timing
 ```
