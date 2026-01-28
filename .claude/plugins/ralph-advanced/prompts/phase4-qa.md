@@ -327,6 +327,70 @@ EOF
 
 Phase 6 will present these findings to the user for confirmation before any fixes are applied.
 
+### Step 4.5: Fix All Findings (Remediation Loop)
+
+Before proceeding to Step 5, attempt to automatically fix all FAIL findings within the remediation limit.
+
+**Read remediation state:**
+
+```bash
+# Read current remediation attempt from orchestration state
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+ORCHESTRATION_FILE="$STATE_DIR/orchestration.json"
+
+# Get current attempt (default 0)
+qa_remediation_attempt=$(jq -r '.qa_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+
+# Get max remediations (default 1)
+MAX_QA_REMEDIATIONS="${MAX_QA_REMEDIATIONS:-1}"
+if [[ -f "$ORCHESTRATION_FILE" ]]; then
+  max_from_state=$(jq -r '.max_qa_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
+  MAX_QA_REMEDIATIONS="${max_from_state}"
+fi
+
+echo "QA Remediation: attempt $qa_remediation_attempt of $MAX_QA_REMEDIATIONS"
+```
+
+**Remediation loop:**
+
+If there are FAIL findings and `qa_remediation_attempt < MAX_QA_REMEDIATIONS`:
+
+1. **Increment attempt counter:**
+   ```bash
+   qa_remediation_attempt=$((qa_remediation_attempt + 1))
+   jq ".qa_remediation_attempt = $qa_remediation_attempt" "$ORCHESTRATION_FILE" > tmp.json && mv tmp.json "$ORCHESTRATION_FILE"
+   ```
+
+2. **For each FAIL finding:**
+   - Analyze the finding and identify the fix
+   - Apply the fix to the codebase
+   - Commit the fix:
+     ```bash
+     export COMMIT_AUTO_MODE=true
+     /commit
+     ```
+   - Commit message pattern: `fix(qa): Address QA-XXX - {description}`
+   - Re-verify the fix by running the same check
+
+3. **Update findings status:**
+   - If fix verified: mark finding as PASS
+   - If fix failed: keep as FAIL
+
+4. **Loop continuation:**
+   - If all findings now PASS: proceed to Step 5 with QA_STATUS=COMPLETE
+   - If FAIL findings remain AND `qa_remediation_attempt < MAX_QA_REMEDIATIONS`: repeat loop
+   - If FAIL findings remain AND `qa_remediation_attempt >= MAX_QA_REMEDIATIONS`: proceed to Step 5 with QA_STATUS=FINDINGS
+
+**Example remediation commit:**
+
+```bash
+# After fixing QA-001
+git add src/api/endpoint.ts
+export COMMIT_AUTO_MODE=true
+/commit
+# Message: fix(qa): Address QA-001 - Fix 500 error on user profile endpoint
+```
+
 ### Step 5: Output Result Block
 
 Always output one of these machine-parseable blocks.
@@ -432,7 +496,6 @@ Phase 4 is complete when ONE of these is true:
 - **Take screenshots** - Visual evidence for UI verifications
 - **Document findings clearly** - Specific issue, expected vs actual behavior
 - **Save findings to state** - Phase 6 will present findings to user for confirmation
-- **No automatic remediation** - All fixes require user approval in Phase 6
 - **Non-QAable is acceptable** - Not every feature needs active QA
 
 ---
