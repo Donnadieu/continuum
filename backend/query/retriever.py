@@ -210,11 +210,13 @@ class RetrievalOrchestrator:
         """Process a user query and return an evidence-backed response.
 
         Routes queries based on analyzed intent:
-        - greeting: Returns a friendly greeting
-        - self_referential: Returns user profile information
-        - who_is: Retrieves person information with relationships and episodes
-        - how_do_i_know: Focuses on relationship information
-        - general/other: Standard evidence retrieval and response generation
+        - greeting: Returns a friendly greeting (no retrieval needed)
+        - self_referential: Returns user profile information (no retrieval needed)
+        - all other queries: Broad retrieval from all data sources
+
+        The broad retrieval approach ensures all queries get comprehensive data
+        from entities, relationships, episodes, and semantic knowledge. The LLM
+        then filters what's relevant for the response.
 
         Args:
             user_id: The user's ID for data isolation
@@ -231,7 +233,7 @@ class RetrievalOrchestrator:
         query_type = query_analysis.get("query_type", "general")
         logger.debug("query_analysis_complete", analysis=query_analysis, query_type=query_type)
 
-        # Step 2: Route based on query type
+        # Step 2: Handle special cases that don't need retrieval
         if query_type == "greeting":
             return self._handle_greeting(user_context)
 
@@ -245,21 +247,14 @@ class RetrievalOrchestrator:
                 about=user_context.about if user_context else None,
             )
 
-        if query_type == "who_is":
-            # Extract person name from entities
-            entities = query_analysis.get("entities", [])
-            if entities:
-                person_name = entities[0]  # Use first entity as the person
-                return await self.who_is(user_id_str, person_name, user_context)
-
-        if query_type == "how_do_i_know":
-            # Extract person name from entities
-            entities = query_analysis.get("entities", [])
-            if entities:
-                person_name = entities[0]  # Use first entity as the person
-                return await self.how_do_i_know(user_id_str, person_name, user_context)
-
-        # Step 3: For general queries, retrieve evidence from the graph
+        # Step 3: For ALL other queries (who_is, how_do_i_know, general, etc.),
+        # use the same broad retrieval path. The evidence retriever will:
+        # - Look up mentioned entities
+        # - Query relationships (entity-specific or recent)
+        # - Query episodes (entity-specific or recent)
+        # - Query semantic knowledge (entity-specific or recent)
+        # - Run semantic search
+        # Query type is NOT used to gate retrieval strategies.
         evidence = await self.evidence_retriever.retrieve(
             user_id_str, query_analysis, query
         )
