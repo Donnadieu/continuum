@@ -166,6 +166,105 @@ Save to `${RALPH_STATE_DIR}/targeted-fix-prd.json`.
 - MEDIUM findings → priority 2
 - LOW findings → priority 3
 
+### Step 4.5: Handle Unresolved Findings (from Max Iterations)
+
+If remediation loops in Phase 4 or Phase 5 reached their max iterations with unresolved findings, those findings need user decision before proceeding.
+
+**Check for unresolved findings:**
+
+```bash
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+ORCHESTRATION_FILE="$STATE_DIR/orchestration.json"
+
+# Check if max iterations were reached
+qa_attempt=$(jq -r '.qa_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+qa_max=$(jq -r '.max_qa_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
+review_attempt=$(jq -r '.review_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+review_max=$(jq -r '.max_review_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
+
+# If attempts >= max AND there are still FAIL findings, they are unresolved
+```
+
+**For each unresolved finding, use AskUserQuestion:**
+
+```json
+{
+  "questions": [
+    {
+      "question": "Unresolved Finding: {severity} - {title}\n\nSource: {QA|Review}\nDetails: {description}\n\nThis finding could not be auto-fixed after {attempt} attempts.\n\nHow would you like to handle it?",
+      "header": "Unresolved",
+      "options": [
+        {
+          "label": "Provide Fix Instructions",
+          "description": "Give specific instructions for how to fix this issue"
+        },
+        {
+          "label": "Accept as Known Risk",
+          "description": "Acknowledge the issue but accept it as a known risk"
+        },
+        {
+          "label": "Defer to Tech Debt",
+          "description": "Add to tech debt backlog for future resolution"
+        }
+      ],
+      "multiSelect": false
+    }
+  ]
+}
+```
+
+**Handle each decision:**
+
+1. **Provide Fix Instructions:**
+   - Capture user's fix instructions via follow-up AskUserQuestion (with text input via "Other")
+   - Apply the fix based on instructions
+   - Commit the fix:
+     ```bash
+     export COMMIT_AUTO_MODE=true
+     /commit
+     ```
+   - Commit message: `fix: User-directed fix for {finding-id} - {description}`
+   - Add to `user_manual_fixes` array in orchestration state
+
+2. **Accept as Known Risk:**
+   - Record in `accepted_risks` array:
+     ```json
+     {
+       "id": "{finding-id}",
+       "severity": "{severity}",
+       "title": "{title}",
+       "reason": "User accepted as known risk",
+       "accepted_at": "{ISO timestamp}"
+     }
+     ```
+   - Update orchestration state with accepted_risks array
+
+3. **Defer to Tech Debt:**
+   - Add to `${RALPH_STATE_DIR}/deferred-findings.json`:
+     ```json
+     {
+       "deferred_findings": [
+         {
+           "id": "{finding-id}",
+           "severity": "{severity}",
+           "title": "{title}",
+           "description": "{description}",
+           "source": "{qa|review}",
+           "deferred_at": "{ISO timestamp}",
+           "reason": "Deferred to tech debt"
+         }
+       ]
+     }
+     ```
+
+**Update final report categories:**
+
+After processing all findings, the final report should categorize:
+- **Auto-Fixed**: Issues resolved by remediation loops in Phase 4/5
+- **User-Resolved**: Issues fixed via user-provided instructions
+- **Accepted Risks**: Issues acknowledged and accepted by user
+- **Deferred**: Issues added to tech debt for later
+
 ### Step 5: Run Single Implementation Pass (if fixes confirmed)
 
 If `targeted-fix-prd.json` has user stories:
@@ -188,9 +287,11 @@ Always output one of these machine-parseable blocks.
 CONFIRM_STATUS=COMPLETE
 FINDINGS_QA=0
 FINDINGS_REVIEW=0
-USER_FIXES=0
-USER_SKIPPED=0
+AUTO_FIXED=0
+USER_RESOLVED=0
+ACCEPTED_RISKS=0
 USER_DEFERRED=0
+USER_SKIPPED=0
 FIXES_APPLIED=false
 WORKFLOW_COMPLETE=true
 ---PHASE6_RESULT_END---
@@ -203,11 +304,14 @@ WORKFLOW_COMPLETE=true
 CONFIRM_STATUS=FIXES_APPLIED
 FINDINGS_QA={n}
 FINDINGS_REVIEW={m}
-USER_FIXES={f}
-USER_SKIPPED={s}
+AUTO_FIXED={a}
+USER_RESOLVED={u}
+ACCEPTED_RISKS={r}
 USER_DEFERRED={d}
+USER_SKIPPED={s}
 FIXES_APPLIED=true
 TARGETED_FIX_PRD=${RALPH_STATE_DIR}/targeted-fix-prd.json
+DEFERRED_FILE=${RALPH_STATE_DIR}/deferred-findings.json
 WORKFLOW_COMPLETE=true
 ---PHASE6_RESULT_END---
 ```
