@@ -132,8 +132,16 @@ go test ./...      # Go
 If tests pass, commit the simplified code:
 
 ```bash
+# Enable auto-mode for non-interactive commit
+export COMMIT_AUTO_MODE=true
+
+# Use the commit command (will NOT push)
 /commit
 ```
+
+**Rules:**
+- Do NOT push after committing
+- Orchestrator controls push timing
 
 The commit message should describe the simplification:
 - Title: "refactor: Simplify implementation from Phase 2"
