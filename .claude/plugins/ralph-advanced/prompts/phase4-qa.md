@@ -16,6 +16,65 @@ All state files should be written to the Ralph state directory:
 
 ---
 
+## Environment Detection (Headless Mode)
+
+Before running browser verification, detect if we're in a headless environment:
+
+```bash
+# Allow manual override via RALPH_HEADLESS environment variable
+if [[ -n "${RALPH_HEADLESS:-}" ]]; then
+  HEADLESS_MODE="$RALPH_HEADLESS"
+  echo "Headless mode set by RALPH_HEADLESS: $HEADLESS_MODE"
+else
+  HEADLESS_MODE=false
+
+  # Check for Docker environment (/.dockerenv file)
+  if [[ -f "/.dockerenv" ]]; then
+    HEADLESS_MODE=true
+    echo "Docker environment detected (/.dockerenv exists)"
+  fi
+
+  # Check for container runtime via /proc/1/cgroup
+  if [[ -f "/proc/1/cgroup" ]] && grep -qE "(docker|lxc|kubepods)" /proc/1/cgroup 2>/dev/null; then
+    HEADLESS_MODE=true
+    echo "Container environment detected (/proc/1/cgroup contains docker/lxc/kubepods)"
+  fi
+
+  # Check for missing DISPLAY on Linux (indicates headless)
+  if [[ "$(uname -s)" == "Linux" ]] && [[ -z "${DISPLAY:-}" ]]; then
+    HEADLESS_MODE=true
+    echo "Headless Linux detected (DISPLAY not set)"
+  fi
+
+  # Check for CI environment variable
+  if [[ -n "${CI:-}" ]]; then
+    HEADLESS_MODE=true
+    echo "CI environment detected (CI variable set)"
+  fi
+fi
+
+echo "HEADLESS_MODE=$HEADLESS_MODE"
+export HEADLESS_MODE
+```
+
+**When HEADLESS_MODE=true:**
+- Browser starts with `--headless` flag
+- Screenshots still work but viewport is virtual
+- No display server required
+
+**Browser headless flag usage:**
+
+```bash
+# When starting browser, check HEADLESS_MODE
+if [[ "$HEADLESS_MODE" == "true" ]]; then
+  BROWSER_FLAGS="--headless"
+else
+  BROWSER_FLAGS=""
+fi
+```
+
+---
+
 ## Your Task
 
 1. Read the PRD and understand what was implemented
