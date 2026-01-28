@@ -103,6 +103,72 @@ Regardless of severity, save all findings to state for Phase 6 to present to the
 
 Phase 6 will present these findings to the user and ask which ones to fix.
 
+### Step 3.5: Address Critical and High Findings (Remediation Loop)
+
+Before proceeding to Step 4, attempt to automatically fix CRITICAL and HIGH findings within the remediation limit. MEDIUM and LOW findings are NOT fixed automatically - they are passed to Phase 6.
+
+**Read remediation state:**
+
+```bash
+# Read current remediation attempt from orchestration state
+STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
+ORCHESTRATION_FILE="$STATE_DIR/orchestration.json"
+
+# Get current attempt (default 0)
+review_remediation_attempt=$(jq -r '.review_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+
+# Get max remediations (default 1)
+MAX_REVIEW_REMEDIATIONS="${MAX_REVIEW_REMEDIATIONS:-1}"
+if [[ -f "$ORCHESTRATION_FILE" ]]; then
+  max_from_state=$(jq -r '.max_review_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
+  MAX_REVIEW_REMEDIATIONS="${max_from_state}"
+fi
+
+echo "Review Remediation: attempt $review_remediation_attempt of $MAX_REVIEW_REMEDIATIONS"
+```
+
+**Remediation loop:**
+
+If there are CRITICAL or HIGH findings and `review_remediation_attempt < MAX_REVIEW_REMEDIATIONS`:
+
+1. **Increment attempt counter:**
+   ```bash
+   review_remediation_attempt=$((review_remediation_attempt + 1))
+   jq ".review_remediation_attempt = $review_remediation_attempt" "$ORCHESTRATION_FILE" > tmp.json && mv tmp.json "$ORCHESTRATION_FILE"
+   ```
+
+2. **For each CRITICAL or HIGH finding:**
+   - Analyze the finding and identify the fix
+   - Apply the fix to the codebase
+   - Verify the fix resolves the issue
+   - Commit the fix:
+     ```bash
+     export COMMIT_AUTO_MODE=true
+     /commit
+     ```
+   - Commit message pattern: `fix(review): Address REV-XXX {severity} - {description}`
+
+3. **Update findings status:**
+   - If fix verified: remove from CRITICAL/HIGH list
+   - If fix failed: keep in list
+
+4. **Loop continuation:**
+   - If no CRITICAL/HIGH findings remain: proceed to Step 4
+   - If CRITICAL/HIGH findings remain AND `review_remediation_attempt < MAX_REVIEW_REMEDIATIONS`: repeat loop
+   - If CRITICAL/HIGH findings remain AND `review_remediation_attempt >= MAX_REVIEW_REMEDIATIONS`: proceed to Step 4 with remaining findings passed to Phase 6
+
+**Important:** MEDIUM and LOW findings are NOT fixed in this phase. They are passed to Phase 6 for user decision.
+
+**Example remediation commit:**
+
+```bash
+# After fixing REV-003 (CRITICAL security issue)
+git add src/api/auth.ts
+export COMMIT_AUTO_MODE=true
+/commit
+# Message: fix(review): Address REV-003 CRITICAL - Fix SQL injection in user query
+```
+
 ### Step 4: Output Result Block
 
 Always output one of these machine-parseable blocks at the end:
@@ -179,7 +245,7 @@ Phase 5 is complete when:
 - **Parse the summary block programmatically** - Don't rely on text matching
 - **Preserve review files** - They provide audit trail
 - **Save all findings to state** - Phase 6 will present them to user
-- **No automatic remediation** - User decides which fixes to apply in Phase 6
+- **Auto-fix CRITICAL/HIGH only** - MEDIUM and LOW findings passed to Phase 6 for user decision
 
 ---
 
