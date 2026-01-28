@@ -78,43 +78,68 @@ async def query_relationships(
     user_id: str,
     entities: List[str],
     relationship_types: List[str],
+    limit: int = 20,
 ) -> List[Dict[str, Any]]:
     """Query relationships between entities.
 
     Args:
         graph: Neo4j service for graph queries
         user_id: User ID for data isolation
-        entities: List of entity names to search
+        entities: List of entity names to search (if empty, returns recent relationships)
         relationship_types: Types of relationships to find
+        limit: Maximum number of relationships to return
 
     Returns:
         List of relationship evidence
     """
-    if not entities or not graph or not graph.is_connected:
+    if not graph or not graph.is_connected:
         return []
 
-    # Query for relationships involving any of the named entities
-    # Architecture: (RelationshipRecord)-[:RELATES_TO]->(PersonRecord)
-    cypher = """
-    MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord {user_id: $user_id})
-    WHERE toLower(person.canonical_name) IN $names
-       OR toLower(person.name) IN $names
-    RETURN 'User' as from_name,
-           rel.relationship_type as relationship_type,
-           rel as relationship,
-           person.canonical_name as to_name,
-           rel.id as from_id,
-           person.id as to_id,
-           rel.is_verified as is_verified,
-           rel.user_provided as user_provided
-    LIMIT 20
-    """
-
-    names_lower = [name.lower() for name in entities]
-    results = await graph.query(
-        cypher,
-        {"user_id": user_id, "names": names_lower},
-    )
+    if entities:
+        # Query for relationships involving any of the named entities
+        # Architecture: (RelationshipRecord)-[:RELATES_TO]->(PersonRecord)
+        cypher = """
+        MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord {user_id: $user_id})
+        WHERE toLower(person.canonical_name) IN $names
+           OR toLower(person.name) IN $names
+        RETURN 'User' as from_name,
+               rel.relationship_type as relationship_type,
+               rel as relationship,
+               person.canonical_name as to_name,
+               rel.id as from_id,
+               person.id as to_id,
+               rel.is_verified as is_verified,
+               rel.user_provided as user_provided,
+               CASE WHEN rel.user_provided = true THEN 1.0
+                    WHEN rel.is_verified = true THEN 0.95
+                    ELSE 0.8 END as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
+        """
+        names_lower = [name.lower() for name in entities]
+        results = await graph.query(
+            cypher,
+            {"user_id": user_id, "names": names_lower, "limit": limit},
+        )
+    else:
+        # Get recent relationships sorted by confidence when no entities specified
+        cypher = """
+        MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord {user_id: $user_id})
+        RETURN 'User' as from_name,
+               rel.relationship_type as relationship_type,
+               rel as relationship,
+               person.canonical_name as to_name,
+               rel.id as from_id,
+               person.id as to_id,
+               rel.is_verified as is_verified,
+               rel.user_provided as user_provided,
+               CASE WHEN rel.user_provided = true THEN 1.0
+                    WHEN rel.is_verified = true THEN 0.95
+                    ELSE 0.8 END as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
+        """
+        results = await graph.query(cypher, {"user_id": user_id, "limit": limit})
 
     evidence = []
     for result in results:
@@ -146,14 +171,16 @@ async def query_episodes(
     user_id: str,
     entities: List[str],
     time_context: Optional[str] = None,
+    limit: int = 10,
 ) -> List[Dict[str, Any]]:
     """Query episodes/events related to entities.
 
     Args:
         graph: Neo4j service for graph queries
         user_id: User ID for data isolation
-        entities: List of entity names to search
+        entities: List of entity names to search (if empty, returns recent episodes)
         time_context: Optional time filter context
+        limit: Maximum number of episodes to return
 
     Returns:
         List of episode evidence
@@ -168,24 +195,26 @@ async def query_episodes(
         WHERE (e:Entity OR e:PersonRecord)
           AND (toLower(e.canonical_name) IN $names
                OR toLower(e.name) IN $names)
-        RETURN ep {.*} as episode
-        ORDER BY ep.occurred_at DESC
-        LIMIT 10
+        RETURN ep {.*} as episode,
+               COALESCE(ep.confidence, 0.85) as confidence_score
+        ORDER BY confidence_score DESC, ep.occurred_at DESC
+        LIMIT $limit
         """
         names_lower = [name.lower() for name in entities]
         results = await graph.query(
             cypher,
-            {"user_id": user_id, "names": names_lower},
+            {"user_id": user_id, "names": names_lower, "limit": limit},
         )
     else:
-        # Get recent episodes without entity filter
+        # Get recent episodes sorted by confidence when no entities specified
         cypher = """
         MATCH (ep:Episode {user_id: $user_id})
-        RETURN ep {.*} as episode
-        ORDER BY ep.occurred_at DESC
-        LIMIT 10
+        RETURN ep {.*} as episode,
+               COALESCE(ep.confidence, 0.85) as confidence_score
+        ORDER BY confidence_score DESC, ep.occurred_at DESC
+        LIMIT $limit
         """
-        results = await graph.query(cypher, {"user_id": user_id})
+        results = await graph.query(cypher, {"user_id": user_id, "limit": limit})
 
     evidence = []
     for result in results:
@@ -209,13 +238,15 @@ async def query_semantic_knowledge(
     graph: Neo4jService,
     user_id: str,
     entities: List[str],
+    limit: int = 10,
 ) -> List[Dict[str, Any]]:
     """Query semantic knowledge records (claims).
 
     Args:
         graph: Neo4j service for graph queries
         user_id: User ID for data isolation
-        entities: List of entity names to search
+        entities: List of entity names to search (if empty, returns recent claims)
+        limit: Maximum number of claims to return
 
     Returns:
         List of semantic knowledge evidence
@@ -228,24 +259,25 @@ async def query_semantic_knowledge(
         cypher = """
         MATCH (c:ClaimRecord {user_id: $user_id})
         WHERE ANY(name IN $names WHERE toLower(c.claim_text) CONTAINS toLower(name))
-        RETURN c {.*} as claim
-        ORDER BY c.confidence DESC
-        LIMIT 10
+        RETURN c {.*} as claim,
+               COALESCE(c.confidence, 0.5) as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
         """
         results = await graph.query(
             cypher,
-            {"user_id": user_id, "names": entities},
+            {"user_id": user_id, "names": entities, "limit": limit},
         )
     else:
-        # Get high-confidence claims without entity filter
+        # Get claims sorted by confidence when no entities specified
         cypher = """
         MATCH (c:ClaimRecord {user_id: $user_id})
-        WHERE c.confidence > 0.7
-        RETURN c {.*} as claim
-        ORDER BY c.confidence DESC
-        LIMIT 10
+        RETURN c {.*} as claim,
+               COALESCE(c.confidence, 0.5) as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
         """
-        results = await graph.query(cypher, {"user_id": user_id})
+        results = await graph.query(cypher, {"user_id": user_id, "limit": limit})
 
     evidence = []
     for result in results:
