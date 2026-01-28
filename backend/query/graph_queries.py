@@ -143,24 +143,18 @@ async def query_relationships(
 
     evidence = []
     for result in results:
-        from_name = result.get("from_name", "?")
-        to_name = result.get("to_name", "?")
         rel_type = result.get("relationship_type", "RELATES_TO")
-        is_verified = result.get("is_verified", False)
-        user_provided = result.get("user_provided", False)
-        # User-provided relationships have highest confidence
-        confidence = 1.0 if user_provided else (0.95 if is_verified else 0.8)
         evidence.append({
             "type": "relationship",
             "source_type": "relationship",
             "source_id": f"{result.get('from_id', '')}-{rel_type}-{result.get('to_id', '')}",
-            "from_name": from_name,
-            "to_name": to_name,
+            "from_name": result.get("from_name", "?"),
+            "to_name": result.get("to_name", "?"),
             "relationship_type": rel_type,
             "data": result.get("relationship", {}),
-            "confidence": confidence,
-            "is_verified": is_verified,
-            "user_provided": user_provided,
+            "confidence": result.get("confidence_score", 0.8),
+            "is_verified": result.get("is_verified", False),
+            "user_provided": result.get("user_provided", False),
         })
 
     return evidence

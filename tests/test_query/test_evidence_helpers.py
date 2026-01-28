@@ -45,6 +45,7 @@ class TestGetRecentRelationships:
     @pytest.mark.asyncio
     async def test_returns_data_sorted_by_confidence(self, retriever, mock_graph):
         """Should return relationships sorted by confidence score."""
+        # Mock returns include confidence_score as computed by the Cypher query
         mock_graph.query.return_value = [
             {
                 "from_name": "User",
@@ -55,6 +56,7 @@ class TestGetRecentRelationships:
                 "is_verified": True,
                 "user_provided": False,
                 "relationship": {"trust_level": 0.9},
+                "confidence_score": 0.95,  # verified
             },
             {
                 "from_name": "User",
@@ -65,13 +67,14 @@ class TestGetRecentRelationships:
                 "is_verified": False,
                 "user_provided": True,
                 "relationship": {"trust_level": 0.8},
+                "confidence_score": 1.0,  # user_provided
             },
         ]
 
         result = await retriever._get_recent_relationships("test-user-id", limit=5)
 
         assert len(result) == 2
-        # User-provided should have confidence 1.0
+        # Confidence comes from Cypher-computed confidence_score
         assert result[0]["confidence"] == 0.95  # verified
         assert result[1]["confidence"] == 1.0  # user_provided
         # Check structure

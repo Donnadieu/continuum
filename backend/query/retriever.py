@@ -170,6 +170,33 @@ class RetrievalOrchestrator:
                 self._response_generator = ResponseGenerator(self.llm)
         return self._response_generator
 
+    async def _generate_response(
+        self,
+        query: str,
+        evidence: List[Dict[str, Any]],
+        user_context: Optional[UserContext],
+        user_id: str,
+    ) -> QueryResult:
+        """Generate a response with the appropriate generator.
+
+        Handles the branching between AnonymizedResponseGenerator and
+        standard ResponseGenerator.
+
+        Args:
+            query: The query text
+            evidence: List of evidence items
+            user_context: Optional user context for personalization
+            user_id: User ID for anonymization
+
+        Returns:
+            QueryResult with answer, citations, and confidence
+        """
+        if isinstance(self.response_generator, AnonymizedResponseGenerator):
+            return await self.response_generator.generate(
+                query, evidence, user_context, user_id=user_id
+            )
+        return await self.response_generator.generate(query, evidence, user_context)
+
     async def _ensure_graph_connected(self, context: str) -> QueryResult | None:
         """Ensure graph is connected, returning error result if not.
 
@@ -260,16 +287,8 @@ class RetrievalOrchestrator:
         )
         logger.debug("evidence_retrieved", count=len(evidence))
 
-        # Step 4: Generate response with citations, including user context for personalization
-        # Pass user_id for anonymization when using AnonymizedResponseGenerator
-        if isinstance(self.response_generator, AnonymizedResponseGenerator):
-            result = await self.response_generator.generate(
-                query, evidence, user_context, user_id=user_id_str
-            )
-        else:
-            result = await self.response_generator.generate(query, evidence, user_context)
-
-        return result
+        # Step 4: Generate response with citations
+        return await self._generate_response(query, evidence, user_context, user_id_str)
 
     def _handle_greeting(self, user_context: Optional[UserContext] = None) -> QueryResult:
         """Handle greeting queries with a friendly response.
@@ -336,16 +355,10 @@ class RetrievalOrchestrator:
         evidence.extend(episode_results)
         evidence.extend(claim_results)
 
-        # Generate response using the collected evidence, with personalization
-        # Pass user_id for anonymization when using AnonymizedResponseGenerator
-        if isinstance(self.response_generator, AnonymizedResponseGenerator):
-            return await self.response_generator.generate(
-                f"Who is {person_name}?", evidence, user_context, user_id=user_id_str
-            )
-        else:
-            return await self.response_generator.generate(
-                f"Who is {person_name}?", evidence, user_context
-            )
+        # Generate response using the collected evidence
+        return await self._generate_response(
+            f"Who is {person_name}?", evidence, user_context, user_id_str
+        )
 
     async def how_do_i_know(
         self,
@@ -385,16 +398,10 @@ class RetrievalOrchestrator:
         evidence.extend(rel_results)
         evidence.extend(episode_results)
 
-        # Generate response using the collected evidence, with personalization
-        # Pass user_id for anonymization when using AnonymizedResponseGenerator
-        if isinstance(self.response_generator, AnonymizedResponseGenerator):
-            return await self.response_generator.generate(
-                f"How do I know {person_name}?", evidence, user_context, user_id=user_id_str
-            )
-        else:
-            return await self.response_generator.generate(
-                f"How do I know {person_name}?", evidence, user_context
-            )
+        # Generate response using the collected evidence
+        return await self._generate_response(
+            f"How do I know {person_name}?", evidence, user_context, user_id_str
+        )
 
     async def who_am_i(
         self,
