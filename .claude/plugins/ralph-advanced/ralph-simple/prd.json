@@ -1,113 +1,124 @@
 {
-  "project": "Chat Architecture Improvement",
-  "branchName": "chat-architecture-improvement",
-  "description": "Transform the chat system from hardcoded pattern matching to an intelligent, privacy-first architecture that always leverages Neo4j and uses LLM for query understanding and memory extraction.",
+  "project": "Broad Retrieval Architecture",
+  "branchName": "broad-retrieval-architecture",
+  "description": "Remove conditional query-type gating from the retrieval system so all queries get comprehensive data retrieval. Currently, only 'who_is' queries get full retrieval (entities, relationships, episodes, facts) while 'general' queries skip important data sources. The solution: retrieve broadly from all sources and let the LLM filter what's relevant.",
   "userStories": [
     {
       "id": "US-001",
-      "title": "Remove hardcoded query routing",
-      "description": "As a user, I want all my queries to be intelligently understood so that natural language variations like 'Tell me about Sarah' work just as well as 'Who is Sarah?'.",
+      "title": "Add recent-data helper methods to EvidenceRetriever",
+      "description": "As a developer, I want helper methods that retrieve recent relationships, episodes, and claims so that queries without specific entity mentions still return useful data.",
       "acceptanceCriteria": [
-        "Remove startswith('who is') and startswith('how do i know') branches from chat.py",
-        "All queries route through orchestrator.query() method",
-        "QueryAnalyzer classifies intents: who_is, how_do_i_know, self_referential, general, greeting",
-        "Move is_self_referential_query() logic into QueryAnalyzer",
-        "Query variations work: 'Who is X?', 'Tell me about X', 'What do you know about X?'",
-        "Unit tests verify intent classification for each query type",
-        "Integration tests verify query routing through unified path",
+        "_get_recent_relationships returns relationships sorted by confidence score with configurable limit (default 5)",
+        "_get_recent_episodes returns episodes sorted by confidence score with configurable limit (default 5)",
+        "_get_recent_claims returns claims sorted by confidence score with configurable limit (default 5)",
+        "All helper methods handle empty results gracefully",
+        "All helper methods filter by user_id for proper data isolation",
         "Typecheck passes"
       ],
       "priority": 1,
-      "passes": true,
-      "notes": "This is foundational - must complete before other stories can build on unified query path"
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-002",
-      "title": "Always query Neo4j with caching",
-      "description": "As a user, I want the system to always check its memory for relevant context so that my queries are answered with personalized information when available.",
+      "title": "Update graph queries to support empty entity lists",
+      "description": "As a developer, I want graph queries to work without specific entities so that broad retrieval queries can fetch recent data.",
       "acceptanceCriteria": [
-        "Every non-greeting query triggers Neo4j lookup based on intent type",
-        "Query strategy follows intent matrix: who_is gets entity+relationships+episodes+semantic, how_do_i_know gets entity+relationships+episodes, etc.",
-        "Implement cache layer for Neo4j query results with 5-10 minute TTL",
-        "Cache is invalidated when new memory is extracted for an entity",
-        "Negative results (no data found) are NOT cached",
-        "Graceful degradation when Neo4j unavailable: serve from cache if available, else continue with conversational response",
-        "Log when serving from cache vs live query",
-        "Unit tests for cache hit/miss/invalidation scenarios",
-        "Integration tests verify Neo4j is queried for each intent type",
+        "query_relationships returns recent relationships sorted by confidence when entities list is empty",
+        "query_episodes returns recent episodes sorted by confidence when entities list is empty",
+        "query_semantic_knowledge returns recent claims sorted by confidence when entities list is empty",
+        "Existing entity-filtered queries continue to work unchanged",
+        "All queries properly filter by user_id",
         "Typecheck passes"
       ],
       "priority": 2,
-      "passes": true,
-      "notes": "Implement alongside US-001 since both modify query routing. Cache invalidation ties into US-004 memory extraction."
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-003",
-      "title": "Anonymization layer for LLM calls",
-      "description": "As a user, I want my personal information protected so that third-party LLMs never see my real names, emails, or phone numbers.",
+      "title": "Remove conditional gating from _retrieve_by_strategy",
+      "description": "As a user, I want all my queries to search across all data sources so that I get comprehensive answers regardless of how I phrase my question.",
       "acceptanceCriteria": [
-        "Create AnonymizationService in backend/services/anonymization.py",
-        "Anonymize names using: known entities from Neo4j + LLM-based NER for new names",
-        "Anonymize emails using regex pattern matching",
-        "Anonymize phone numbers using regex pattern matching",
-        "Replace PII with consistent tokens: [PERSON_1], [EMAIL_1], [PHONE_1]",
-        "Store token mapping per request for de-anonymization",
-        "De-anonymize LLM response before returning to user",
-        "Wrap ResponseGenerator LLM calls with anonymization",
-        "OpenAI requests contain tokens, not real PII (verifiable in logs)",
-        "User receives response with real names restored",
-        "Unit tests for anonymization and de-anonymization",
-        "Unit tests for each PII type detection (names, emails, phones)",
-        "Integration test verifying end-to-end flow",
+        "_retrieve_by_strategy runs all retrieval strategies (semantic search, entity lookup, relationships, episodes, facts) in parallel",
+        "Query type is no longer used to gate which retrieval strategies run",
+        "When entities are mentioned, entity-specific queries are used",
+        "When no entities are mentioned, recent-data helper methods are used",
+        "Results are deduplicated before returning",
+        "Context budget is 30-50 items (configurable with reasonable default)",
+        "Failed retrieval strategies are silently ignored (no user-facing errors)",
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": true,
-      "notes": "LLM-based NER uses existing OpenAI infrastructure, no new dependencies needed"
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-004",
-      "title": "LLM-driven memory extraction",
-      "description": "As a user, I want the system to automatically learn facts about me and my relationships from our conversations so that it remembers important information without me explicitly telling it to.",
+      "title": "Simplify retriever routing logic",
+      "description": "As a developer, I want simplified routing in RetrievalOrchestrator so that all non-special queries go through the same broad retrieval path.",
       "acceptanceCriteria": [
-        "Create MemoryExtractor service in backend/services/memory_extractor.py",
-        "Analyze user messages with LLM to extract: self_facts, relationships, person_facts, preferences",
-        "Run extraction asynchronously (don't block chat response)",
-        "Skip extraction for messages under 5 words",
-        "Store extracted memories to Supabase Storage via MemoryService",
-        "Index extracted memories in Neo4j via MemoryService",
-        "Implement retry queue for failed extractions (LLM timeout, parsing error)",
-        "Retry failed extractions up to 3 times with exponential backoff",
-        "Log extraction results and failures",
-        "Invalidate relevant cache entries when new memory is extracted",
-        "Extracted facts are queryable in subsequent conversations",
-        "Unit tests for extraction prompt parsing",
-        "Unit tests for retry queue logic",
-        "Integration test: say 'My sister Emily lives in Austin', then ask 'Who is Emily?'",
+        "Greeting queries still get special handling (no retrieval needed)",
+        "Self-referential queries still get special handling",
+        "All other queries (who_is, how_do_i_know, general, etc.) use the same broad retrieval path",
+        "Query type is not used to determine retrieval strategy",
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": true,
-      "notes": "Most independent component. Cache invalidation connects to US-002 caching layer."
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-005",
-      "title": "End-to-end integration verification",
-      "description": "As a developer, I want comprehensive tests verifying all components work together so that the architecture is production-ready.",
+      "title": "Add unit tests for helper methods",
+      "description": "As a developer, I want unit tests for the new helper methods so that I can verify they work correctly in isolation.",
       "acceptanceCriteria": [
-        "Integration test: Query variations all return same quality results",
-        "Integration test: Anonymization verified in LLM request logs",
-        "Integration test: Neo4j queried for all non-greeting queries",
-        "Integration test: Memory extraction stores and retrieves new facts",
-        "Integration test: Cache serves results when Neo4j unavailable",
-        "Integration test: System gracefully degrades without Neo4j",
-        "All existing chat tests continue to pass",
-        "No regressions in chat response quality",
+        "Test _get_recent_relationships returns data sorted by confidence",
+        "Test _get_recent_episodes returns data sorted by confidence",
+        "Test _get_recent_claims returns data sorted by confidence",
+        "Test helper methods respect limit parameter",
+        "Test helper methods return empty list when no data exists",
+        "Test helper methods filter by user_id correctly",
+        "All tests pass with uv run pytest",
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": true,
-      "notes": "Final verification story to ensure all components integrate correctly"
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add integration tests for broad retrieval scenarios",
+      "description": "As a developer, I want integration tests for the key query scenarios so that I can verify broad retrieval works end-to-end.",
+      "acceptanceCriteria": [
+        "Test 'contacts' query returns list of people from knowledge graph",
+        "Test 'events/meetings' query returns recent episodes",
+        "Test 'general interest' query returns mix of people, events, and facts",
+        "Test 'specific person' query still works correctly (e.g., 'Who is Sarah?')",
+        "Test 'facts/claims' query returns semantic knowledge",
+        "Test 'time-based' query returns time-filtered results",
+        "All tests pass with uv run pytest",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Update mocks for conditional retrieval assumptions",
+      "description": "As a developer, I want existing test mocks updated so that they don't assume conditional retrieval behavior.",
+      "acceptanceCriteria": [
+        "Review existing tests in tests/test_query/ for conditional retrieval assumptions",
+        "Update mocks that expect query_type to gate retrieval strategies",
+        "Ensure all existing tests pass with the new broad retrieval behavior",
+        "No regressions in test coverage",
+        "All tests pass with uv run pytest tests/test_query/ -v",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
     }
   ]
 }
