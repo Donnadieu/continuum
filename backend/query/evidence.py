@@ -354,6 +354,177 @@ class EvidenceRetriever:
             self._graph, user_id, entities
         )
 
+    async def _get_recent_relationships(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Get recent relationships sorted by confidence score.
+
+        Useful for broad retrieval when no specific entities are mentioned.
+
+        Args:
+            user_id: User ID for data isolation
+            limit: Maximum number of relationships to return (default 5)
+
+        Returns:
+            List of relationship evidence sorted by confidence
+        """
+        if not self._graph or not self._graph.is_connected:
+            return []
+
+        cypher = """
+        MATCH (rel:RelationshipRecord {user_id: $user_id})-[:RELATES_TO]->(person:PersonRecord {user_id: $user_id})
+        RETURN 'User' as from_name,
+               rel.relationship_type as relationship_type,
+               rel as relationship,
+               person.canonical_name as to_name,
+               rel.id as from_id,
+               person.id as to_id,
+               rel.is_verified as is_verified,
+               rel.user_provided as user_provided,
+               COALESCE(rel.confidence, 0.8) as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
+        """
+
+        try:
+            results = await self._graph.query(
+                cypher,
+                {"user_id": user_id, "limit": limit},
+            )
+        except Exception as e:
+            logger.warning("failed_to_get_recent_relationships", error=str(e))
+            return []
+
+        evidence = []
+        for result in results:
+            from_name = result.get("from_name", "?")
+            to_name = result.get("to_name", "?")
+            rel_type = result.get("relationship_type", "RELATES_TO")
+            is_verified = result.get("is_verified", False)
+            user_provided = result.get("user_provided", False)
+            confidence = 1.0 if user_provided else (0.95 if is_verified else 0.8)
+            evidence.append({
+                "type": "relationship",
+                "source_type": "relationship",
+                "source_id": f"{result.get('from_id', '')}-{rel_type}-{result.get('to_id', '')}",
+                "from_name": from_name,
+                "to_name": to_name,
+                "relationship_type": rel_type,
+                "data": result.get("relationship", {}),
+                "confidence": confidence,
+                "is_verified": is_verified,
+                "user_provided": user_provided,
+            })
+
+        return evidence
+
+    async def _get_recent_episodes(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Get recent episodes sorted by confidence score.
+
+        Useful for broad retrieval when no specific entities are mentioned.
+
+        Args:
+            user_id: User ID for data isolation
+            limit: Maximum number of episodes to return (default 5)
+
+        Returns:
+            List of episode evidence sorted by confidence
+        """
+        if not self._graph or not self._graph.is_connected:
+            return []
+
+        cypher = """
+        MATCH (ep:EpisodeRecord {user_id: $user_id})
+        RETURN ep {.*} as episode,
+               COALESCE(ep.confidence, 0.85) as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
+        """
+
+        try:
+            results = await self._graph.query(
+                cypher,
+                {"user_id": user_id, "limit": limit},
+            )
+        except Exception as e:
+            logger.warning("failed_to_get_recent_episodes", error=str(e))
+            return []
+
+        evidence = []
+        for result in results:
+            episode = result.get("episode", {})
+            if episode:
+                evidence.append({
+                    "type": "episode",
+                    "source_type": "episode",
+                    "source_id": episode.get("id", ""),
+                    "summary": episode.get("summary", ""),
+                    "timestamp": episode.get("occurred_at") or episode.get("timestamp"),
+                    "episode_type": episode.get("event_type") or episode.get("episode_type", "unknown"),
+                    "data": episode,
+                    "confidence": result.get("confidence_score", 0.85),
+                })
+
+        return evidence
+
+    async def _get_recent_claims(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Get recent claims sorted by confidence score.
+
+        Useful for broad retrieval when no specific entities are mentioned.
+
+        Args:
+            user_id: User ID for data isolation
+            limit: Maximum number of claims to return (default 5)
+
+        Returns:
+            List of claim evidence sorted by confidence
+        """
+        if not self._graph or not self._graph.is_connected:
+            return []
+
+        cypher = """
+        MATCH (c:ClaimRecord {user_id: $user_id})
+        RETURN c {.*} as claim,
+               COALESCE(c.confidence, 0.5) as confidence_score
+        ORDER BY confidence_score DESC
+        LIMIT $limit
+        """
+
+        try:
+            results = await self._graph.query(
+                cypher,
+                {"user_id": user_id, "limit": limit},
+            )
+        except Exception as e:
+            logger.warning("failed_to_get_recent_claims", error=str(e))
+            return []
+
+        evidence = []
+        for result in results:
+            claim = result.get("claim", {})
+            if claim:
+                evidence.append({
+                    "type": "claim",
+                    "source_type": "claim",
+                    "source_id": claim.get("id", ""),
+                    "claim_text": claim.get("claim_text", ""),
+                    "claim_type": claim.get("claim_type", "unknown"),
+                    "confidence": result.get("confidence_score", 0.5),
+                    "data": claim,
+                })
+
+        return evidence
+
     async def semantic_search(
         self,
         user_id: str,
