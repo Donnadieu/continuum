@@ -1,0 +1,160 @@
+{
+  "project": "Ralph Advanced Workflow Enhancement",
+  "branchName": "ralph/workflow-enhancement",
+  "description": "Transform Ralph Advanced from a collect-findings model to an auto-fix model with remediation loops, headless browser detection, and no auto-push commits",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Remove auto-push from commit command",
+      "description": "As a developer, I want the commit command to not auto-push when COMMIT_AUTO_MODE=true so that the orchestrator controls push timing",
+      "acceptanceCriteria": [
+        "Step 5 in commit.md says 'Do NOT push - orchestrator controls push timing'",
+        "Line 144 updated to say 'No auto-push - commit only, no pushing'",
+        "Example section no longer includes 'git push -u origin feature-name'",
+        "Running /commit with COMMIT_AUTO_MODE=true commits but does not push",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Add commit command usage to Phase 2",
+      "description": "As a developer, I want Phase 2 to use /commit with auto-mode after each story so that commits follow the standard pattern",
+      "acceptanceCriteria": [
+        "Phase 2 prompt includes 'Commit After Each Story' section",
+        "Section shows export COMMIT_AUTO_MODE=true before /commit",
+        "Rules state 'Do NOT push - commit only'",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Add commit command usage to Phase 3",
+      "description": "As a developer, I want Phase 3 to use /commit with auto-mode so that simplification commits follow the standard pattern",
+      "acceptanceCriteria": [
+        "Step 5 in phase3-simplify.md uses export COMMIT_AUTO_MODE=true",
+        "Step 5 includes /commit command",
+        "Rules state 'Do NOT push after committing'",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add headless detection to Phase 4 QA",
+      "description": "As a developer, I want Phase 4 to auto-detect Docker/headless environments so that browser verification works in containers",
+      "acceptanceCriteria": [
+        "Environment Detection section added after line 17 in phase4-qa.md",
+        "Detection checks for /.dockerenv file",
+        "Detection checks /proc/1/cgroup for docker/lxc/kubepods",
+        "Detection checks missing DISPLAY on Linux",
+        "Detection checks CI environment variable",
+        "Detection allows RALPH_HEADLESS override",
+        "Browser starts with --headless flag when HEADLESS_MODE=true",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Add remediation loop to Phase 4 QA",
+      "description": "As a developer, I want Phase 4 to auto-fix QA findings instead of just collecting them so that issues are resolved before Phase 5",
+      "acceptanceCriteria": [
+        "Step 4.5 'Fix All Findings' section added to phase4-qa.md",
+        "Section reads qa_remediation_attempt from orchestration.json",
+        "Section reads MAX_QA_REMEDIATIONS with default of 1",
+        "Each FAIL finding is analyzed, fixed, committed, and re-verified",
+        "Commits use COMMIT_AUTO_MODE=true and /commit",
+        "Commit messages follow pattern 'fix(qa): Address QA-XXX - {description}'",
+        "Loop continues until all fixed OR max iterations reached",
+        "Lines 376-377 about 'No automatic remediation' are removed",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add remediation loop to Phase 5 Review",
+      "description": "As a developer, I want Phase 5 to auto-fix CRITICAL and HIGH findings so that blocking issues are resolved before Phase 6",
+      "acceptanceCriteria": [
+        "Step 3.5 'Address Critical and High Findings' section added to phase5-review.md",
+        "Section reads review_remediation_attempt from orchestration.json",
+        "Section reads MAX_REVIEW_REMEDIATIONS with default of 1",
+        "Each CRITICAL or HIGH finding is fixed, verified, and committed",
+        "Commits use COMMIT_AUTO_MODE=true and /commit",
+        "Commit messages follow pattern 'fix(review): Address REV-XXX {severity} - {description}'",
+        "MEDIUM and LOW findings are NOT fixed, passed to Phase 6",
+        "Loop continues until all CRITICAL/HIGH fixed OR max iterations",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Add max-iteration handling to Phase 6",
+      "description": "As a developer, I want Phase 6 to handle unresolved findings from max iterations so that users can decide what to do with them",
+      "acceptanceCriteria": [
+        "Step 4.5 'Handle Unresolved Findings' section added to phase6-confirm.md",
+        "AskUserQuestion used for each unresolved finding",
+        "Options include 'Provide Fix Instructions', 'Accept as Known Risk', 'Defer to Tech Debt'",
+        "Provide Fix Instructions captures input, applies fix, commits with /commit",
+        "Accept as Known Risk records in accepted_risks array",
+        "Defer to Tech Debt saves to deferred-findings.json",
+        "Final report shows Auto-Fixed, User-Resolved, Accepted Risks, and Deferred",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Update state schema to version 3.0",
+      "description": "As a developer, I want the state schema updated with remediation tracking fields so that the new loops can track their progress",
+      "acceptanceCriteria": [
+        "SCHEMA.md updated to schema_version 3.0",
+        "qa_remediation_attempt field added with default 0",
+        "review_remediation_attempt field added with default 0",
+        "max_qa_remediations field added with default 1",
+        "max_review_remediations field added with default 1",
+        "accepted_risks array field added",
+        "user_manual_fixes array field added",
+        "qa_findings_resolved and qa_findings_total fields added",
+        "review_findings_resolved and review_findings_total fields added",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Add CLI args to orchestrator",
+      "description": "As a developer, I want CLI args for max remediation attempts so that I can control how many fix attempts Ralph makes",
+      "acceptanceCriteria": [
+        "--max-qa-remediations argument added to ralph-advanced.sh",
+        "--max-review-remediations argument added to ralph-advanced.sh",
+        "Help text documents both new arguments",
+        "_init_state_impl includes all new state fields",
+        "New state fields use CLI arg values or defaults",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

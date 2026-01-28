@@ -1,0 +1,141 @@
+# Ralph Progress Log
+Started: Wed Jan 28 02:39:02 UTC 2026
+---
+
+## Codebase Patterns
+- The commit.md file in ralph-simple plugin uses Step numbering (Step 1, 2, 3)
+- Acceptance criteria in PRD may reference line numbers that don't match actual file - adapt to actual structure
+- Commit pattern in phase files: `export COMMIT_AUTO_MODE=true` + `/commit` + Rules section with "Do NOT push"
+- Phase files are in `.claude/plugins/ralph-advanced/prompts/` directory
+- Remediation loop pattern: read state from orchestration.json, increment attempt counter, fix-commit-verify loop
+
+---
+
+## 2026-01-28T02:40:05Z - US-001
+- **What was implemented**: Removed auto-push from the commit command
+- **Files changed**: `.claude/plugins/ralph-simple/.claude/commands/commit.md`
+- **Changes made**:
+  - Step 3 renamed from "Commit and Push" to "Commit"
+  - Replaced "Push to origin" with "Do NOT push - orchestrator controls push timing"
+  - Updated example to remove `git push` and add comment about no auto-push
+  - Updated description at line 7 to reflect no auto-push behavior
+- **Learnings for future iterations:**
+  - The acceptance criteria referenced Step 5 and line 144, but the actual file has Step 3 and ~93 lines - adapt to actual structure
+  - Typecheck errors in backend Python code are pre-existing and unrelated to markdown changes
+---
+
+## 2026-01-28T02:41:18Z - US-002
+- **What was implemented**: Added commit command usage to Phase 2 implementation prompt
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase2-implement.md`
+- **Changes made**:
+  - Renamed Step 6 from "Commit Changes" to "Commit After Each Story"
+  - Added `export COMMIT_AUTO_MODE=true` before `/commit` command
+  - Added Rules section with "Do NOT push - commit only"
+  - Removed `git push` from example code
+- **Learnings for future iterations:**
+  - Phase files follow Step X naming convention
+  - The commit section pattern (COMMIT_AUTO_MODE + /commit + no-push rules) should be consistent across phases
+---
+
+## 2026-01-28T02:42:04Z - US-003
+- **What was implemented**: Added commit command usage to Phase 3 simplification prompt
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase3-simplify.md`
+- **Changes made**:
+  - Updated Step 5 to use `export COMMIT_AUTO_MODE=true` before `/commit`
+  - Added Rules section with "Do NOT push after committing"
+- **Learnings for future iterations:**
+  - Phase 3 already had /commit but needed the environment variable and no-push rules added
+  - Consistent commit pattern across all phases: COMMIT_AUTO_MODE=true + /commit + no-push rules
+---
+
+## 2026-01-28T02:43:00Z - US-004
+- **What was implemented**: Added headless environment detection to Phase 4 QA
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase4-qa.md`
+- **Changes made**:
+  - Added "Environment Detection (Headless Mode)" section after State Directory Context
+  - Detection checks: /.dockerenv file, /proc/1/cgroup for docker/lxc/kubepods, missing DISPLAY on Linux, CI env var
+  - RALPH_HEADLESS environment variable override supported
+  - Browser headless flag usage documented (--headless when HEADLESS_MODE=true)
+- **Learnings for future iterations:**
+  - Phase 4 handles browser verification and needs headless detection for CI/Docker environments
+  - Environment detection pattern: check override env var first, then auto-detect conditions
+---
+
+## 2026-01-28T02:44:10Z - US-005
+- **What was implemented**: Added remediation loop to Phase 4 QA for auto-fixing findings
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase4-qa.md`
+- **Changes made**:
+  - Added Step 4.5 "Fix All Findings (Remediation Loop)" between Step 4 and Step 5
+  - Reads qa_remediation_attempt from orchestration.json
+  - Reads MAX_QA_REMEDIATIONS with default of 1
+  - Loop: analyze, fix, commit (COMMIT_AUTO_MODE + /commit), re-verify
+  - Commit message pattern: `fix(qa): Address QA-XXX - {description}`
+  - Loop continues until all fixed OR max iterations reached
+  - Removed "No automatic remediation" note from Important Notes
+- **Learnings for future iterations:**
+  - Remediation loop pattern: read state, increment counter, fix-commit-verify loop, update state
+  - State is tracked in orchestration.json with attempt counters and max limits
+---
+
+## 2026-01-28T02:45:23Z - US-006
+- **What was implemented**: Added remediation loop to Phase 5 Review for CRITICAL and HIGH findings
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase5-review.md`
+- **Changes made**:
+  - Added Step 3.5 "Address Critical and High Findings (Remediation Loop)" between Step 3 and Step 4
+  - Reads review_remediation_attempt from orchestration.json
+  - Reads MAX_REVIEW_REMEDIATIONS with default of 1
+  - Only CRITICAL and HIGH findings are auto-fixed; MEDIUM and LOW passed to Phase 6
+  - Commit message pattern: `fix(review): Address REV-XXX {severity} - {description}`
+  - Updated Important Notes to reflect auto-fix behavior
+- **Learnings for future iterations:**
+  - Phase 5 review remediation only auto-fixes blocking issues (CRITICAL/HIGH)
+  - Same remediation pattern as Phase 4 but with severity filtering
+---
+
+## 2026-01-28T02:46:42Z - US-007
+- **What was implemented**: Added max-iteration handling to Phase 6 for unresolved findings
+- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase6-confirm.md`
+- **Changes made**:
+  - Added Step 4.5 "Handle Unresolved Findings (from Max Iterations)"
+  - AskUserQuestion with three options: Provide Fix Instructions, Accept as Known Risk, Defer to Tech Debt
+  - Provide Fix Instructions: captures input, applies fix, commits with /commit
+  - Accept as Known Risk: records in accepted_risks array
+  - Defer to Tech Debt: saves to deferred-findings.json
+  - Updated result blocks to include AUTO_FIXED, USER_RESOLVED, ACCEPTED_RISKS, USER_DEFERRED categories
+- **Learnings for future iterations:**
+  - Phase 6 handles unresolved findings from max-iteration scenarios
+  - Final report categorizes: Auto-Fixed, User-Resolved, Accepted Risks, Deferred
+  - AskUserQuestion pattern for user decision collection
+---
+
+## 2026-01-28T02:48:47Z - US-008
+- **What was implemented**: Updated state schema to version 3.0 with remediation tracking fields
+- **Files changed**: `.claude/plugins/ralph-advanced/state/SCHEMA.md`
+- **Changes made**:
+  - Updated schema_version to 3.0, added version history entry
+  - Added remediation tracking fields: qa_remediation_attempt, review_remediation_attempt (default 0)
+  - Added max remediation fields: max_qa_remediations, max_review_remediations (default 1)
+  - Added findings counters: qa_findings_resolved/total, review_findings_resolved/total
+  - Added accepted_risks and user_manual_fixes arrays with item structure documentation
+  - Updated all example state files to schema 3.0
+- **Learnings for future iterations:**
+  - Schema files document not just structure but also default values and item structures for arrays
+  - Example states help clarify expected usage patterns
+---
+
+## 2026-01-28T02:50:23Z - US-009
+- **What was implemented**: Added CLI arguments for max remediation attempts to orchestrator
+- **Files changed**: `.claude/plugins/ralph-advanced/ralph-advanced.sh`
+- **Changes made**:
+  - Added --max-qa-remediations argument (default 1, positive integer validation)
+  - Added --max-review-remediations argument (default 1, positive integer validation)
+  - Updated help text to document both new arguments
+  - Updated STATE_SCHEMA_VERSION to "3.0"
+  - Updated _init_state_impl to include all Schema 3.0 fields from CLI args
+  - Updated schema version validation to accept 3.x
+  - Added MAX_QA_REMEDIATIONS and MAX_REVIEW_REMEDIATIONS default options
+- **Learnings for future iterations:**
+  - CLI arg parsing follows same pattern: validate positive integer, reject zero
+  - State initialization must pass all fields to Python JSON builder
+  - Schema version check in load_state must be updated when major version changes
+---
