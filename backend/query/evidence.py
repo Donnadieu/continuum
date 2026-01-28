@@ -142,61 +142,210 @@ class EvidenceRetriever:
         user_id: str,
         query_analysis: Dict[str, Any],
         original_query: str,
+        context_budget: int = 40,
     ) -> List[Dict[str, Any]]:
-        """Execute evidence retrieval strategies based on query analysis.
+        """Execute broad evidence retrieval across all data sources.
 
-        Intent-based strategy matrix:
-        - who_is: entity + relationships + episodes + semantic
-        - how_do_i_know: entity + relationships + episodes
-        - relationship: entity + relationships
-        - when/event: entity + episodes
-        - what_is/how: entity + semantic knowledge
-        - general: entity + semantic search
+        Broad retrieval strategy:
+        - ALL queries get comprehensive retrieval (no query-type gating)
+        - When entities are mentioned: use entity-specific queries
+        - When no entities are mentioned: use recent-data helper methods
+        - All strategies run in parallel for performance
+        - Results are deduplicated and trimmed to context budget
 
         Args:
             user_id: User ID for data isolation
             query_analysis: Results from query analysis
             original_query: The original query text for semantic search
+            context_budget: Maximum number of evidence items to return (30-50 recommended)
 
         Returns:
-            List of evidence items
+            List of evidence items (deduplicated, limited to context_budget)
         """
-        evidence: List[Dict[str, Any]] = []
-        query_type = query_analysis.get("query_type", "general")
+        import asyncio
+
         entities = query_analysis.get("entities", [])
+        has_entities = len(entities) > 0
 
-        # Strategy 1: Entity lookups by name (always executed if entities present)
-        for entity_name in entities:
-            entity_results = await self.lookup_entity_by_name(user_id, entity_name)
-            evidence.extend(entity_results)
+        # Build list of async tasks to run in parallel
+        tasks: List[asyncio.Task[List[Dict[str, Any]]]] = []
 
-        # Strategy 2: Relationship queries based on intent
-        if query_type in ["who_is", "how_do_i_know", "relationship"] or query_analysis.get("relationships"):
+        if has_entities:
+            # Entity-specific retrieval strategies
+            # Strategy 1: Entity lookups by name
             for entity_name in entities:
-                rel_results = await self.query_relationships(
-                    user_id, [entity_name], query_analysis.get("relationships", [])
+                tasks.append(
+                    asyncio.create_task(
+                        self._safe_lookup_entity(user_id, entity_name)
+                    )
                 )
-                evidence.extend(rel_results)
 
-        # Strategy 3: Episode/event queries based on intent
-        if query_type in ["who_is", "how_do_i_know", "when", "event"]:
-            episode_results = await self.query_episodes(
-                user_id, entities, query_analysis.get("time_context")
+            # Strategy 2: Relationship queries for each entity
+            for entity_name in entities:
+                tasks.append(
+                    asyncio.create_task(
+                        self._safe_query_relationships(
+                            user_id, [entity_name], query_analysis.get("relationships", [])
+                        )
+                    )
+                )
+
+            # Strategy 3: Episode queries with entities
+            tasks.append(
+                asyncio.create_task(
+                    self._safe_query_episodes(
+                        user_id, entities, query_analysis.get("time_context")
+                    )
+                )
             )
-            evidence.extend(episode_results)
 
-        # Strategy 4: Semantic knowledge queries based on intent
-        if query_type in ["who_is", "what_is", "how"]:
-            semantic_results = await self.query_semantic_knowledge(user_id, entities)
-            evidence.extend(semantic_results)
+            # Strategy 4: Semantic knowledge queries with entities
+            tasks.append(
+                asyncio.create_task(
+                    self._safe_query_semantic_knowledge(user_id, entities)
+                )
+            )
+        else:
+            # Broad retrieval using recent-data helper methods
+            # Strategy 1: Recent relationships
+            tasks.append(
+                asyncio.create_task(
+                    self._safe_get_recent_relationships(user_id, limit=10)
+                )
+            )
 
-        # Strategy 5: Vector semantic search fallback
-        if query_analysis.get("needs_semantic_search", True) or not evidence:
-            semantic_results = await self.semantic_search(user_id, original_query)
-            evidence.extend(semantic_results)
+            # Strategy 2: Recent episodes
+            tasks.append(
+                asyncio.create_task(
+                    self._safe_get_recent_episodes(user_id, limit=10)
+                )
+            )
 
-        # Deduplicate evidence by source_id
-        return self._deduplicate_evidence(evidence)
+            # Strategy 3: Recent claims
+            tasks.append(
+                asyncio.create_task(
+                    self._safe_get_recent_claims(user_id, limit=10)
+                )
+            )
+
+        # Strategy 5: Vector semantic search (always run)
+        tasks.append(
+            asyncio.create_task(
+                self._safe_semantic_search(user_id, original_query)
+            )
+        )
+
+        # Execute all strategies in parallel
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Collect all evidence, ignoring failures
+        evidence: List[Dict[str, Any]] = []
+        for result in results:
+            if isinstance(result, list):
+                evidence.extend(result)
+            # Exceptions are silently ignored (logged in safe_* methods)
+
+        # Deduplicate and trim to context budget
+        deduplicated = self._deduplicate_evidence(evidence)
+        return deduplicated[:context_budget]
+
+    async def _safe_lookup_entity(
+        self,
+        user_id: str,
+        entity_name: str,
+    ) -> List[Dict[str, Any]]:
+        """Safely lookup entity, returning empty list on failure."""
+        try:
+            return await self.lookup_entity_by_name(user_id, entity_name)
+        except Exception as e:
+            logger.debug("entity_lookup_failed", entity=entity_name, error=str(e))
+            return []
+
+    async def _safe_query_relationships(
+        self,
+        user_id: str,
+        entities: List[str],
+        relationship_types: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Safely query relationships, returning empty list on failure."""
+        try:
+            return await self.query_relationships(user_id, entities, relationship_types)
+        except Exception as e:
+            logger.debug("relationship_query_failed", entities=entities, error=str(e))
+            return []
+
+    async def _safe_query_episodes(
+        self,
+        user_id: str,
+        entities: List[str],
+        time_context: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Safely query episodes, returning empty list on failure."""
+        try:
+            return await self.query_episodes(user_id, entities, time_context)
+        except Exception as e:
+            logger.debug("episode_query_failed", entities=entities, error=str(e))
+            return []
+
+    async def _safe_query_semantic_knowledge(
+        self,
+        user_id: str,
+        entities: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Safely query semantic knowledge, returning empty list on failure."""
+        try:
+            return await self.query_semantic_knowledge(user_id, entities)
+        except Exception as e:
+            logger.debug("semantic_knowledge_query_failed", entities=entities, error=str(e))
+            return []
+
+    async def _safe_get_recent_relationships(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Safely get recent relationships, returning empty list on failure."""
+        try:
+            return await self._get_recent_relationships(user_id, limit)
+        except Exception as e:
+            logger.debug("recent_relationships_failed", error=str(e))
+            return []
+
+    async def _safe_get_recent_episodes(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Safely get recent episodes, returning empty list on failure."""
+        try:
+            return await self._get_recent_episodes(user_id, limit)
+        except Exception as e:
+            logger.debug("recent_episodes_failed", error=str(e))
+            return []
+
+    async def _safe_get_recent_claims(
+        self,
+        user_id: str,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Safely get recent claims, returning empty list on failure."""
+        try:
+            return await self._get_recent_claims(user_id, limit)
+        except Exception as e:
+            logger.debug("recent_claims_failed", error=str(e))
+            return []
+
+    async def _safe_semantic_search(
+        self,
+        user_id: str,
+        query: str,
+    ) -> List[Dict[str, Any]]:
+        """Safely perform semantic search, returning empty list on failure."""
+        try:
+            return await self.semantic_search(user_id, query)
+        except Exception as e:
+            logger.debug("semantic_search_failed_safe", error=str(e))
+            return []
 
     def _deduplicate_evidence(
         self,
