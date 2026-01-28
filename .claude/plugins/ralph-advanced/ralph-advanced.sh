@@ -9,6 +9,8 @@
 #
 # Options:
 #   --max-iterations N       Maximum iterations per phase (default: 50)
+#   --max-qa-remediations N  Maximum QA remediation attempts (default: 1)
+#   --max-review-remediations N  Maximum review remediation attempts (default: 1)
 #   --skip-simplify          Skip Phase 3 (Code Simplifier)
 #   --skip-qa                Skip Phase 4 (QA Assessment)
 #   --resume                 Resume from last saved state
@@ -57,7 +59,8 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts"
 # State schema version for forward compatibility and migrations
 # Increment when adding new required fields or changing field semantics
 # Version 2.0: Added confirm phase, confirm_cycle, confirmed_findings, review_findings_file
-STATE_SCHEMA_VERSION="2.0"
+# Version 3.0: Added remediation tracking fields, accepted_risks, user_manual_fixes
+STATE_SCHEMA_VERSION="3.0"
 
 # Cleanup orphaned temp files from previous runs (e.g., after SIGKILL)
 # Called at startup to prevent disk space accumulation
@@ -208,6 +211,8 @@ MAX_ITERATIONS=50
 MAX_REVIEW_CYCLES=5
 MAX_QA_CYCLES=3
 MAX_TOTAL_ITERATIONS=20
+MAX_QA_REMEDIATIONS=1
+MAX_REVIEW_REMEDIATIONS=1
 SKIP_SIMPLIFY=false
 SKIP_QA=false
 SKIP_PERMISSIONS=false
@@ -565,6 +570,8 @@ Usage: $(basename "$0") [OPTIONS] <input-file>
 
 Options:
   --max-iterations N       Maximum iterations per phase (default: 50)
+  --max-qa-remediations N  Maximum QA remediation attempts in Phase 4 (default: 1)
+  --max-review-remediations N  Maximum review remediation attempts in Phase 5 (default: 1)
   --skip-simplify          Skip Phase 3 (Code Simplifier)
   --skip-qa                Skip Phase 4 (QA Assessment)
   --skip-permissions       ⚠️  DANGEROUS: Bypass all permission checks (requires confirmation)
@@ -709,7 +716,7 @@ _init_state_impl() {
 
     # Use Python for safe JSON construction to prevent injection
     # H-8 FIX: Add schema_version for forward compatibility
-    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" << 'PYEOF'
+    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" "$MAX_QA_REMEDIATIONS" "$MAX_REVIEW_REMEDIATIONS" << 'PYEOF'
 import json
 import sys
 
@@ -722,6 +729,8 @@ max_total_iterations = int(sys.argv[6])
 skip_simplify = sys.argv[7].lower() == "true"
 skip_qa = sys.argv[8].lower() == "true"
 schema_version = sys.argv[9]
+max_qa_remediations = int(sys.argv[10])
+max_review_remediations = int(sys.argv[11])
 
 state = {
     "schema_version": schema_version,
@@ -748,6 +757,16 @@ state = {
     "confirmed_findings": [],
     "qa_findings_file": None,
     "review_findings_file": None,
+    "qa_remediation_attempt": 0,
+    "review_remediation_attempt": 0,
+    "max_qa_remediations": max_qa_remediations,
+    "max_review_remediations": max_review_remediations,
+    "qa_findings_resolved": 0,
+    "qa_findings_total": 0,
+    "review_findings_resolved": 0,
+    "review_findings_total": 0,
+    "accepted_risks": [],
+    "user_manual_fixes": [],
     "started_at": timestamp,
     "updated_at": timestamp,
     "completed_at": None,
@@ -816,12 +835,12 @@ try:
         print("WARNING:State file has no schema_version (pre-1.0 format)")
         sys.exit(0)
 
-    # Check for major version incompatibility (e.g., 3.0 vs 2.0)
+    # Check for major version incompatibility (e.g., 4.0 vs 3.0)
     try:
         current_major = int(schema_version.split('.')[0])
-        expected_major = 2  # Current expected major version (schema 2.0)
+        expected_major = 3  # Current expected major version (schema 3.0)
         if current_major > expected_major:
-            print(f"INVALID:State schema version {schema_version} is newer than supported (2.x)")
+            print(f"INVALID:State schema version {schema_version} is newer than supported (3.x)")
             sys.exit(0)
     except (ValueError, IndexError):
         print(f"WARNING:Invalid schema_version format: {schema_version}")
@@ -1647,6 +1666,26 @@ parse_args() {
                     exit 1
                 fi
                 MAX_TOTAL_ITERATIONS="$2"
+                shift 2
+                ;;
+            --max-qa-remediations)
+                # Check if argument is provided before validating
+                # Must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-qa-remediations requires a positive integer (>0)"
+                    exit 1
+                fi
+                MAX_QA_REMEDIATIONS="$2"
+                shift 2
+                ;;
+            --max-review-remediations)
+                # Check if argument is provided before validating
+                # Must be positive (>0)
+                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+                    log_error "--max-review-remediations requires a positive integer (>0)"
+                    exit 1
+                fi
+                MAX_REVIEW_REMEDIATIONS="$2"
                 shift 2
                 ;;
             --skip-simplify)
