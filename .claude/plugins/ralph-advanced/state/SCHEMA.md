@@ -4,7 +4,7 @@ This document defines the JSON schema for `state/orchestration.json`, which pers
 
 ## Schema Version
 
-**Current Version:** 2.0
+**Current Version:** 3.0
 
 ### Version History
 
@@ -12,6 +12,7 @@ This document defines the JSON schema for `state/orchestration.json`, which pers
 |---------|-------------|
 | 1.0 | Initial schema with 5 phases (prd, implement, simplify, review, qa) |
 | 2.0 | Added confirm phase, linear execution (no remediation loops), qa before review order |
+| 3.0 | Added remediation loops with attempt tracking, accepted risks, and user manual fixes |
 
 ## Schema Definition
 
@@ -39,6 +40,16 @@ This document defines the JSON schema for `state/orchestration.json`, which pers
   "confirmed_findings": "array (required)",
   "qa_findings_file": "string | null",
   "review_findings_file": "string | null",
+  "qa_remediation_attempt": "integer (required, default 0)",
+  "review_remediation_attempt": "integer (required, default 0)",
+  "max_qa_remediations": "integer (required, default 1)",
+  "max_review_remediations": "integer (required, default 1)",
+  "qa_findings_resolved": "integer (required, default 0)",
+  "qa_findings_total": "integer (required, default 0)",
+  "review_findings_resolved": "integer (required, default 0)",
+  "review_findings_total": "integer (required, default 0)",
+  "accepted_risks": "array (required, default [])",
+  "user_manual_fixes": "array (required, default [])",
   "started_at": "string (ISO 8601 datetime, required)",
   "updated_at": "string (ISO 8601 datetime, required)",
   "completed_at": "string | null (ISO 8601 datetime)",
@@ -72,6 +83,45 @@ This document defines the JSON schema for `state/orchestration.json`, which pers
 | `confirmed_findings`  | array   | Array of user decisions from Phase 6 (fix/skip/defer for each finding)      |
 | `qa_findings_file`    | string  | Path to QA findings JSON file (e.g., "state/qa-findings.json") or null      |
 | `review_findings_file`| string  | Path to Review findings JSON file (e.g., "state/review-findings.json") or null |
+
+### Schema 3.0 Fields (Remediation Tracking)
+
+| Field                       | Type    | Default | Description                                                          |
+| --------------------------- | ------- | ------- | -------------------------------------------------------------------- |
+| `qa_remediation_attempt`    | integer | 0       | Current QA remediation attempt counter (incremented each fix loop)   |
+| `review_remediation_attempt`| integer | 0       | Current Review remediation attempt counter (incremented each fix loop)|
+| `max_qa_remediations`       | integer | 1       | Maximum QA remediation attempts before passing to Phase 6            |
+| `max_review_remediations`   | integer | 1       | Maximum Review remediation attempts before passing to Phase 6        |
+| `qa_findings_resolved`      | integer | 0       | Number of QA findings auto-resolved in remediation loops             |
+| `qa_findings_total`         | integer | 0       | Total number of QA findings detected                                 |
+| `review_findings_resolved`  | integer | 0       | Number of Review findings auto-resolved in remediation loops         |
+| `review_findings_total`     | integer | 0       | Total number of Review findings detected                             |
+| `accepted_risks`            | array   | []      | Array of findings accepted as known risks by user in Phase 6         |
+| `user_manual_fixes`         | array   | []      | Array of findings fixed via user-provided instructions in Phase 6    |
+
+**accepted_risks array item structure:**
+
+```json
+{
+  "id": "string (finding ID, e.g., QA-001)",
+  "severity": "string (CRITICAL|HIGH|MEDIUM|LOW)",
+  "title": "string (finding title)",
+  "reason": "string (why user accepted this risk)",
+  "accepted_at": "string (ISO 8601 datetime)"
+}
+```
+
+**user_manual_fixes array item structure:**
+
+```json
+{
+  "id": "string (finding ID, e.g., REV-002)",
+  "severity": "string (CRITICAL|HIGH|MEDIUM|LOW)",
+  "title": "string (finding title)",
+  "instructions": "string (user-provided fix instructions)",
+  "fixed_at": "string (ISO 8601 datetime)"
+}
+```
 
 ### Timestamp Fields
 
@@ -135,7 +185,7 @@ The `current_phase` field can be one of (in execution order):
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "input_file": "features/user-auth.md",
   "current_phase": "prd",
   "phase_status": {
@@ -157,6 +207,16 @@ The `current_phase` field can be one of (in execution order):
   "confirmed_findings": [],
   "qa_findings_file": null,
   "review_findings_file": null,
+  "qa_remediation_attempt": 0,
+  "review_remediation_attempt": 0,
+  "max_qa_remediations": 1,
+  "max_review_remediations": 1,
+  "qa_findings_resolved": 0,
+  "qa_findings_total": 0,
+  "review_findings_resolved": 0,
+  "review_findings_total": 0,
+  "accepted_risks": [],
+  "user_manual_fixes": [],
   "started_at": "2026-01-21T15:00:00Z",
   "updated_at": "2026-01-21T15:00:00Z",
   "completed_at": null,
@@ -164,11 +224,11 @@ The `current_phase` field can be one of (in execution order):
 }
 ```
 
-### Mid-Workflow (QA Found Issues)
+### Mid-Workflow (QA Found Issues, Remediation Attempted)
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "input_file": "features/user-auth.md",
   "current_phase": "review",
   "phase_status": {
@@ -190,6 +250,16 @@ The `current_phase` field can be one of (in execution order):
   "confirmed_findings": [],
   "qa_findings_file": "state/qa-findings.json",
   "review_findings_file": null,
+  "qa_remediation_attempt": 1,
+  "review_remediation_attempt": 0,
+  "max_qa_remediations": 1,
+  "max_review_remediations": 1,
+  "qa_findings_resolved": 2,
+  "qa_findings_total": 3,
+  "review_findings_resolved": 0,
+  "review_findings_total": 0,
+  "accepted_risks": [],
+  "user_manual_fixes": [],
   "started_at": "2026-01-21T15:00:00Z",
   "updated_at": "2026-01-21T15:45:00Z",
   "completed_at": null,
@@ -197,11 +267,11 @@ The `current_phase` field can be one of (in execution order):
 }
 ```
 
-### User Confirmation Phase (With Findings)
+### User Confirmation Phase (With Findings and Accepted Risks)
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "input_file": "features/user-auth.md",
   "current_phase": "confirm",
   "phase_status": {
@@ -226,6 +296,18 @@ The `current_phase` field can be one of (in execution order):
   ],
   "qa_findings_file": "state/qa-findings.json",
   "review_findings_file": "state/review-findings.json",
+  "qa_remediation_attempt": 1,
+  "review_remediation_attempt": 1,
+  "max_qa_remediations": 1,
+  "max_review_remediations": 1,
+  "qa_findings_resolved": 2,
+  "qa_findings_total": 3,
+  "review_findings_resolved": 1,
+  "review_findings_total": 3,
+  "accepted_risks": [
+    {"id": "REV-003", "severity": "LOW", "title": "Variable naming could be improved", "reason": "User accepted as known risk", "accepted_at": "2026-01-21T16:00:00Z"}
+  ],
+  "user_manual_fixes": [],
   "started_at": "2026-01-21T15:00:00Z",
   "updated_at": "2026-01-21T16:00:00Z",
   "completed_at": null,
@@ -237,7 +319,7 @@ The `current_phase` field can be one of (in execution order):
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "input_file": "features/user-auth.md",
   "current_phase": "completed",
   "phase_status": {
@@ -259,6 +341,16 @@ The `current_phase` field can be one of (in execution order):
   "confirmed_findings": [],
   "qa_findings_file": null,
   "review_findings_file": null,
+  "qa_remediation_attempt": 1,
+  "review_remediation_attempt": 1,
+  "max_qa_remediations": 1,
+  "max_review_remediations": 1,
+  "qa_findings_resolved": 2,
+  "qa_findings_total": 2,
+  "review_findings_resolved": 1,
+  "review_findings_total": 1,
+  "accepted_risks": [],
+  "user_manual_fixes": [],
   "started_at": "2026-01-21T15:00:00Z",
   "updated_at": "2026-01-21T16:30:00Z",
   "completed_at": "2026-01-21T16:30:00Z",
@@ -270,7 +362,7 @@ The `current_phase` field can be one of (in execution order):
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "input_file": "features/user-auth.md",
   "current_phase": "implement",
   "phase_status": {
@@ -292,6 +384,16 @@ The `current_phase` field can be one of (in execution order):
   "confirmed_findings": [],
   "qa_findings_file": null,
   "review_findings_file": null,
+  "qa_remediation_attempt": 0,
+  "review_remediation_attempt": 0,
+  "max_qa_remediations": 1,
+  "max_review_remediations": 1,
+  "qa_findings_resolved": 0,
+  "qa_findings_total": 0,
+  "review_findings_resolved": 0,
+  "review_findings_total": 0,
+  "accepted_risks": [],
+  "user_manual_fixes": [],
   "started_at": "2026-01-21T15:00:00Z",
   "updated_at": "2026-01-21T15:20:00Z",
   "completed_at": null,
