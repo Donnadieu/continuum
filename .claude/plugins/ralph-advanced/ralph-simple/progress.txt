@@ -1,26 +1,126 @@
 # Ralph Progress Log
-Started: Tue Jan 27 16:21:43 UTC 2026
+Started: Wed Jan 28 03:53:56 UTC 2026
 ---
 
 ## Codebase Patterns
-- All queries route through `RetrievalOrchestrator.query()` - never bypass with direct pattern matching
-- Use `QueryAnalyzer.analyze()` for intent classification (returns query_type, entities, etc.)
-- Pattern matching for greetings/self-referential is done in `is_greeting()` and `is_self_referential_query()` functions
-- Tests in `tests/query/test_analysis.py` for intent classification, `tests/integration/test_chat_architecture.py` for e2e
-- Anonymization service wraps LLM calls via `AnonymizedResponseGenerator`
-- Cache service (`QueryCacheService`) has TTL-based caching with entity invalidation support
-- Memory extraction is async (fire-and-forget) - use `extract_memories_async()` from `backend/services/memory_extractor.py`
+- Neo4j Cypher queries use `{user_id: $user_id}` for user isolation on all record types
+- EvidenceRetriever methods return `List[Dict[str, Any]]` with standardized evidence format
+- All graph queries must check `self._graph` and `self._graph.is_connected` before querying
+- Confidence scores: user_provided=1.0, verified=0.95, default=0.8 for relationships
+- Episode/Claim records use `EpisodeRecord` and `ClaimRecord` node labels in Neo4j
+- Use `asyncio.gather(*tasks, return_exceptions=True)` for parallel retrieval with graceful failure handling
+- Wrap retrieval operations in `_safe_*` methods that return empty list on failure for resilience
 
 ---
 
-## 2026-01-27T16:23:24Z - Verification Complete
-- Verified ALL user stories (US-001 through US-005) have been implemented
-- All commits already present in git history (ac760d6, cec3661, 1b50106, fbe6b43, 3079226)
-- All 227 tests pass (query analysis, integration, anonymization, memory extractor, cache)
-- Typecheck passes for core query/retriever files (pre-existing issues in unrelated files)
-- Updated PRD to mark all stories as `passes: true`
+## 2026-01-28T03:56:15Z - US-001
+- **What was implemented**: Added three helper methods to EvidenceRetriever for retrieving recent data without specific entity mentions:
+  - `_get_recent_relationships()` - returns relationships sorted by confidence with configurable limit
+  - `_get_recent_episodes()` - returns episodes sorted by confidence with configurable limit
+  - `_get_recent_claims()` - returns claims sorted by confidence with configurable limit
+- **Files changed**:
+  - `backend/query/evidence.py` - Added 171 lines with three new helper methods
 - **Learnings for future iterations:**
-  - The implementation was already complete from previous iterations
-  - PRD status tracking should be updated atomically with commits
-  - Query/retrieval architecture is well-tested with comprehensive integration tests
+  - EvidenceRetriever follows a consistent pattern: check graph availability, execute Cypher query, transform results to evidence format
+  - The existing codebase uses `List[Dict[str, Any]]` from typing (not `list[dict[str, Any]]`) for consistency
+  - Neo4j COALESCE function is useful for providing default confidence scores when not set
+  - Pre-existing mypy errors exist in the codebase (e.g., Optional Neo4jService type issues) - don't try to fix them all
+---
+
+## 2026-01-28T03:58:45Z - US-002
+- **What was implemented**: Updated graph queries in `backend/query/graph_queries.py` to support empty entity lists:
+  - `query_relationships`: Now returns recent relationships sorted by confidence when entities list is empty (previously returned empty list)
+  - `query_episodes`: Now sorts by confidence score (primary) then occurred_at (secondary) for both entity-filtered and empty entity cases
+  - `query_semantic_knowledge`: Removed confidence > 0.7 filter for empty entities, now returns all claims sorted by confidence
+  - Added configurable `limit` parameter to all three functions with sensible defaults (20 for relationships, 10 for episodes/claims)
+- **Files changed**:
+  - `backend/query/graph_queries.py` - Modified all three query functions
+- **Learnings for future iterations:**
+  - The graph_queries.py module contains lower-level Cypher query functions that are wrapped by EvidenceRetriever
+  - Adding default parameters to functions is backward-compatible with existing callers
+  - Use CASE WHEN expressions in Cypher to compute confidence scores inline for sorting
+  - All three functions (query_relationships, query_episodes, query_semantic_knowledge) are designed with the same pattern: check graph connectivity, branch on entities empty/not-empty, execute Cypher, transform results
+---
+
+## 2026-01-28T04:01:06Z - US-003
+- **What was implemented**: Removed conditional query-type gating from `_retrieve_by_strategy` method:
+  - Refactored to run ALL retrieval strategies in parallel using `asyncio.gather`
+  - When entities are mentioned: runs entity lookups, relationship queries, episode queries, and semantic knowledge queries for each entity
+  - When no entities are mentioned: uses the new recent-data helper methods (_get_recent_relationships, _get_recent_episodes, _get_recent_claims)
+  - Semantic search always runs regardless of entity presence
+  - Added 8 new `_safe_*` wrapper methods that silently catch exceptions and return empty lists
+  - Results are deduplicated and limited to context_budget (default 40, recommended 30-50)
+- **Files changed**:
+  - `backend/query/evidence.py` - Rewrote _retrieve_by_strategy (+184 lines, -35 lines)
+- **Learnings for future iterations:**
+  - Use `asyncio.gather(*tasks, return_exceptions=True)` to run multiple async operations in parallel without failing on first exception
+  - Pattern for silent failures: wrap each retrieval in a `_safe_*` method that catches exceptions and logs at debug level
+  - The `context_budget` parameter allows callers to control how much context is returned (useful for LLM token limits)
+  - When iterating over `asyncio.gather` results, check `isinstance(result, list)` to filter out exceptions
+---
+
+## 2026-01-28T04:18:25Z - US-004
+- **What was implemented**: Simplified retriever routing logic in `RetrievalOrchestrator.query()` method:
+  - Removed separate routing for `who_is` and `how_do_i_know` query types
+  - Now only two special cases: `greeting` (returns friendly greeting, no retrieval) and `self_referential` (returns user profile info, no retrieval)
+  - ALL other queries (who_is, how_do_i_know, general, event, relationship, etc.) go through the same broad retrieval path
+  - Query type is no longer used to gate retrieval strategies - the broad retrieval path handles everything
+  - Updated docstring to reflect the new simplified routing approach
+- **Files changed**:
+  - `backend/query/retriever.py` - Simplified query() method routing (+16 lines, -21 lines)
+- **Learnings for future iterations:**
+  - The `who_is` and `how_do_i_know` specialized methods are still available as public API for direct calls, but the main query routing no longer uses them
+  - The broad retrieval approach in `_retrieve_by_strategy` (from US-003) already handles entity-specific queries when entities are mentioned in query_analysis
+  - Keeping specialized methods (`who_is`, `how_do_i_know`) as public API allows backward compatibility for direct callers while simplifying the main routing
+---
+
+## 2026-01-28T04:53:15Z - US-005
+- **What was implemented**: Added 27 unit tests for the three helper methods in EvidenceRetriever:
+  - `TestGetRecentRelationships`: 8 tests covering sorted results, limit parameter, empty results, user_id filtering, graph unavailability, and exception handling
+  - `TestGetRecentEpisodes`: 9 tests covering sorted results, limit parameter, empty results, user_id filtering, graph unavailability, exception handling, and empty episode dict handling
+  - `TestGetRecentClaims`: 10 tests covering sorted results, limit parameter, empty results, user_id filtering, graph unavailability, exception handling, empty claim dict handling, and default confidence values
+- **Files changed**:
+  - `tests/test_query/test_evidence_helpers.py` - Created new test file with 522 lines
+- **Learnings for future iterations:**
+  - Test fixtures pattern: create mock_graph, mock_memory_service, mock_llm fixtures, then combine in retriever fixture
+  - Use `MagicMock` for sync attributes and `AsyncMock` for async methods
+  - Tests don't require type annotations in this codebase (existing tests also lack them)
+  - Pre-existing mypy errors exist in backend code - don't attempt to fix them when adding tests
+---
+
+## 2026-01-28T05:46:33Z - US-006
+- **What was implemented**: Added 18 integration tests for broad retrieval scenarios:
+  - `TestContactsQuery`: Tests 'contacts' query retrieves relationships (people)
+  - `TestEventsQuery`: Tests 'events/meetings' query retrieves episodes
+  - `TestGeneralInterestQuery`: Tests general query retrieves from multiple sources (relationships, episodes, claims)
+  - `TestSpecificPersonQuery`: Tests 'Who is Sarah?' entity-specific query includes entity lookup
+  - `TestFactsClaimsQuery`: Tests facts query retrieves ClaimRecord data
+  - `TestTimeBasedQuery`: Tests time-based query passes time_context
+  - `TestBroadRetrievalBehavior`: 6 tests verifying core broad retrieval behavior (no query-type gating, semantic search always runs, deduplication, context budget)
+  - `TestRetrievalOrchestratorRouting`: 3 tests for greeting, self-referential, and broad retrieval routing
+  - `TestFailedRetrievalHandling`: 2 tests for graceful failure handling
+- **Files changed**:
+  - `tests/test_query/test_broad_retrieval.py` - Created new test file with 986 lines
+- **Learnings for future iterations:**
+  - Use `_retrieve_by_strategy()` directly in tests to bypass cache and connection checks
+  - When testing semantic_search, use valid UUID format for user_id (uuid4()) to avoid parsing errors
+  - Track query calls with async side_effect function that appends to a list
+  - The test patterns for RetrievalOrchestrator require mocking both LLM (for query analysis) and graph services
+---
+
+## 2026-01-28T06:20:11Z - US-007
+- **What was implemented**: Reviewed existing tests for conditional retrieval assumptions:
+  - Searched all test files in `tests/test_query/` for `query_type`, `who_is`, `how_do_i_know`, `conditional`, `gate`, and `strategy` patterns
+  - `test_retriever.py`: Tests only `is_self_referential_query` and `who_am_i` - no retrieval logic to update
+  - `test_user_context.py`: Tests `UserContext` utility methods - no retrieval logic
+  - `test_evidence_helpers.py`: Tests new helper methods - already aligned with broad retrieval pattern
+  - `test_broad_retrieval.py`: New file created in US-006 - explicitly tests that query_type does NOT gate retrieval
+  - Verified all 108 tests pass with `uv run pytest tests/test_query/ -v`
+  - Verified pre-existing mypy errors are unrelated to broad retrieval changes
+- **Files changed**:
+  - None - no updates needed, existing tests are compatible
+- **Learnings for future iterations:**
+  - The existing test suite was well-isolated - tests focused on specific methods without making assumptions about overall retrieval behavior
+  - When making architectural changes, it's valuable to add explicit tests for the new behavior (like `test_query_type_does_not_gate_retrieval`) rather than relying on absence of failures
+  - Pre-existing mypy errors in `backend/query/` are related to Optional type handling (Neo4jService | None) and generic type parameters
 ---
