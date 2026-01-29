@@ -58,7 +58,8 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts"
 # Increment when adding new required fields or changing field semantics
 # Version 2.0: Added confirm phase, confirm_cycle, confirmed_findings, review_findings_file
 # Version 3.0: Added remediation tracking fields, accepted_risks, user_manual_fixes
-# Version 4.0: Removed confirm phase (simplified 5-phase workflow)
+# Version 4.0: Removed confirm phase, removed remediation loops, removed unused tracking fields
+#              Simplified workflow: 5 phases, findings output as JSON + MD for human review
 STATE_SCHEMA_VERSION="4.0"
 
 # Cleanup orphaned temp files from previous runs (e.g., after SIGKILL)
@@ -743,12 +744,6 @@ state = {
     "feature_branch": None,
     "qa_findings_file": None,
     "review_findings_file": None,
-    "qa_findings_resolved": 0,
-    "qa_findings_total": 0,
-    "review_findings_resolved": 0,
-    "review_findings_total": 0,
-    "accepted_risks": [],
-    "user_manual_fixes": [],
     "started_at": timestamp,
     "updated_at": timestamp,
     "completed_at": None,
