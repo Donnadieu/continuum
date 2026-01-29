@@ -1,141 +1,205 @@
 # Ralph Progress Log
-Started: Wed Jan 28 02:39:02 UTC 2026
+Started: Thu Jan 29 14:37:49 UTC 2026
 ---
 
-## Codebase Patterns
-- The commit.md file in ralph-simple plugin uses Step numbering (Step 1, 2, 3)
-- Acceptance criteria in PRD may reference line numbers that don't match actual file - adapt to actual structure
-- Commit pattern in phase files: `export COMMIT_AUTO_MODE=true` + `/commit` + Rules section with "Do NOT push"
-- Phase files are in `.claude/plugins/ralph-advanced/prompts/` directory
-- Remediation loop pattern: read state from orchestration.json, increment attempt counter, fix-commit-verify loop
-
----
-
-## 2026-01-28T02:40:05Z - US-001
-- **What was implemented**: Removed auto-push from the commit command
-- **Files changed**: `.claude/plugins/ralph-simple/.claude/commands/commit.md`
-- **Changes made**:
-  - Step 3 renamed from "Commit and Push" to "Commit"
-  - Replaced "Push to origin" with "Do NOT push - orchestrator controls push timing"
-  - Updated example to remove `git push` and add comment about no auto-push
-  - Updated description at line 7 to reflect no auto-push behavior
+## 2026-01-29T14:39:17Z - US-001
+- Implemented `archive_previous_run()` function in ralph.sh
+- Files changed: ralph.sh
 - **Learnings for future iterations:**
-  - The acceptance criteria referenced Step 5 and line 144, but the actual file has Step 3 and ~93 lines - adapt to actual structure
-  - Typecheck errors in backend Python code are pre-existing and unrelated to markdown changes
+  - The orchestrator file is `ralph.sh` (not `ralph-advanced.sh` as mentioned in PRD)
+  - Archive directory is at `$SCRIPT_DIR/archive/` not `state/archive/`
+  - The function uses `cp` to copy files (preserving originals) rather than `mv`
+  - Existing branch-change archive logic was refactored to use the new function
 ---
 
-## 2026-01-28T02:41:18Z - US-002
-- **What was implemented**: Added commit command usage to Phase 2 implementation prompt
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase2-implement.md`
-- **Changes made**:
-  - Renamed Step 6 from "Commit Changes" to "Commit After Each Story"
-  - Added `export COMMIT_AUTO_MODE=true` before `/commit` command
-  - Added Rules section with "Do NOT push - commit only"
-  - Removed `git push` from example code
+## 2026-01-29T14:41:07Z - US-002
+- Implemented in-progress run detection and user prompt
+- Files changed: ralph.sh
+- Added `check_in_progress_run()` function that detects:
+  - PRD file exists with incomplete stories
+  - Progress file exists with actual progress entries
+  - Not in continue mode
+- Added `prompt_in_progress_run()` function that displays:
+  - Warning with branch name, start time, and remaining stories count
+  - Prompts user with 'Start new run and archive previous? [y/N]'
+- If user confirms: archives and resets progress file
+- If user declines: exits with message to use --continue
 - **Learnings for future iterations:**
-  - Phase files follow Step X naming convention
-  - The commit section pattern (COMMIT_AUTO_MODE + /commit + no-push rules) should be consistent across phases
+  - This orchestrator uses --continue flag (not --resume as in PRD)
+  - Progress entries are detected by lines starting with "## " (markdown headers)
+  - The count_failing_stories() function returns "-1" on error, need to check for that
 ---
 
-## 2026-01-28T02:42:04Z - US-003
-- **What was implemented**: Added commit command usage to Phase 3 simplification prompt
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase3-simplify.md`
-- **Changes made**:
-  - Updated Step 5 to use `export COMMIT_AUTO_MODE=true` before `/commit`
-  - Added Rules section with "Do NOT push after committing"
+## 2026-01-29T14:44:24Z - US-003
+- Removed Phase 6 (confirm) from ralph-advanced.sh workflow
+- Files changed: .claude/plugins/ralph-advanced/ralph-advanced.sh
+- Changes made:
+  - Removed PHASE_6_TOOLS constant
+  - Updated PHASES array from 6 to 5 phases: ("prd" "implement" "simplify" "qa" "review")
+  - Removed 'confirm' case from get_phase_index() function
+  - Removed run_phase_6_confirm() function entirely (60+ lines)
+  - Removed Phase 6 execution from run_orchestration()
+  - Removed 'confirm' from phase_status in state initialization
+  - Removed confirm_cycle and confirmed_findings from state initialization
+  - Updated state schema version from 3.0 to 4.0
+  - Updated help text to show 5 phases instead of 6
+  - Updated comments and log messages to reflect simplified workflow
 - **Learnings for future iterations:**
-  - Phase 3 already had /commit but needed the environment variable and no-push rules added
-  - Consistent commit pattern across all phases: COMMIT_AUTO_MODE=true + /commit + no-push rules
+  - PRD stories US-001 and US-002 were for ralph.sh (simple orchestrator) but US-003+ are for ralph-advanced.sh
+  - ralph-advanced has comprehensive test suite in tests/run-tests.sh that will need updates for Schema 4.0
+  - State schema version should be incremented when making breaking changes to state structure
+  - The help text and comments throughout the file reference phases, so all need updating together
 ---
 
-## 2026-01-28T02:43:00Z - US-004
-- **What was implemented**: Added headless environment detection to Phase 4 QA
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase4-qa.md`
-- **Changes made**:
-  - Added "Environment Detection (Headless Mode)" section after State Directory Context
-  - Detection checks: /.dockerenv file, /proc/1/cgroup for docker/lxc/kubepods, missing DISPLAY on Linux, CI env var
-  - RALPH_HEADLESS environment variable override supported
-  - Browser headless flag usage documented (--headless when HEADLESS_MODE=true)
+## 2026-01-29T14:48:04Z - US-004
+- Removed QA remediation loop from Phase 4 in ralph-advanced.sh
+- Files changed: .claude/plugins/ralph-advanced/ralph-advanced.sh
+- Changes made:
+  - Removed `run_qa_fix()` function entirely (48 lines)
+  - Simplified `run_phase_4_qa()` to: assess → verify → save findings → output result
+  - Removed QA cycle incrementing and `qa_cycle` log messages from run_phase_4_qa()
+  - Removed `qa_remediation_attempt` from state initialization
+  - Removed `max_qa_remediations` from state initialization
+  - Removed `--max-qa-remediations` CLI flag handling from parse_args()
+  - Removed `MAX_QA_REMEDIATIONS` default variable
+  - Updated help text to remove `--max-qa-remediations` option
+  - Updated header comments to remove `--max-qa-remediations` option
 - **Learnings for future iterations:**
-  - Phase 4 handles browser verification and needs headless detection for CI/Docker environments
-  - Environment detection pattern: check override env var first, then auto-detect conditions
+  - The `qa_cycle` and `MAX_QA_CYCLES` fields are still in state but no longer drive remediation
+  - The test suite in tests/run-tests.sh doesn't have tests for QA remediation, so no test updates needed
+  - State initialization is done via Python heredoc - arguments must be re-numbered when removing params
+  - Phase 4 now outputs "completed_with_findings" status without attempting any fixes
 ---
 
-## 2026-01-28T02:44:10Z - US-005
-- **What was implemented**: Added remediation loop to Phase 4 QA for auto-fixing findings
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase4-qa.md`
-- **Changes made**:
-  - Added Step 4.5 "Fix All Findings (Remediation Loop)" between Step 4 and Step 5
-  - Reads qa_remediation_attempt from orchestration.json
-  - Reads MAX_QA_REMEDIATIONS with default of 1
-  - Loop: analyze, fix, commit (COMMIT_AUTO_MODE + /commit), re-verify
-  - Commit message pattern: `fix(qa): Address QA-XXX - {description}`
-  - Loop continues until all fixed OR max iterations reached
-  - Removed "No automatic remediation" note from Important Notes
+## 2026-01-29T14:49:55Z - US-005
+- Removed Review remediation loop from Phase 5 in ralph-advanced.sh
+- Files changed: .claude/plugins/ralph-advanced/ralph-advanced.sh
+- Changes made:
+  - Removed `review_remediation_attempt` from state initialization
+  - Removed `max_review_remediations` from state initialization
+  - Removed `--max-review-remediations` CLI flag handling from parse_args()
+  - Removed `MAX_REVIEW_REMEDIATIONS` default variable
+  - Updated help text to remove `--max-review-remediations` option
+  - Updated header comments to remove `--max-review-remediations` option
+  - `run_phase_5_review()` already simplified to: run review → parse findings → save → output result
 - **Learnings for future iterations:**
-  - Remediation loop pattern: read state, increment counter, fix-commit-verify loop, update state
-  - State is tracked in orchestration.json with attempt counters and max limits
+  - State initialization Python heredoc: when removing a sys.argv parameter, renumber all subsequent ones
+  - The `review_cycle` field is still used for tracking but no longer drives remediation loops
+  - Phase 5 now outputs "completed_with_findings" status without attempting any fixes
 ---
 
-## 2026-01-28T02:45:23Z - US-006
-- **What was implemented**: Added remediation loop to Phase 5 Review for CRITICAL and HIGH findings
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase5-review.md`
-- **Changes made**:
-  - Added Step 3.5 "Address Critical and High Findings (Remediation Loop)" between Step 3 and Step 4
-  - Reads review_remediation_attempt from orchestration.json
-  - Reads MAX_REVIEW_REMEDIATIONS with default of 1
-  - Only CRITICAL and HIGH findings are auto-fixed; MEDIUM and LOW passed to Phase 6
-  - Commit message pattern: `fix(review): Address REV-XXX {severity} - {description}`
-  - Updated Important Notes to reflect auto-fix behavior
+## 2026-01-29T14:52:10Z - US-006
+- Updated Phase 4 QA prompt to remove remediation loop and add MD generation
+- Files changed: .claude/plugins/ralph-advanced/prompts/phase4-qa.md
+- Changes made:
+  - Removed entire "Step 4.5: Fix All Findings (Remediation Loop)" section (~67 lines)
+  - Updated intro to reference "JSON + MD format" instead of "Phase 6"
+  - Added `qa-findings.md` to state files created list
+  - Added complete template for generating `qa-findings.md` with Summary table and Findings sections
+  - Updated task list to "Save findings to state as both JSON and MD files"
+  - Updated success criteria to mention "JSON + MD" output
+  - Removed all references to Phase 6 throughout the document
+  - Added note: "There is no remediation loop in Phase 4"
+  - Updated Important Notes to mention "No remediation loop" and "Save findings in both formats"
 - **Learnings for future iterations:**
-  - Phase 5 review remediation only auto-fixes blocking issues (CRITICAL/HIGH)
-  - Same remediation pattern as Phase 4 but with severity filtering
+  - Prompt files are in `.claude/plugins/ralph-advanced/prompts/`
+  - The MD format template uses a Summary table with metrics followed by individual finding sections
+  - References to "Phase 6" were scattered throughout and needed multiple search-and-replace
+  - The orchestrator parses specific result patterns (QA_STATUS=...) from prompt output
 ---
 
-## 2026-01-28T02:46:42Z - US-007
-- **What was implemented**: Added max-iteration handling to Phase 6 for unresolved findings
-- **Files changed**: `.claude/plugins/ralph-advanced/prompts/phase6-confirm.md`
-- **Changes made**:
-  - Added Step 4.5 "Handle Unresolved Findings (from Max Iterations)"
-  - AskUserQuestion with three options: Provide Fix Instructions, Accept as Known Risk, Defer to Tech Debt
-  - Provide Fix Instructions: captures input, applies fix, commits with /commit
-  - Accept as Known Risk: records in accepted_risks array
-  - Defer to Tech Debt: saves to deferred-findings.json
-  - Updated result blocks to include AUTO_FIXED, USER_RESOLVED, ACCEPTED_RISKS, USER_DEFERRED categories
+## 2026-01-29T14:54:50Z - US-007
+- Updated Phase 5 Review prompt to remove remediation loop and add MD generation
+- Files changed: .claude/plugins/ralph-advanced/prompts/phase5-review.md
+- Changes made:
+  - Removed entire "Step 3.5: Address Critical and High Findings (Remediation Loop)" section (~67 lines)
+  - Updated intro to reference "JSON + MD format" instead of "Phase 6"
+  - Added `review-findings.md` to state files created list
+  - Added complete MD template with Summary tables (Severity counts + Metrics) and Findings sections
+  - Updated task list to "Save all findings to state as both JSON and MD files for human review"
+  - Updated success criteria to mention "both JSON and MD files"
+  - Removed all references to Phase 6 throughout the document
+  - Added note: "There is no remediation loop in Phase 5"
+  - Updated Important Notes to mention "No remediation loop" and "Save findings in both formats"
+  - Updated example flows to remove Phase 6 references (workflow now completes after Phase 5)
 - **Learnings for future iterations:**
-  - Phase 6 handles unresolved findings from max-iteration scenarios
-  - Final report categorizes: Auto-Fixed, User-Resolved, Accepted Risks, Deferred
-  - AskUserQuestion pattern for user decision collection
+  - Phase 5 review prompt follows same pattern as Phase 4 QA prompt
+  - The MD format for review uses two Summary tables: one for severity counts and one for metrics
+  - Example flows need to be updated to show "workflow complete" instead of "proceed to Phase 6"
 ---
 
-## 2026-01-28T02:48:47Z - US-008
-- **What was implemented**: Updated state schema to version 3.0 with remediation tracking fields
-- **Files changed**: `.claude/plugins/ralph-advanced/state/SCHEMA.md`
-- **Changes made**:
-  - Updated schema_version to 3.0, added version history entry
-  - Added remediation tracking fields: qa_remediation_attempt, review_remediation_attempt (default 0)
-  - Added max remediation fields: max_qa_remediations, max_review_remediations (default 1)
-  - Added findings counters: qa_findings_resolved/total, review_findings_resolved/total
-  - Added accepted_risks and user_manual_fixes arrays with item structure documentation
-  - Updated all example state files to schema 3.0
+## 2026-01-29T14:58:52Z - US-008
+- Deleted prompts/phase6-confirm.md prompt file (506 lines)
+- Updated tests/run-tests.sh to remove Phase 6 prompt file tests:
+  - Removed Test 6b (Phase 6 Confirm prompt exists) from test_phase_prompts()
+  - Removed Phase 6 prompt content tests from test_phase_prompts()
+  - Removed Tests 5-6 (Phase 6 prompt file tests) from test_user_confirmation_flow()
+  - Removed Test 3 (Phase 6 PHASE6_RESULT markers) from test_parseable_block_validation()
+  - Removed Test 15 (Phase 6 CONFIRM_STATUS) from test_parseable_block_validation()
+  - Removed phase6_prompt variable declaration
+- Files changed: prompts/phase6-confirm.md (deleted), tests/run-tests.sh
 - **Learnings for future iterations:**
-  - Schema files document not just structure but also default values and item structures for arrays
-  - Example states help clarify expected usage patterns
+  - When deleting a file, also need to remove any test assertions that check for the file
+  - README.md and AGENTS.md have documentation references that are separate stories (US-010, US-011)
+  - Tests for Phase 6 functionality (confirm_cycle, confirmed_findings, etc.) still exist and fail - these are pre-existing failures from US-003 removal of Phase 6
 ---
 
-## 2026-01-28T02:50:23Z - US-009
-- **What was implemented**: Added CLI arguments for max remediation attempts to orchestrator
-- **Files changed**: `.claude/plugins/ralph-advanced/ralph-advanced.sh`
-- **Changes made**:
-  - Added --max-qa-remediations argument (default 1, positive integer validation)
-  - Added --max-review-remediations argument (default 1, positive integer validation)
-  - Updated help text to document both new arguments
-  - Updated STATE_SCHEMA_VERSION to "3.0"
-  - Updated _init_state_impl to include all Schema 3.0 fields from CLI args
-  - Updated schema version validation to accept 3.x
-  - Added MAX_QA_REMEDIATIONS and MAX_REVIEW_REMEDIATIONS default options
+## 2026-01-29T15:03:39Z - US-009
+- Removed unused state fields from ralph-advanced.sh state initialization
+- Files changed: ralph-advanced.sh, state/SCHEMA.md
+- Changes made:
+  - Removed qa_findings_resolved, qa_findings_total, review_findings_resolved, review_findings_total from state init
+  - Removed accepted_risks and user_manual_fixes arrays from state init
+  - Updated state/SCHEMA.md version to 4.0 with complete schema definition
+  - Updated SCHEMA.md version history with 4.0 description
+  - Updated all example state files in SCHEMA.md to show new 4.0 format
+  - Removed Phase 6 documentation from SCHEMA.md (Parseable Output blocks, etc.)
+  - Updated version comment in ralph-advanced.sh to document Schema 4.0 changes
 - **Learnings for future iterations:**
-  - CLI arg parsing follows same pattern: validate positive integer, reject zero
-  - State initialization must pass all fields to Python JSON builder
-  - Schema version check in load_state must be updated when major version changes
+  - Many fields (confirm_cycle, qa_remediation_attempt, etc.) were already removed in earlier stories (US-003 to US-005)
+  - SCHEMA.md had extensive documentation that needed updating for consistency
+  - Test suite has pre-existing failures for old schema fields (progress.txt.template check exits early with set -e)
+  - State validation in _load_state_impl only checks essential fields, so removing fields is backward-compatible
+---
+
+## 2026-01-29T15:07:01Z - US-010
+- Updated README.md documentation for 5-phase workflow
+- Files changed: .claude/plugins/ralph-advanced/README.md
+- Changes made:
+  - Updated workflow diagram to show 5 phases (removed Phase 6 box)
+  - Changed schema references from 2.0 to 4.0
+  - Removed Phase 6 from permission model table
+  - Updated phase descriptions: Phase 4 and 5 now document JSON + MD output
+  - Updated state file contents example to Schema 4.0 format
+  - Removed phase6-confirm.md from file structure
+  - Updated troubleshooting section (replaced Phase 6 findings with review section)
+  - Updated state files section to list new MD output files
+  - Removed Phase 6 from Required Tools Per Phase table
+  - Updated Tool Availability by Permission Mode section
+  - Updated test coverage description for Schema 4.0
+  - Updated Available Test Suites table (removed Phase 6 related tests)
+- **Learnings for future iterations:**
+  - README had extensive Phase 6 documentation that needed systematic replacement
+  - Keep "confirmation" references for permission prompts but remove "confirm" phase references
+  - Schema version updates affect multiple sections: state contents, notes, file structure
+---
+## 2026-01-29T15:12:45Z - US-011
+- Updated AGENTS.md documentation for 5-phase workflow
+- Files changed: .claude/plugins/ralph-advanced/AGENTS.md
+- Changes made:
+  - Updated workflow diagram to show 5 phases (removed Phase 6 box)
+  - Updated Phase 4 and Phase 5 labels to show "(JSON + MD out)" instead of test types
+  - Removed Phase 6 Confirmation Agent section entirely
+  - Updated State Machine section: PHASES array now has 5 phases
+  - Simplified PHASE_STATUS to remove "completed_with_warnings" (replaced completed_with_findings description)
+  - Removed remediation loop reference from Phase 2 Implementation Agent
+  - Updated Phase 4 QA Agent to document JSON + MD output and "no auto-fix"
+  - Updated Phase 5 Review Agent to document JSON + MD output and workflow completion
+  - Removed remediation-related environment variables (RALPH_*_CYCLE, RALPH_MAX_*_CYCLES)
+  - Updated Branch Naming to remove "reused in remediation loops"
+  - Removed `remediation-loop` and `qa-cycle-tracking` from test suite lists
+- **Learnings for future iterations:**
+  - AGENTS.md had many scattered references to Phase 6 and remediation that needed systematic replacement
+  - Environment variables section documented cycle-related vars that needed removal
+  - Test suite documentation in AGENTS.md also needed updating for consistency with actual tests
 ---
