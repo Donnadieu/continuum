@@ -60,7 +60,8 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts"
 # Increment when adding new required fields or changing field semantics
 # Version 2.0: Added confirm phase, confirm_cycle, confirmed_findings, review_findings_file
 # Version 3.0: Added remediation tracking fields, accepted_risks, user_manual_fixes
-STATE_SCHEMA_VERSION="3.0"
+# Version 4.0: Removed confirm phase (simplified 5-phase workflow)
+STATE_SCHEMA_VERSION="4.0"
 
 # Cleanup orphaned temp files from previous runs (e.g., after SIGKILL)
 # Called at startup to prevent disk space accumulation
@@ -227,10 +228,9 @@ PHASE_2_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
 PHASE_3_TOOLS="Read,Write,Edit,Glob,Grep,Bash"
 PHASE_4_TOOLS="Read,Write,Edit,Glob,Grep,Bash,WebFetch"
 PHASE_5_TOOLS="Read,Write,Edit,Glob,Grep,Bash,Task"
-PHASE_6_TOOLS="Read,Write,Edit,Glob,Grep,Bash,AskUserQuestion"
 
 # Phases (ordered)
-PHASES=("prd" "implement" "simplify" "qa" "review" "confirm")
+PHASES=("prd" "implement" "simplify" "qa" "review")
 
 # Bash 3.2 compatible: function to get phase index (replaces associative array)
 get_phase_index() {
@@ -241,7 +241,6 @@ get_phase_index() {
         simplify)  echo 2 ;;
         qa)        echo 3 ;;
         review)    echo 4 ;;
-        confirm)   echo 5 ;;
         *)         echo -1 ;;
     esac
 }
@@ -593,15 +592,13 @@ Security:
   - Phase 3 (Simplify):  Read, Write, Edit, Glob, Grep, Bash
   - Phase 4 (QA):        Read, Write, Edit, Glob, Grep, Bash, WebFetch
   - Phase 5 (Review):    Read, Write, Edit, Glob, Grep, Bash, Task
-  - Phase 6 (Confirm):   Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion
 
 Phases (linear execution, no automatic remediation loops):
   1. PRD         - Convert input to prd.json via interactive questions
   2. Implement   - Run Ralph Simple loop to implement user stories
   3. Simplify    - Run code-simplifier plugin (optional)
-  4. QA          - Run QA assessment and save findings for Phase 6
-  5. Review      - Run 4-agent code review and save findings for Phase 6
-  6. Confirm     - User confirmation of findings with targeted fixes
+  4. QA          - Run QA assessment and output findings (JSON + MD)
+  5. Review      - Run 4-agent code review and output findings (JSON + MD)
 
 Resume:
   When using --resume, the orchestrator:
@@ -741,12 +738,10 @@ state = {
         "implement": "pending",
         "simplify": "pending",
         "qa": "pending",
-        "review": "pending",
-        "confirm": "pending"
+        "review": "pending"
     },
     "review_cycle": 0,
     "qa_cycle": 0,
-    "confirm_cycle": 0,
     "total_iterations": 0,
     "max_review_cycles": max_review_cycles,
     "max_qa_cycles": max_qa_cycles,
@@ -754,7 +749,6 @@ state = {
     "skip_simplify": skip_simplify,
     "skip_qa": skip_qa,
     "feature_branch": None,
-    "confirmed_findings": [],
     "qa_findings_file": None,
     "review_findings_file": None,
     "qa_remediation_attempt": 0,
@@ -813,8 +807,8 @@ try:
         sys.exit(0)
 
     # Check phase_status has all phases
-    # Schema 2.0: Added 'confirm' phase, new phase order is qa before review
-    required_phases = ['prd', 'implement', 'simplify', 'qa', 'review', 'confirm']
+    # Schema 4.0: Removed 'confirm' phase (simplified workflow)
+    required_phases = ['prd', 'implement', 'simplify', 'qa', 'review']
     if 'phase_status' in state:
         missing_phases = [p for p in required_phases if p not in state['phase_status']]
         if missing_phases:
@@ -835,12 +829,12 @@ try:
         print("WARNING:State file has no schema_version (pre-1.0 format)")
         sys.exit(0)
 
-    # Check for major version incompatibility (e.g., 4.0 vs 3.0)
+    # Check for major version incompatibility (e.g., 5.0 vs 4.0)
     try:
         current_major = int(schema_version.split('.')[0])
-        expected_major = 3  # Current expected major version (schema 3.0)
+        expected_major = 4  # Current expected major version (schema 4.0)
         if current_major > expected_major:
-            print(f"INVALID:State schema version {schema_version} is newer than supported (3.x)")
+            print(f"INVALID:State schema version {schema_version} is newer than supported (4.x)")
             sys.exit(0)
     except (ValueError, IndexError):
         print(f"WARNING:Invalid schema_version format: {schema_version}")
@@ -1345,11 +1339,11 @@ run_phase_5_review() {
         # Phase 5 outputs REVIEW_STATUS=FINDINGS when issues found (saved to state/review-findings.json)
         # Phase 5 outputs REVIEW_STATUS=CLEAN when no issues found
         if echo "$review_output" | grep -qE "REVIEW_STATUS=FINDINGS"; then
-            log_info "Review findings saved to state. Proceeding to Phase 6 (Confirmation)."
-            # Record the findings file path in state for Phase 6
+            log_info "Review findings saved to state/review-findings.json (and state/review-findings.md)."
+            # Record the findings file path in state
             update_state "review_findings_file" '"state/review-findings.json"'
             update_state "phase_status.review" '"completed_with_findings"'
-            log_success "Phase 5 (Review) completed - findings recorded for Phase 6."
+            log_success "Phase 5 (Review) completed - findings recorded."
         else
             # REVIEW_STATUS=CLEAN or no issues found
             update_state "phase_status.review" '"completed"'
@@ -1483,68 +1477,6 @@ run_phase_4_qa() {
     return 0
 }
 
-run_phase_6_confirm() {
-    log_info "=== Phase 6: User Confirmation ==="
-
-    update_state "current_phase" '"confirm"'
-    update_state "phase_status.confirm" '"running"'
-
-    # Increment confirm cycle counter
-    local confirm_cycle
-    confirm_cycle=$(get_state "confirm_cycle")
-    confirm_cycle=$((confirm_cycle + 1))
-    update_state "confirm_cycle" "$confirm_cycle"
-
-    log_info "Confirmation cycle $confirm_cycle"
-
-    local prompt_file="$PROMPTS_DIR/phase6-confirm.md"
-
-    if [[ -f "$prompt_file" ]]; then
-        local confirm_output
-        run_claude_capture 6 "$(cat "$prompt_file")"
-        confirm_output="$CLAUDE_OUTPUT"
-
-        # Check for confirmation status and parse results
-        # Phase 6 outputs CONFIRM_STATUS=COMPLETE when no findings
-        # Phase 6 outputs CONFIRM_STATUS=FIXES_APPLIED when user confirmed fixes
-        # Phase 6 outputs CONFIRM_STATUS=ALL_SKIPPED when user skipped all
-        # Phase 6 outputs CONFIRM_STATUS=ALL_DEFERRED when user deferred all
-        if echo "$confirm_output" | grep -qE "CONFIRM_STATUS=COMPLETE"; then
-            log_success "Phase 6 (Confirmation) completed - no findings to address."
-            update_state "phase_status.confirm" '"completed"'
-        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=FIXES_APPLIED"; then
-            log_success "Phase 6 (Confirmation) completed - user fixes applied."
-            # Extract and save the confirmed findings count
-            local user_fixes
-            user_fixes=$(echo "$confirm_output" | grep -oE "USER_FIXES=[0-9]+" | head -1 | cut -d= -f2 || echo "0")
-            log_info "User confirmed $user_fixes fix(es)"
-            update_state "phase_status.confirm" '"completed"'
-        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=ALL_SKIPPED"; then
-            log_info "Phase 6 (Confirmation) completed - user skipped all findings."
-            update_state "phase_status.confirm" '"completed"'
-        elif echo "$confirm_output" | grep -qE "CONFIRM_STATUS=ALL_DEFERRED"; then
-            log_info "Phase 6 (Confirmation) completed - user deferred all findings."
-            # Check if deferred file path was provided
-            local deferred_file
-            deferred_file=$(echo "$confirm_output" | grep -oE "DEFERRED_FILE=[^ ]+" | head -1 | cut -d= -f2 || echo "")
-            if [[ -n "$deferred_file" ]]; then
-                log_info "Deferred findings saved to: $deferred_file"
-            fi
-            update_state "phase_status.confirm" '"completed"'
-        else
-            # No specific status found - assume completed with warning
-            log_warn "Phase 6 status not clearly detected - assuming completed"
-            update_state "phase_status.confirm" '"completed_with_warnings"'
-        fi
-    else
-        log_warn "Phase 6 prompt not found: $prompt_file"
-        update_state "phase_status.confirm" '"skipped"'
-    fi
-
-    # Phase 6 always returns 0 - no remediation loops
-    return 0
-}
-
 #------------------------------------------------------------------------------
 # Main Orchestration Loop
 #------------------------------------------------------------------------------
@@ -1565,8 +1497,8 @@ run_orchestration() {
         log_info "Resuming from phase: $RESUME_PHASE (index: $start_phase_idx)"
     fi
 
-    # Linear phase execution: Phase 0 (PRD) through Phase 5 (Confirm)
-    # No remediation loops - findings are handled in Phase 6 via user confirmation
+    # Linear phase execution: Phase 1 (PRD) through Phase 5 (Review)
+    # No remediation loops - findings are output as JSON + MD files
 
     # Phase 0: PRD
     if [[ $start_phase_idx -le 0 ]]; then
@@ -1601,13 +1533,6 @@ run_orchestration() {
         run_phase_5_review || return 1
     else
         log_info "Skipping Phase 5 (Review) - already completed"
-    fi
-
-    # Phase 6: Confirmation
-    if [[ $start_phase_idx -le 5 ]]; then
-        run_phase_6_confirm || return 1
-    else
-        log_info "Skipping Phase 6 (Confirmation) - already completed"
     fi
 
     # Mark completion
