@@ -688,9 +688,7 @@ test_phase_prompts() {
     log_test "Testing Phase 5 Review prompt..."
     assert_file_exists "$prompts_dir/phase5-review.md" "Phase 5 Review prompt should exist"
 
-    # Test 6b: Phase 6 Confirm prompt exists
-    log_test "Testing Phase 6 Confirm prompt..."
-    assert_file_exists "$prompts_dir/phase6-confirm.md" "Phase 6 Confirm prompt should exist"
+    # Note: Phase 6 (Confirm) was removed in Schema 4.0
 
     # Test 7: Remediation PRD prompt exists
     log_test "Testing Remediation PRD prompt..."
@@ -727,11 +725,7 @@ test_phase_prompts() {
     assert_contains "$phase5_content" "code-review" "Phase 5 prompt should mention code-review"
     assert_contains "$phase5_content" "CRITICAL" "Phase 5 prompt should mention severity levels"
 
-    log_test "Testing Phase 6 (Confirm) prompt content..."
-    local phase6_content
-    phase6_content=$(cat "$prompts_dir/phase6-confirm.md")
-    assert_contains "$phase6_content" "confirm" "Phase 6 prompt should mention confirm"
-    assert_contains "$phase6_content" "AskUserQuestion" "Phase 6 prompt should mention AskUserQuestion"
+    # Note: Phase 6 (Confirm) tests removed - Phase 6 was removed in Schema 4.0
 }
 
 #------------------------------------------------------------------------------
@@ -1739,23 +1733,7 @@ test_user_confirmation_flow() {
     fi
     TESTS_RUN=$((TESTS_RUN + 1))
 
-    # Test 5: Phase 6 prompt file exists
-    log_test "Testing phase6-confirm.md prompt exists..."
-    if [[ -f "$PLUGIN_DIR/prompts/phase6-confirm.md" ]]; then
-        log_pass "phase6-confirm.md prompt exists"
-    else
-        log_fail "phase6-confirm.md prompt should exist"
-    fi
-    TESTS_RUN=$((TESTS_RUN + 1))
-
-    # Test 6: Phase 6 prompt mentions user confirmation
-    log_test "Testing phase6-confirm.md mentions confirmation..."
-    if grep -qi 'confirm\|user' "$PLUGIN_DIR/prompts/phase6-confirm.md"; then
-        log_pass "Phase 6 prompt mentions confirmation"
-    else
-        log_fail "Phase 6 prompt should mention confirmation"
-    fi
-    TESTS_RUN=$((TESTS_RUN + 1))
+    # Tests 5-6: Removed - Phase 6 prompt was deleted in Schema 4.0
 
     # Test 7: State supports completed_with_findings status
     log_test "Testing completed_with_findings status support..."
@@ -4904,10 +4882,9 @@ test_parseable_block_validation() {
 
     setup_test_env
 
-    # Schema 2.0: QA is Phase 4, Review is Phase 5
+    # Schema 4.0: QA is Phase 4, Review is Phase 5 (Phase 6 Confirm was removed)
     local phase4_prompt="$PLUGIN_DIR/prompts/phase4-qa.md"
     local phase5_prompt="$PLUGIN_DIR/prompts/phase5-review.md"
-    local phase6_prompt="$PLUGIN_DIR/prompts/phase6-confirm.md"
     local schema_file="$PLUGIN_DIR/state/SCHEMA.md"
     local script="$PLUGIN_DIR/ralph-advanced.sh"
 
@@ -4929,14 +4906,7 @@ test_parseable_block_validation() {
         log_fail "Phase 5 (Review) prompt should have PHASE5_RESULT markers"
     fi
 
-    # Test 3: Phase 6 (Confirm) has PHASE6_RESULT markers
-    log_test "Testing Phase 6 (Confirm) has PHASE6_RESULT markers..."
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'PHASE6_RESULT' "$phase6_prompt"; then
-        log_pass "Phase 6 (Confirm) prompt has PHASE6_RESULT markers"
-    else
-        log_fail "Phase 6 (Confirm) prompt should have PHASE6_RESULT markers"
-    fi
+    # Test 3: Removed - Phase 6 (Confirm) was removed in Schema 4.0
 
     # Test 4: Schema 2.0 - QA saves findings to file (no generic REMEDIATION_NEEDED)
     log_test "Testing Schema 2.0 QA saves findings to file..."
@@ -5037,14 +5007,7 @@ test_parseable_block_validation() {
         log_fail "Schema should document phase order"
     fi
 
-    # Test 15: Phase 6 (Confirm) uses CONFIRM_STATUS
-    log_test "Testing Phase 6 uses CONFIRM_STATUS..."
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if grep -q 'CONFIRM_STATUS\|confirm' "$phase6_prompt"; then
-        log_pass "Phase 6 (Confirm) prompt uses CONFIRM_STATUS"
-    else
-        log_fail "Phase 6 (Confirm) prompt should use CONFIRM_STATUS"
-    fi
+    # Test 15: Removed - Phase 6 (Confirm) was removed in Schema 4.0
 
     cleanup_test_env
 }
