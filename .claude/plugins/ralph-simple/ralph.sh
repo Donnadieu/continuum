@@ -104,6 +104,51 @@ PROGRESS_FILE="${RALPH_PROGRESS_FILE:-$SCRIPT_DIR/progress.txt}"
 ARCHIVE_DIR="$SCRIPT_DIR/archive"
 LAST_BRANCH_FILE="$SCRIPT_DIR/.last-branch"
 
+# Archive previous run to timestamped folder
+# Usage: archive_previous_run [feature_name]
+# If feature_name not provided, extracts from PRD branchName or uses "unknown"
+archive_previous_run() {
+  local feature_name="${1:-}"
+
+  # If no feature name provided, try to get from PRD
+  if [[ -z "$feature_name" ]] && [[ -f "$PRD_FILE" ]]; then
+    local branch_name
+    branch_name=$(get_json_field "$PRD_FILE" "branchName")
+    # Strip "ralph/" prefix if present
+    feature_name="${branch_name#ralph/}"
+  fi
+
+  # Default to "unknown" if still empty
+  feature_name="${feature_name:-unknown}"
+
+  # Create timestamped archive folder
+  local timestamp
+  timestamp=$(date +%Y-%m-%d-%H%M%S)
+  local archive_folder="$ARCHIVE_DIR/${timestamp}-${feature_name}"
+
+  mkdir -p "$archive_folder"
+
+  # Move state files to archive (PRD and progress)
+  local files_archived=0
+  if [[ -f "$PRD_FILE" ]]; then
+    cp "$PRD_FILE" "$archive_folder/"
+    ((files_archived++)) || true
+  fi
+  if [[ -f "$PROGRESS_FILE" ]]; then
+    cp "$PROGRESS_FILE" "$archive_folder/"
+    ((files_archived++)) || true
+  fi
+
+  if [[ $files_archived -gt 0 ]]; then
+    echo "✅ Archived previous run to: $archive_folder"
+    echo "   Files archived: $files_archived"
+  else
+    echo "⚠️  No files to archive"
+  fi
+
+  return 0
+}
+
 # Convert PRD markdown to prd.json if provided
 if [[ -n "$PRD_INPUT" ]] && [[ "$PRD_INPUT" == *.md ]]; then
   if [[ ! -f "$PRD_INPUT" ]]; then
@@ -306,17 +351,10 @@ if [[ -f "$PRD_FILE" ]] && [[ -f "$LAST_BRANCH_FILE" ]] && [[ "$CONTINUE_MODE" !
   LAST_BRANCH=$(cat "$LAST_BRANCH_FILE" 2>/dev/null || echo "")
 
   if [[ -n "$CURRENT_BRANCH" ]] && [[ -n "$LAST_BRANCH" ]] && [[ "$CURRENT_BRANCH" != "$LAST_BRANCH" ]]; then
-    # Archive the previous run
-    DATE=$(date +%Y-%m-%d)
-    # Strip "ralph/" prefix from branch name for folder
-    FOLDER_NAME=$(echo "$LAST_BRANCH" | sed 's|^ralph/||')
-    ARCHIVE_FOLDER="$ARCHIVE_DIR/$DATE-$FOLDER_NAME"
-
     echo "Archiving previous run: $LAST_BRANCH"
-    mkdir -p "$ARCHIVE_FOLDER"
-    [[ -f "$PRD_FILE" ]] && cp "$PRD_FILE" "$ARCHIVE_FOLDER/"
-    [[ -f "$PROGRESS_FILE" ]] && cp "$PROGRESS_FILE" "$ARCHIVE_FOLDER/"
-    echo "  Archived to: $ARCHIVE_FOLDER"
+    # Strip "ralph/" prefix from branch name for archive folder
+    LAST_FEATURE="${LAST_BRANCH#ralph/}"
+    archive_previous_run "$LAST_FEATURE"
 
     # Reset progress file for new run
     echo "# Ralph Progress Log" > "$PROGRESS_FILE"
