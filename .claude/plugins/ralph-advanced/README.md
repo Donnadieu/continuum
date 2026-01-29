@@ -121,7 +121,6 @@ By default, Ralph Advanced runs with **restricted permissions**. Each phase has 
 | Phase 3 (Simplify)  | Read, Write, Edit, Glob, Grep, Bash                  |
 | Phase 4 (QA)        | Read, Write, Edit, Glob, Grep, Bash, WebFetch        |
 | Phase 5 (Review)    | Read, Write, Edit, Glob, Grep, Bash, Task            |
-| Phase 6 (Confirm)   | Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion |
 
 This ensures Claude cannot perform unexpected operations outside each phase's scope.
 
@@ -160,12 +159,6 @@ The `--skip-permissions` flag bypasses ALL permission restrictions. When enabled
 │  │   PRD   │    │ Implement │    │ Simplify │    │    QA    │    │Review │ │
 │  └─────────┘    └───────────┘    └──────────┘    └──────────┘    └───────┘ │
 │                                                                       │     │
-│                                                                       ▼     │
-│                                                                 ┌─────────┐ │
-│                                                                 │ Phase 6 │ │
-│                                                                 │ Confirm │ │
-│                                                                 └─────────┘ │
-│                                                                       │     │
 │                                                   ┌───────────────────┘     │
 │                                                   │                         │
 │                                                   ▼                         │
@@ -176,8 +169,8 @@ The `--skip-permissions` flag bypasses ALL permission restrictions. When enabled
 │                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 
-Linear Flow (Schema 2.0): No automatic remediation loops.
-Findings from QA and Review are collected and presented in Phase 6 for user confirmation.
+Linear Flow (Schema 4.0): 5-phase workflow with no remediation loops.
+Findings from QA and Review are saved as JSON + MD files for human review.
 ```
 
 ### Phase 1: PRD Generation
@@ -214,7 +207,8 @@ Verifies feature works as expected.
 - Falls back to API testing, test execution, or manual verification
 - Skips gracefully when dev-browser not installed or feature is non-QA-able
 - Custom dev-browser path: Set `RALPH_DEV_BROWSER_PATH` environment variable
-- **Findings saved to state** for Phase 6 confirmation (no automatic remediation)
+- **Findings saved as JSON + MD** for human review (no remediation loop)
+- Output: `state/qa-findings.json` and `state/qa-findings.md`
 
 ### Phase 5: Code Review
 
@@ -222,18 +216,9 @@ Runs 4-agent parallel code review.
 
 - Agents: Backend API, Backend Infra, Frontend, Architecture
 - Findings categorized: CRITICAL, HIGH, MEDIUM, LOW
-- **Findings saved to state** for Phase 6 confirmation (no automatic remediation)
-
-### Phase 6: User Confirmation
-
-Presents findings from QA and Review phases for user decision.
-
-- Uses `AskUserQuestion` to present each finding
-- User can choose to: **Fix**, **Skip**, or **Defer** each finding
-- Confirmed fixes are bundled into a targeted-fix PRD
-- Single implementation pass for confirmed fixes only
-- Deferred findings saved for future attention
-- **Linear flow**: No automatic remediation loops
+- **Findings saved as JSON + MD** for human review (no remediation loop)
+- Output: `state/review-findings.json` and `state/review-findings.md`
+- Workflow completes after Phase 5 (no Phase 6)
 
 ## Configuration
 
@@ -402,11 +387,11 @@ export RALPH_STATE_DIR=/path/to/custom/state
 /ralph-advanced feature.md
 ```
 
-### State File Contents (Schema 2.0)
+### State File Contents (Schema 4.0)
 
 ```json
 {
-  "schema_version": "2.0",
+  "schema_version": "4.0",
   "input_file": "feature-idea.md",
   "current_phase": "review",
   "phase_status": {
@@ -414,13 +399,10 @@ export RALPH_STATE_DIR=/path/to/custom/state
     "implement": "completed",
     "simplify": "skipped",
     "qa": "completed_with_findings",
-    "review": "running",
-    "confirm": "pending"
+    "review": "running"
   },
   "review_cycle": 1,
   "qa_cycle": 1,
-  "confirm_cycle": 0,
-  "confirmed_findings": [],
   "qa_findings_file": "state/qa-findings.json",
   "review_findings_file": null,
   "started_at": "2024-01-15T10:30:00Z",
@@ -428,13 +410,13 @@ export RALPH_STATE_DIR=/path/to/custom/state
 }
 ```
 
-**Schema 2.0 Notes:**
+**Schema 4.0 Notes:**
 
-- `phase_status.confirm` tracks the Phase 6 User Confirmation status
-- `completed_with_findings` indicates a phase completed but has findings for Phase 6
-- `confirmed_findings` stores user decisions (fix, skip, defer) from Phase 6
+- 5-phase workflow (Phase 6 removed)
+- `completed_with_findings` indicates a phase completed with findings saved
 - `qa_findings_file` and `review_findings_file` track finding file locations
-- **Linear flow**: No automatic remediation loops. All findings go to Phase 6 for user confirmation.
+- Findings saved as both JSON and MD files for human readability
+- **Linear flow**: No remediation loops. Findings are saved for human review.
 
 Use `--resume` to continue from where you left off if the workflow is interrupted.
 
@@ -469,10 +451,9 @@ On successful completion:
 │   ├── phase1-prd.md         # PRD generation prompt
 │   ├── phase2-implement.md   # Implementation prompt
 │   ├── phase3-simplify.md    # Simplification prompt
-│   ├── phase4-qa.md          # QA assessment prompt (Schema 2.0: QA is Phase 4)
-│   ├── phase5-review.md      # Code review prompt (Schema 2.0: Review is Phase 5)
-│   ├── phase6-confirm.md     # User confirmation prompt (Schema 2.0)
-│   └── remediation-prd.md    # Finding → Story conversion (for Phase 6)
+│   ├── phase4-qa.md          # QA assessment prompt (generates JSON + MD)
+│   ├── phase5-review.md      # Code review prompt (generates JSON + MD)
+│   └── remediation-prd.md    # Finding → Story conversion (optional)
 ├── ralph-simple/
 │   ├── ralph.sh              # Implementation loop script
 │   ├── prompt.md             # Implementation instructions
@@ -517,7 +498,7 @@ Run `bash .claude/plugins/ralph-advanced/tests/run-tests.sh` without arguments t
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Core**           | `plugin-structure`, `state-management`, `cli-flags`, `phase-prompts`, `resume`, `prerequisites`, `skip-flags`, `core-functions`                                                 |
 | **Security**       | `heredoc-injection-safety`, `ralph-simple-injection`, `ralph-simple-strict-shell`, `rm-rf-safety`, `temp-filename-security`, `error-message-escaping`, `branch-name-validation` |
-| **Linear Flow**    | `remediation-loop`, `total-iteration-cap`, `qa-cycle-tracking`, `qa-output-parsing`, `cycle-env-vars`, `prd-backup-restoration`, `user-confirmation-flow`                       |
+| **Linear Flow**    | `total-iteration-cap`, `qa-cycle-tracking`, `qa-output-parsing`, `cycle-env-vars`                                                                                               |
 | **Infrastructure** | `file-locking`, `orphaned-temp-cleanup`, `isolation`, `exit-code-capture`, `phase2-prompt-fallback`, `test-timeouts`                                                            |
 | **Parsing**        | `parseable-block-validation`, `grep-pattern-false-positives`, `scoped-env-vars`                                                                                                 |
 | **Documentation**  | `state-file-location-docs`, `env-var-fallback-docs`                                                                                                                             |
@@ -534,7 +515,7 @@ The test suite verifies:
 - **Resume functionality**: Resume from completed, running, failed, completed_with_findings states
 - **Prerequisites**: git, python3 availability and state directory access
 - **Skip flags**: `--skip-simplify` and `--skip-qa` behavior
-- **Linear flow**: Phase execution, findings collection, user confirmation flow (Schema 2.0)
+- **Linear flow**: 5-phase execution, findings collection as JSON + MD (Schema 4.0)
 - **Security**: Injection prevention, safe temp files, branch validation, rm -rf safety
 
 ## Completion Signaling: The Promise Tag
@@ -592,8 +573,6 @@ Each phase of Ralph Advanced requires specific Claude Code tools. If a required 
 | **Phase 4: QA**        | `WebFetch`                                      | Network requests for API testing (when needed)            |
 | **Phase 5: Review**    | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for code review                           |
 | **Phase 5: Review**    | `Task`                                          | Spawns 4 parallel review agents                           |
-| **Phase 6: Confirm**   | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` | File operations for confirmation phase                    |
-| **Phase 6: Confirm**   | `AskUserQuestion`                               | **Critical**: Presents findings for user decisions        |
 
 ### Optional Tools
 
@@ -619,7 +598,6 @@ When using default (restricted) permissions, each phase has access only to its s
 # Phase 3 tools: Read, Write, Edit, Glob, Grep, Bash
 # Phase 4 tools: Read, Write, Edit, Glob, Grep, Bash, WebFetch (QA)
 # Phase 5 tools: Read, Write, Edit, Glob, Grep, Bash, Task (Review)
-# Phase 6 tools: Read, Write, Edit, Glob, Grep, Bash, AskUserQuestion (Confirm)
 ```
 
 When using `--skip-permissions`, all tools are available in all phases:
@@ -699,13 +677,14 @@ Use `--resume` to continue from the last saved state:
 /ralph-advanced --resume
 ```
 
-### Too many findings in Phase 6
+### Reviewing Findings
 
-If Phase 6 presents many findings, you can:
+After Phase 4 (QA) and Phase 5 (Review), findings are saved as both JSON and MD files:
 
-1. **Fix important ones**: Select "Fix" for critical issues
-2. **Skip minor ones**: Select "Skip" for low-priority items
-3. **Defer for later**: Select "Defer" to save for future attention
+- `state/qa-findings.json` and `state/qa-findings.md`
+- `state/review-findings.json` and `state/review-findings.md`
+
+The MD files provide human-readable summaries for easy review. Address findings manually as needed.
 
 ```bash
 # Skip QA to reduce findings
@@ -728,42 +707,20 @@ rm -rf ${TMPDIR:-/tmp}/ralph-advanced.* 2>/dev/null
 
 **Note:** Automatic cleanup only removes files older than 24 hours to avoid interfering with other running instances.
 
-### PRD Backup and Restoration
+### State Files and Output
 
-When Phase 6 (User Confirmation) generates a targeted-fix PRD, Ralph Advanced backs up your original feature PRD.
+After workflow completion, the following state files are created:
 
-#### How Backup Works (Schema 2.0)
+#### State File Locations
 
-1. **Phase 6**: User confirms fixes from QA and Review findings
-2. **Backup created**: Original PRD backed up to `state/original-prd.json`
-3. **Targeted fixes**: Confirmed fixes bundled into `state/targeted-fix-prd.json`
-4. **Single pass**: Implementation runs once for confirmed fixes only
-
-#### Backup Location
-
-| File                          | Purpose                                                |
-| ----------------------------- | ------------------------------------------------------ |
-| `state/original-prd.json`     | Backup of original feature PRD (created before fixes)  |
-| `state/prd.json`              | Active PRD (original or targeted-fix)                  |
-| `state/targeted-fix-prd.json` | Generated fix stories from Phase 6 (confirmed only)    |
-| `state/qa-findings.json`      | Findings collected from Phase 4 QA                     |
-| `state/review-findings.json`  | Findings collected from Phase 5 Review                 |
-| `state/deferred-findings.json`| Findings user chose to defer for later                 |
-
-#### Restoring the Original PRD
-
-To restart from the original feature PRD:
-
-```bash
-# Check if backup exists
-ls -la state/original-prd.json
-
-# Restore the original PRD
-cp state/original-prd.json state/prd.json
-
-# Reset state to re-run from Phase 2
-# (Edit state/orchestration.json to set current_phase to "implement")
-```
+| File                          | Purpose                                        |
+| ----------------------------- | ---------------------------------------------- |
+| `state/orchestration.json`    | Workflow state and phase tracking              |
+| `state/prd.json`              | Generated PRD from Phase 1                     |
+| `state/qa-findings.json`      | Findings from Phase 4 QA (JSON format)         |
+| `state/qa-findings.md`        | Findings from Phase 4 QA (human-readable MD)   |
+| `state/review-findings.json`  | Findings from Phase 5 Review (JSON format)     |
+| `state/review-findings.md`    | Findings from Phase 5 Review (human-readable MD)|
 
 #### Full Workflow Reset
 
@@ -773,22 +730,14 @@ To completely restart the workflow:
 # Remove all state files
 rm -f state/orchestration.json
 rm -f state/prd.json
-rm -f state/original-prd.json
-rm -f state/targeted-fix-prd.json
 rm -f state/qa-findings.json
+rm -f state/qa-findings.md
 rm -f state/review-findings.json
-rm -f state/deferred-findings.json
+rm -f state/review-findings.md
 
 # Start fresh
 /ralph-advanced feature-idea.md
 ```
-
-#### When Backup Doesn't Exist
-
-If `state/original-prd.json` doesn't exist, it means:
-
-- Phase 6 hasn't run yet or had no confirmed fixes
-- The current `state/prd.json` is still the original feature PRD
 
 ## License
 
