@@ -345,6 +345,89 @@ validate_branch_name() {
   return 0
 }
 
+# Check for in-progress run detection (only in non-continue mode)
+# An in-progress run is detected when:
+# 1. PRD file exists with stories that have passes: false
+# 2. Progress file exists with content beyond header
+# 3. We're not in continue mode
+check_in_progress_run() {
+  # Skip if in continue mode
+  if [[ "$CONTINUE_MODE" == "true" ]]; then
+    return 1
+  fi
+
+  # Check if PRD exists
+  if [[ ! -f "$PRD_FILE" ]]; then
+    return 1
+  fi
+
+  # Check if progress file exists and has entries beyond header
+  if [[ ! -f "$PROGRESS_FILE" ]]; then
+    return 1
+  fi
+
+  # Check for actual progress entries (lines starting with "## ")
+  if ! grep -q "^## " "$PROGRESS_FILE" 2>/dev/null; then
+    return 1
+  fi
+
+  # Check if there are incomplete stories
+  local failing_count
+  failing_count=$(count_failing_stories "$PRD_FILE")
+  if [[ "$failing_count" == "-1" ]] || [[ "$failing_count" == "0" ]]; then
+    # Can't read PRD or all stories complete - not in-progress
+    return 1
+  fi
+
+  # We have an in-progress run
+  return 0
+}
+
+# Prompt user about in-progress run
+prompt_in_progress_run() {
+  local branch_name
+  local start_time
+  local failing_count
+
+  branch_name=$(get_json_field "$PRD_FILE" "branchName")
+  # Extract start time from progress file (second line after header)
+  start_time=$(sed -n '2p' "$PROGRESS_FILE" 2>/dev/null | sed 's/Started: //')
+  failing_count=$(count_failing_stories "$PRD_FILE")
+
+  echo ""
+  echo "⚠️  In-progress run detected!"
+  echo "   Branch: $branch_name"
+  echo "   Started: $start_time"
+  echo "   Remaining stories: $failing_count"
+  echo ""
+  read -r -p "Start new run and archive previous? [y/N] " response
+  case "$response" in
+    [yY][eE][sS]|[yY])
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# Handle in-progress run detection
+if check_in_progress_run; then
+  if prompt_in_progress_run; then
+    echo "Archiving previous run..."
+    archive_previous_run
+    # Reset progress file for new run
+    echo "# Ralph Progress Log" > "$PROGRESS_FILE"
+    echo "Started: $(date)" >> "$PROGRESS_FILE"
+    echo "---" >> "$PROGRESS_FILE"
+  else
+    echo ""
+    echo "Run aborted. To continue the existing run, use:"
+    echo "  $0 --continue"
+    exit 0
+  fi
+fi
+
 # Archive previous run if branch changed (only in non-continue mode)
 if [[ -f "$PRD_FILE" ]] && [[ -f "$LAST_BRANCH_FILE" ]] && [[ "$CONTINUE_MODE" != "true" ]]; then
   CURRENT_BRANCH=$(get_json_field "$PRD_FILE" "branchName")
