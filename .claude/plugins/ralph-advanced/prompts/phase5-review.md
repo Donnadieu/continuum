@@ -1,6 +1,6 @@
 # Phase 5: Code Review
 
-You are executing Phase 5 of the Ralph Advanced workflow. Your job is to run comprehensive code review and save findings for Phase 6 to process.
+You are executing Phase 5 of the Ralph Advanced workflow. Your job is to run comprehensive code review and save findings (JSON + MD format) for human review.
 
 ---
 
@@ -12,7 +12,8 @@ All state files should be written to the Ralph state directory:
 - Use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern in scripts
 
 **State files created by this phase:**
-- `${RALPH_STATE_DIR}/review-findings.json` - Review findings for Phase 6
+- `${RALPH_STATE_DIR}/review-findings.json` - Review findings in JSON format (machine-readable)
+- `${RALPH_STATE_DIR}/review-findings.md` - Review findings in Markdown format (human-readable)
 
 ---
 
@@ -20,7 +21,7 @@ All state files should be written to the Ralph state directory:
 
 1. Run the `/code-review` command to analyze all changes
 2. Parse the review findings by severity
-3. Save all findings to state for Phase 6 to present to user
+3. Save all findings to state as both JSON and MD files for human review
 4. Output machine-parseable result for orchestrator
 
 ---
@@ -68,7 +69,7 @@ Extract these values:
 
 ### Step 3: Save Findings to State
 
-Regardless of severity, save all findings to state for Phase 6 to present to the user:
+Save all findings in both JSON and Markdown formats for human review:
 
 1. Read the review file at `REVIEW_FILE` path
 2. Extract all findings by severity (CRITICAL, HIGH, MEDIUM, LOW)
@@ -101,73 +102,41 @@ Regardless of severity, save all findings to state for Phase 6 to present to the
 }
 ```
 
-Phase 6 will present these findings to the user and ask which ones to fix.
+4. Save to `${RALPH_STATE_DIR}/review-findings.md` (human-readable):
 
-### Step 3.5: Address Critical and High Findings (Remediation Loop)
+```markdown
+# Code Review Findings
 
-Before proceeding to Step 4, attempt to automatically fix CRITICAL and HIGH findings within the remediation limit. MEDIUM and LOW findings are NOT fixed automatically - they are passed to Phase 6.
+## Summary
 
-**Read remediation state:**
+| Severity | Count |
+|----------|-------|
+| Critical | {n} |
+| High | {n} |
+| Medium | {n} |
+| Low | {n} |
 
-```bash
-# Read current remediation attempt from orchestration state
-STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
-ORCHESTRATION_FILE="$STATE_DIR/orchestration.json"
+| Metric | Value |
+|--------|-------|
+| Blocking Issues | {true\|false} |
+| Review File | {path} |
+| Timestamp | {ISO timestamp} |
 
-# Get current attempt (default 0)
-review_remediation_attempt=$(jq -r '.review_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+## Findings
 
-# Get max remediations (default 1)
-MAX_REVIEW_REMEDIATIONS="${MAX_REVIEW_REMEDIATIONS:-1}"
-if [[ -f "$ORCHESTRATION_FILE" ]]; then
-  max_from_state=$(jq -r '.max_review_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
-  MAX_REVIEW_REMEDIATIONS="${max_from_state}"
-fi
+### REV-001: {title}
 
-echo "Review Remediation: attempt $review_remediation_attempt of $MAX_REVIEW_REMEDIATIONS"
+- **Severity:** {CRITICAL|HIGH|MEDIUM|LOW}
+- **Category:** {security|bug|quality|style}
+- **File:** {affected file}
+- **Line:** {line number if applicable}
+- **Description:** {detailed description}
+- **Suggestion:** {recommended fix}
+
+{Repeat for each finding...}
 ```
 
-**Remediation loop:**
-
-If there are CRITICAL or HIGH findings and `review_remediation_attempt < MAX_REVIEW_REMEDIATIONS`:
-
-1. **Increment attempt counter:**
-   ```bash
-   review_remediation_attempt=$((review_remediation_attempt + 1))
-   jq ".review_remediation_attempt = $review_remediation_attempt" "$ORCHESTRATION_FILE" > tmp.json && mv tmp.json "$ORCHESTRATION_FILE"
-   ```
-
-2. **For each CRITICAL or HIGH finding:**
-   - Analyze the finding and identify the fix
-   - Apply the fix to the codebase
-   - Verify the fix resolves the issue
-   - Commit the fix:
-     ```bash
-     export COMMIT_AUTO_MODE=true
-     /commit
-     ```
-   - Commit message pattern: `fix(review): Address REV-XXX {severity} - {description}`
-
-3. **Update findings status:**
-   - If fix verified: remove from CRITICAL/HIGH list
-   - If fix failed: keep in list
-
-4. **Loop continuation:**
-   - If no CRITICAL/HIGH findings remain: proceed to Step 4
-   - If CRITICAL/HIGH findings remain AND `review_remediation_attempt < MAX_REVIEW_REMEDIATIONS`: repeat loop
-   - If CRITICAL/HIGH findings remain AND `review_remediation_attempt >= MAX_REVIEW_REMEDIATIONS`: proceed to Step 4 with remaining findings passed to Phase 6
-
-**Important:** MEDIUM and LOW findings are NOT fixed in this phase. They are passed to Phase 6 for user decision.
-
-**Example remediation commit:**
-
-```bash
-# After fixing REV-003 (CRITICAL security issue)
-git add src/api/auth.ts
-export COMMIT_AUTO_MODE=true
-/commit
-# Message: fix(review): Address REV-003 CRITICAL - Fix SQL injection in user query
-```
+These findings are saved for human review without automatic remediation.
 
 ### Step 4: Output Result Block
 
@@ -234,8 +203,10 @@ When parsing findings, understand severity levels:
 Phase 5 is complete when:
 
 - [ ] Code review has been run
-- [ ] All findings (if any) have been saved to ${RALPH_STATE_DIR}/review-findings.json
+- [ ] All findings (if any) have been saved to both JSON and MD files
 - [ ] Result block has been output for orchestrator
+
+**Note:** There is no remediation loop in Phase 5. Findings are recorded and saved for human review.
 
 ---
 
@@ -244,8 +215,8 @@ Phase 5 is complete when:
 - **Always run /code-review first** - Don't skip or simulate the review
 - **Parse the summary block programmatically** - Don't rely on text matching
 - **Preserve review files** - They provide audit trail
-- **Save all findings to state** - Phase 6 will present them to user
-- **Auto-fix CRITICAL/HIGH only** - MEDIUM and LOW findings passed to Phase 6 for user decision
+- **Save findings in both formats** - JSON for machine processing, MD for human review
+- **No remediation loop** - Findings are recorded, not auto-fixed
 
 ---
 
@@ -258,7 +229,7 @@ Phase 5 is complete when:
 2. Output shows no issues found
 3. Log: "Code review passed - no issues found"
 4. Output REVIEW_STATUS=CLEAN block
-5. Proceed to Phase 6 (Confirmation)
+5. Workflow complete
 ```
 
 ### Scenario 2: Issues Found
@@ -267,9 +238,9 @@ Phase 5 is complete when:
 1. Run /code-review
 2. Output shows CRITICAL_COUNT=1, HIGH_COUNT=2
 3. Read full review from REVIEW_FILE
-4. Extract all findings to structured JSON
+4. Extract all findings to structured JSON and MD
 5. Save to ${RALPH_STATE_DIR}/review-findings.json
-6. Output REVIEW_STATUS=FINDINGS block
-7. Proceed to Phase 6 (Confirmation)
-8. Phase 6 will present findings to user for confirmation
+6. Save to ${RALPH_STATE_DIR}/review-findings.md
+7. Output REVIEW_STATUS=FINDINGS block
+8. Workflow complete - findings available for human review
 ```
