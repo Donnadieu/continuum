@@ -29,17 +29,12 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
                              │
                     ┌────────▼────────┐
                     │  Phase 4: QA    │ (optional)
-                    │(browser/API test)│
+                    │ (JSON + MD out) │
                     └────────┬────────┘
                              │
                     ┌────────▼────────┐
                     │  Phase 5: Review│
-                    │(4-agent parallel)│
-                    └────────┬────────┘
-                             │
-                    ┌────────▼────────┐
-                    │ Phase 6: Confirm│
-                    │(user decisions) │
+                    │ (JSON + MD out) │
                     └────────┬────────┘
                              │
                     ┌────────▼────────┐
@@ -63,7 +58,6 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Works through stories by priority
   - Commits after each completed story
   - Updates AGENTS.md with discovered patterns (compound-engineering)
-  - Re-enters existing branch on remediation loops (no new branch creation)
 
 ### Phase 3: Simplification Agent (Optional)
 - **Plugin**: code-simplifier
@@ -76,11 +70,12 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
 ### Phase 4: QA Agent (Optional)
 - **Skill**: `/dev-browser` (for UI features)
 - **Purpose**: Verify feature works as expected
+- **Output**: `state/qa-findings.json` + `state/qa-findings.md`
 - **Key Behaviors**:
   - Assesses feature type (UI, API, Backend, Infrastructure, Documentation)
   - Runs appropriate verification (browser, curl, pytest, manual)
   - Skips gracefully if feature is not QA-able
-  - Saves findings to `state/qa-findings.json` for Phase 6
+  - Saves findings as both JSON and human-readable MD (no auto-fix)
 
 ### Phase 5: Code Review Agent
 - **Command**: `/code-review`
@@ -90,33 +85,18 @@ Ralph Advanced is a workflow orchestrator that chains multiple tools into an aut
   - Backend Infrastructure Specialist
   - Frontend Specialist
   - Architecture Specialist
-- **Output**: `tmp/code-reviews/${safe_branch_name}-review.md`
+- **Output**:
+  - `tmp/code-reviews/${safe_branch_name}-review.md` - Review report
+  - `state/review-findings.json` + `state/review-findings.md` - Structured findings
   - Branch name sanitized: slashes (`/`) replaced with dashes (`-`)
   - Example: `ralph/my-feature` → `ralph-my-feature-review.md`
   - Auto-increments with `-{N}` suffix if file exists
-- **Key Behavior**: Saves findings to `state/review-findings.json` for Phase 6
-
-### Phase 6: Confirmation Agent
-- **Prompt**: `prompts/phase6-confirm.md`
-- **Purpose**: Present QA and Review findings to user for decision-making
-- **Key Behaviors**:
-  - Reads findings from `${RALPH_STATE_DIR}/qa-findings.json` and `${RALPH_STATE_DIR}/review-findings.json`
-  - Uses AskUserQuestion tool to present each finding with options: Fix Now, Skip, Defer
-  - Groups findings by severity for efficient batch decisions when many findings exist
-  - Generates `targeted-fix-prd.json` for user-confirmed fixes only
-  - Runs single implementation pass (no remediation loops) for confirmed fixes
-  - Saves deferred findings to `${RALPH_STATE_DIR}/deferred-findings.json` for future reference
-  - Workflow always completes after Phase 6 regardless of outcome
-- **User Decision Options**:
-  - **Fix Now**: Include in targeted fix PRD for immediate remediation
-  - **Skip**: Acknowledge but don't fix (acceptable as-is)
-  - **Defer**: Track for later, don't fix in this workflow
-- **Output**: `state/targeted-fix-prd.json` (if fixes confirmed), `state/deferred-findings.json` (if any deferred)
+- **Key Behavior**: Saves findings as both JSON and human-readable MD (no auto-fix, workflow completes after Phase 5)
 
 ## State Machine
 
 ```
-PHASES = ["prd", "implement", "simplify", "qa", "review", "confirm"]
+PHASES = ["prd", "implement", "simplify", "qa", "review"]
 
 PHASE_STATUS:
   - pending    → not started
@@ -124,8 +104,7 @@ PHASE_STATUS:
   - completed  → finished successfully
   - failed     → error occurred
   - skipped    → intentionally bypassed
-  - completed_with_findings → findings passed to Phase 6 for user decision
-  - completed_with_warnings → max cycles reached
+  - completed_with_findings → findings output as JSON + MD for human review
 ```
 
 ## Key Files
@@ -174,12 +153,8 @@ STATUS=PASSED|FAILED|SKIPPED
 - `RALPH_STATE_DIR` - Custom state directory (default: `$PLUGIN_DIR/state`). Contains orchestration.json and PRD files.
 - `RALPH_SIMPLE_PATH` - Path to ralph-simple script (default: `$PLUGIN_DIR/ralph-simple/ralph.sh`). Override for non-standard installations.
 - `RALPH_PRD_FILE` - Path to prd.json for Phase 2
-- `RALPH_CONTINUE_MODE` - Set to "true" for remediation re-entry
+- `RALPH_CONTINUE_MODE` - Set to "true" for continuation
 - `RALPH_PROGRESS_FILE` - Path to progress.txt
-- `RALPH_REVIEW_CYCLE` - Current review cycle count (read-only, set by orchestrator)
-- `RALPH_MAX_REVIEW_CYCLES` - Maximum review cycles allowed (read-only, set by orchestrator)
-- `RALPH_QA_CYCLE` - Current QA cycle count (read-only, set by orchestrator)
-- `RALPH_MAX_QA_CYCLES` - Maximum QA cycles allowed (read-only, set by orchestrator)
 - `RALPH_TEST_TIMEOUT` - Test timeout in seconds (default: 60)
 - `RALPH_LOCK_TIMEOUT` - Timeout in seconds for acquiring state file lock (default: 5). Increase for slow/NFS filesystems.
 - `RALPH_ORPHAN_MAX_AGE_SECONDS` - Maximum age in seconds before orphaned lock files are cleaned up (default: 86400 = 24 hours).
@@ -196,7 +171,7 @@ The orchestrator uses secure temporary files to prevent symlink attacks:
 
 ### Branch Naming
 - Feature branches: `ralph/{feature-slug}`
-- Created in Phase 1, reused in remediation loops
+- Created in Phase 1
 
 ### Branch Name Sanitization
 When used in file paths, branch names are sanitized:
@@ -227,7 +202,6 @@ Format: `feat: [Story ID] - [Story Title]`
 ./tests/run-tests.sh resume
 ./tests/run-tests.sh prerequisites
 ./tests/run-tests.sh skip-flags
-./tests/run-tests.sh remediation-loop
 ./tests/run-tests.sh plugin-structure
 ```
 
@@ -242,10 +216,8 @@ Format: `feat: [Story ID] - [Story Title]`
 | `resume` | Tests resume from completed, running, failed, completed_with_findings states |
 | `prerequisites` | Tests git, python3 availability and state directory access |
 | `skip-flags` | Tests --skip-simplify and --skip-qa behavior |
-| `remediation-loop` | Tests review cycle increment, max cycles, and remediation flow |
 | `file-locking` | Tests flock-based state file locking for concurrent access prevention |
-| `total-iteration-cap` | Tests MAX_TOTAL_ITERATIONS cap across all remediation cycles |
-| `qa-cycle-tracking` | Tests qa_cycle increment and max_qa_cycles handling |
+| `total-iteration-cap` | Tests MAX_TOTAL_ITERATIONS cap across all cycles |
 | `qa-output-parsing` | Tests orchestrator grep patterns match Phase 5 output format |
 | `exit-code-capture` | Tests proper exit code capture patterns in run_phase() |
 | `temp-filename-security` | Tests secure temp file creation with unpredictable names |
