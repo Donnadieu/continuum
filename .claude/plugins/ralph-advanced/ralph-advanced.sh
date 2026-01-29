@@ -9,7 +9,6 @@
 #
 # Options:
 #   --max-iterations N       Maximum iterations per phase (default: 50)
-#   --max-qa-remediations N  Maximum QA remediation attempts (default: 1)
 #   --max-review-remediations N  Maximum review remediation attempts (default: 1)
 #   --skip-simplify          Skip Phase 3 (Code Simplifier)
 #   --skip-qa                Skip Phase 4 (QA Assessment)
@@ -212,7 +211,6 @@ MAX_ITERATIONS=50
 MAX_REVIEW_CYCLES=5
 MAX_QA_CYCLES=3
 MAX_TOTAL_ITERATIONS=20
-MAX_QA_REMEDIATIONS=1
 MAX_REVIEW_REMEDIATIONS=1
 SKIP_SIMPLIFY=false
 SKIP_QA=false
@@ -569,7 +567,6 @@ Usage: $(basename "$0") [OPTIONS] <input-file>
 
 Options:
   --max-iterations N       Maximum iterations per phase (default: 50)
-  --max-qa-remediations N  Maximum QA remediation attempts in Phase 4 (default: 1)
   --max-review-remediations N  Maximum review remediation attempts in Phase 5 (default: 1)
   --skip-simplify          Skip Phase 3 (Code Simplifier)
   --skip-qa                Skip Phase 4 (QA Assessment)
@@ -713,7 +710,7 @@ _init_state_impl() {
 
     # Use Python for safe JSON construction to prevent injection
     # H-8 FIX: Add schema_version for forward compatibility
-    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" "$MAX_QA_REMEDIATIONS" "$MAX_REVIEW_REMEDIATIONS" << 'PYEOF'
+    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" "$MAX_REVIEW_REMEDIATIONS" << 'PYEOF'
 import json
 import sys
 
@@ -726,8 +723,7 @@ max_total_iterations = int(sys.argv[6])
 skip_simplify = sys.argv[7].lower() == "true"
 skip_qa = sys.argv[8].lower() == "true"
 schema_version = sys.argv[9]
-max_qa_remediations = int(sys.argv[10])
-max_review_remediations = int(sys.argv[11])
+max_review_remediations = int(sys.argv[10])
 
 state = {
     "schema_version": schema_version,
@@ -751,9 +747,7 @@ state = {
     "feature_branch": None,
     "qa_findings_file": None,
     "review_findings_file": None,
-    "qa_remediation_attempt": 0,
     "review_remediation_attempt": 0,
-    "max_qa_remediations": max_qa_remediations,
     "max_review_remediations": max_review_remediations,
     "qa_findings_resolved": 0,
     "qa_findings_total": 0,
@@ -1359,54 +1353,6 @@ run_phase_5_review() {
     return 0
 }
 
-run_qa_fix() {
-    # Fix failing tests based on qa-findings.json
-    log_info "=== QA Fix: Fixing failing tests ==="
-
-    local findings_file="$STATE_DIR/qa-findings.json"
-    if [[ ! -f "$findings_file" ]]; then
-        log_error "No qa-findings.json found"
-        return 1
-    fi
-
-    # Build fix prompt with findings
-    local fix_prompt="# QA Fix: Repair Failing Tests
-
-You are fixing test failures identified in Phase 4 QA. Your job is to fix the failing tests so they pass.
-
-## Findings
-
-$(cat "$findings_file")
-
-## Instructions
-
-1. Read the failing test files identified in the findings
-2. Understand why each test is failing (root cause analysis in findings)
-3. Fix the tests to match the current implementation
-4. Run tests to verify fixes work
-5. **MUST COMMIT**: Use \`/commit\` to commit the fixes (message: 'fix: Repair failing tests from QA cycle')
-
-## Important
-
-- Fix the TESTS, not the implementation (unless implementation is clearly wrong)
-- Tests may need updated mocks, assertions, or test data
-- Run the full test suite after fixes to ensure no regressions
-- Do NOT skip or delete tests - fix them properly
-- **YOU MUST RUN /commit BEFORE outputting the result block**
-
-When done (AFTER committing), output:
-\`\`\`
----QA_FIX_RESULT_START---
-FIX_STATUS=COMPLETED
-TESTS_FIXED={count}
----QA_FIX_RESULT_END---
-\`\`\`
-"
-
-    run_claude 4 "$fix_prompt"
-    return 0
-}
-
 run_phase_4_qa() {
     log_info "=== Phase 4: QA Assessment ==="
 
@@ -1419,14 +1365,6 @@ run_phase_4_qa() {
     update_state "current_phase" '"qa"'
     update_state "phase_status.qa" '"running"'
 
-    # Increment QA cycle counter
-    local qa_cycle
-    qa_cycle=$(get_state "qa_cycle")
-    qa_cycle=$((qa_cycle + 1))
-    update_state "qa_cycle" "$qa_cycle"
-
-    log_info "QA cycle $qa_cycle of $MAX_QA_CYCLES"
-
     local prompt_file="$PROMPTS_DIR/phase4-qa.md"
 
     if [[ -f "$prompt_file" ]]; then
@@ -1435,31 +1373,16 @@ run_phase_4_qa() {
         qa_output="$CLAUDE_OUTPUT"
 
         # Check for QA findings and save to state
-        # Phase 4 outputs QA_STATUS=FINDINGS when issues found (saved to state/qa-findings.json)
+        # Phase 4 outputs QA_STATUS=FINDINGS when issues found (saved to state/qa-findings.json + qa-findings.md)
         # Phase 4 outputs QA_STATUS=COMPLETE when all checks pass
         # Phase 4 outputs QA_STATUS=SKIPPED when feature is not QAable
+        # No remediation loop - findings are output as JSON + MD for human review
         if echo "$qa_output" | grep -qE "QA_STATUS=FINDINGS"; then
+            log_info "QA findings saved to state/qa-findings.json (and state/qa-findings.md)."
             # Record the findings file path in state
             update_state "qa_findings_file" '"state/qa-findings.json"'
-
-            # Check if we should loop back to fix
-            if [[ $qa_cycle -lt $MAX_QA_CYCLES ]]; then
-                log_warn "QA found test failures (cycle $qa_cycle of $MAX_QA_CYCLES). Attempting to fix..."
-
-                # Run fix phase
-                if ! run_qa_fix; then
-                    log_warn "QA fix phase failed, re-running QA anyway..."
-                fi
-
-                # Recursively run QA again to verify fixes
-                log_info "Re-running QA to verify fixes..."
-                run_phase_4_qa
-                return $?
-            else
-                log_warn "Max QA cycles ($MAX_QA_CYCLES) reached. Proceeding with findings."
-                update_state "phase_status.qa" '"completed_with_findings"'
-                log_success "Phase 4 (QA) completed - max cycles reached, findings recorded for Phase 6."
-            fi
+            update_state "phase_status.qa" '"completed_with_findings"'
+            log_success "Phase 4 (QA) completed - findings recorded."
         elif echo "$qa_output" | grep -qE "QA_STATUS=SKIPPED"; then
             log_info "Feature not QAable - proceeding to Phase 5 (Review)."
             update_state "phase_status.qa" '"skipped"'
@@ -1591,16 +1514,6 @@ parse_args() {
                     exit 1
                 fi
                 MAX_TOTAL_ITERATIONS="$2"
-                shift 2
-                ;;
-            --max-qa-remediations)
-                # Check if argument is provided before validating
-                # Must be positive (>0)
-                if [[ -z "${2:-}" ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
-                    log_error "--max-qa-remediations requires a positive integer (>0)"
-                    exit 1
-                fi
-                MAX_QA_REMEDIATIONS="$2"
                 shift 2
                 ;;
             --max-review-remediations)
