@@ -1,6 +1,6 @@
 # Phase 4: QA Assessment
 
-You are executing Phase 4 of the Ralph Advanced workflow. Your job is to assess QA-ability of the feature, run verification, and save findings for Phase 6 to process.
+You are executing Phase 4 of the Ralph Advanced workflow. Your job is to assess QA-ability of the feature, run verification, and save findings (JSON + MD format) for human review.
 
 ---
 
@@ -12,7 +12,8 @@ All state files should be written to the Ralph state directory:
 - Use `${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}` pattern in scripts
 
 **State files created by this phase:**
-- `${RALPH_STATE_DIR}/qa-findings.json` - QA findings for Phase 6
+- `${RALPH_STATE_DIR}/qa-findings.json` - QA findings in JSON format (machine-readable)
+- `${RALPH_STATE_DIR}/qa-findings.md` - QA findings in Markdown format (human-readable)
 
 ---
 
@@ -80,7 +81,7 @@ fi
 1. Read the PRD and understand what was implemented
 2. Assess QA-ability: Is this feature verifiable?
 3. If QAable: Run verification (browser for UI, other methods for non-UI)
-4. Save findings to state for Phase 6 to process
+4. Save findings to state as both JSON and MD files
 5. Output machine-parseable result for orchestrator
 
 ---
@@ -285,14 +286,14 @@ Proceed to Step 5 with QA_STATUS=SKIPPED.
 
 ### Step 4: Evaluate Results and Save to State
 
-After verification, assess the results and save findings to state for Phase 6:
+After verification, assess the results and save findings in both JSON and Markdown formats:
 
 **Document all findings:**
 - Record each acceptance criterion result (PASS/FAIL)
 - Note any unexpected behavior observed
 - Capture evidence (screenshots, API responses, logs)
 
-**Save findings to state file:**
+**Save findings to JSON state file:**
 
 ```bash
 # Save QA findings to the Ralph state directory
@@ -325,71 +326,38 @@ cat > "$STATE_DIR/qa-findings.json" << 'EOF'
 EOF
 ```
 
-Phase 6 will present these findings to the user for confirmation before any fixes are applied.
-
-### Step 4.5: Fix All Findings (Remediation Loop)
-
-Before proceeding to Step 5, attempt to automatically fix all FAIL findings within the remediation limit.
-
-**Read remediation state:**
+**Save findings to Markdown file (human-readable):**
 
 ```bash
-# Read current remediation attempt from orchestration state
-STATE_DIR="${RALPH_STATE_DIR:-".claude/plugins/ralph-advanced/state"}"
-ORCHESTRATION_FILE="$STATE_DIR/orchestration.json"
+cat > "$STATE_DIR/qa-findings.md" << 'EOF'
+# QA Findings
 
-# Get current attempt (default 0)
-qa_remediation_attempt=$(jq -r '.qa_remediation_attempt // 0' "$ORCHESTRATION_FILE" 2>/dev/null || echo "0")
+## Summary
 
-# Get max remediations (default 1)
-MAX_QA_REMEDIATIONS="${MAX_QA_REMEDIATIONS:-1}"
-if [[ -f "$ORCHESTRATION_FILE" ]]; then
-  max_from_state=$(jq -r '.max_qa_remediations // 1' "$ORCHESTRATION_FILE" 2>/dev/null || echo "1")
-  MAX_QA_REMEDIATIONS="${max_from_state}"
-fi
+| Metric | Value |
+|--------|-------|
+| Total Checks | {n} |
+| Passed | {p} |
+| Failed | {f} |
+| Feature Type | {UI\|API\|Backend\|Infrastructure\|Other} |
+| Verification Method | {Browser\|API\|Test\|Manual\|None} |
+| Timestamp | {ISO timestamp} |
 
-echo "QA Remediation: attempt $qa_remediation_attempt of $MAX_QA_REMEDIATIONS"
+## Findings
+
+### QA-001: {criterion}
+
+- **Status:** {PASS|FAIL}
+- **Severity:** {CRITICAL|HIGH|MEDIUM|LOW}
+- **Expected:** {expected behavior}
+- **Actual:** {actual behavior}
+- **Evidence:** {screenshot path or output}
+
+{Repeat for each finding...}
+EOF
 ```
 
-**Remediation loop:**
-
-If there are FAIL findings and `qa_remediation_attempt < MAX_QA_REMEDIATIONS`:
-
-1. **Increment attempt counter:**
-   ```bash
-   qa_remediation_attempt=$((qa_remediation_attempt + 1))
-   jq ".qa_remediation_attempt = $qa_remediation_attempt" "$ORCHESTRATION_FILE" > tmp.json && mv tmp.json "$ORCHESTRATION_FILE"
-   ```
-
-2. **For each FAIL finding:**
-   - Analyze the finding and identify the fix
-   - Apply the fix to the codebase
-   - Commit the fix:
-     ```bash
-     export COMMIT_AUTO_MODE=true
-     /commit
-     ```
-   - Commit message pattern: `fix(qa): Address QA-XXX - {description}`
-   - Re-verify the fix by running the same check
-
-3. **Update findings status:**
-   - If fix verified: mark finding as PASS
-   - If fix failed: keep as FAIL
-
-4. **Loop continuation:**
-   - If all findings now PASS: proceed to Step 5 with QA_STATUS=COMPLETE
-   - If FAIL findings remain AND `qa_remediation_attempt < MAX_QA_REMEDIATIONS`: repeat loop
-   - If FAIL findings remain AND `qa_remediation_attempt >= MAX_QA_REMEDIATIONS`: proceed to Step 5 with QA_STATUS=FINDINGS
-
-**Example remediation commit:**
-
-```bash
-# After fixing QA-001
-git add src/api/endpoint.ts
-export COMMIT_AUTO_MODE=true
-/commit
-# Message: fix(qa): Address QA-001 - Fix 500 error on user profile endpoint
-```
+These findings are saved for human review without automatic remediation.
 
 ### Step 5: Output Result Block
 
@@ -397,7 +365,7 @@ Always output one of these machine-parseable blocks.
 
 **Important: The orchestrator parses these specific patterns:**
 - `QA_STATUS=COMPLETE` → All checks passed, proceed to Phase 5
-- `QA_STATUS=FINDINGS` → Issues found, saved to state for Phase 6
+- `QA_STATUS=FINDINGS` → Issues found, saved to state for human review
 - `QA_STATUS=SKIPPED` → Feature not QAable, proceed to Phase 5
 
 #### Feature Complete (QA Passed)
@@ -414,7 +382,7 @@ FINDINGS_FILE=N/A
 ---PHASE4_RESULT_END---
 ```
 
-#### Issues Found (Saved for Phase 6)
+#### Issues Found (Saved for Review)
 
 ```
 ---PHASE4_RESULT_START---
@@ -484,7 +452,9 @@ Phase 4 is complete when ONE of these is true:
 
 - [ ] All acceptance criteria verified and passing → COMPLETE, proceed to Phase 5
 - [ ] Feature not QAable (docs/tests only) → SKIPPED, proceed to Phase 5
-- [ ] QA findings documented and saved to state → FINDINGS, proceed to Phase 5
+- [ ] QA findings documented and saved to state (JSON + MD) → FINDINGS, proceed to Phase 5
+
+**Note:** There is no remediation loop in Phase 4. Findings are recorded and saved for human review.
 
 ---
 
@@ -495,7 +465,8 @@ Phase 4 is complete when ONE of these is true:
 - **Use appropriate verification method** - Browser for UI, curl for API, pytest for backend
 - **Take screenshots** - Visual evidence for UI verifications
 - **Document findings clearly** - Specific issue, expected vs actual behavior
-- **Save findings to state** - Phase 6 will present findings to user for confirmation
+- **Save findings in both formats** - JSON for machine processing, MD for human review
+- **No remediation loop** - Findings are recorded, not auto-fixed
 - **Non-QAable is acceptable** - Not every feature needs active QA
 
 ---
@@ -524,10 +495,9 @@ Phase 4 is complete when ONE of these is true:
 3. Test GET /api/v1/users/{id}
 4. Expected: 200 with user data
 5. Actual: 500 Internal Server Error
-6. Save findings to ${RALPH_STATE_DIR}/qa-findings.json
+6. Save findings to ${RALPH_STATE_DIR}/qa-findings.json and qa-findings.md
 7. Output QA_STATUS=FINDINGS with findings file path
 8. Proceed to Phase 5 (Review)
-9. Phase 6 will present findings to user for confirmation
 ```
 
 ### Scenario 3: Non-QAable Feature
