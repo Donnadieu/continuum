@@ -1,394 +1,239 @@
 {
-  "phase": "review",
-  "timestamp": "2026-01-27T15:30:00Z",
-  "review_file": "tmp/code-reviews/chat-architecture-improvement-review.md",
-  "findings": [
-    {
-      "id": "REV-001",
-      "severity": "HIGH",
-      "category": "bug",
-      "title": "Unhandled Fire-and-Forget Task Exceptions",
-      "description": "The asyncio.create_task() pattern for fire-and-forget memory extraction does not handle exceptions. If the extraction task fails, the exception will be silently swallowed.",
-      "file": "backend/api/v1/chat.py",
-      "line": "197-200, 417-420, 593-596, 728-731",
-      "suggestion": "Wrap the async task in a try/except block and log errors"
-    },
-    {
-      "id": "REV-002",
-      "severity": "HIGH",
-      "category": "security",
-      "title": "Phone Pattern May Match Non-Phone Numbers",
-      "description": "The 10-digit phone pattern \\b\\d{10}\\b is too permissive and may match non-phone numbers like SSNs or account numbers.",
-      "file": "backend/services/anonymization.py",
-      "line": "52-56",
-      "suggestion": "Require phone-related context or document the limitation"
-    },
-    {
-      "id": "REV-003",
-      "severity": "HIGH",
-      "category": "bug",
-      "title": "Global Mutable State in Retry Queue",
-      "description": "The _global_extractor and its _retry_queue are mutable global state that could cause issues in multi-worker deployments.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "~650-680",
-      "suggestion": "Use proper task queue (Redis, Celery) or document single-process limitation"
-    },
-    {
-      "id": "REV-004",
-      "severity": "HIGH",
-      "category": "bug",
-      "title": "Fire-and-Forget Memory Extraction Creates Orphaned State",
-      "description": "The extract_memories_async function creates a new MemoryExtractor instance on each call. When extraction fails, retry queue items are lost immediately.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "647-679",
-      "suggestion": "Use the global extractor or implement proper background task queue"
-    },
-    {
-      "id": "REV-005",
-      "severity": "HIGH",
-      "category": "bug",
-      "title": "Race Condition Between Cache Invalidation and Concurrent Queries",
-      "description": "There's a race window where stale data can be cached after cache invalidation during concurrent operations.",
-      "file": "backend/services/query_cache.py",
-      "line": "multiple",
-      "suggestion": "Implement version-based cache invalidation or double-check pattern"
-    },
-    {
-      "id": "REV-006",
-      "severity": "HIGH",
-      "category": "quality",
-      "title": "In-Memory Cache Not Suitable for Multi-Instance Deployments",
-      "description": "The QueryCacheService uses in-memory dict cache. In production with multiple workers, each process has its own cache leading to inconsistency.",
-      "file": "backend/services/query_cache.py",
-      "line": "41-70",
-      "suggestion": "Use Redis or distributed cache for production"
-    },
-    {
-      "id": "REV-007",
-      "severity": "HIGH",
-      "category": "bug",
-      "title": "Retry Queue Lost on Process Restart",
-      "description": "The retry queue for failed extractions is stored as an instance variable and lost on process restart.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "155, 559-577",
-      "suggestion": "Persist retry queue to database or use existing worker infrastructure"
-    },
-    {
-      "id": "REV-008",
-      "severity": "HIGH",
-      "category": "quality",
-      "title": "Missing async test await handling",
-      "description": "Test patches asyncio.sleep with synchronous function, which could lead to unreliable behavior.",
-      "file": "tests/services/test_memory_extractor.py",
-      "line": "6269-6288",
-      "suggestion": "Use AsyncMock properly for async patches"
-    },
-    {
-      "id": "REV-009",
-      "severity": "HIGH",
-      "category": "quality",
-      "title": "Potential race condition in TTL expiration test",
-      "description": "Test uses time.sleep(1.1) which can cause flaky tests on slow CI/CD systems.",
-      "file": "tests/services/test_query_cache.py",
-      "line": "6837-6851",
-      "suggestion": "Mock time.time() instead of actual sleep"
-    },
-    {
-      "id": "REV-010",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "MD5 Hash Used for Cache Keys",
-      "description": "MD5 is used for generating cache key hashes. While not a security vulnerability here, MD5 is deprecated.",
-      "file": "backend/services/query_cache.py",
-      "line": "88-89",
-      "suggestion": "Use SHA-256 instead"
-    },
-    {
-      "id": "REV-011",
-      "severity": "MEDIUM",
-      "category": "bug",
-      "title": "Incomplete Cache Invalidation for Relationships",
-      "description": "When saving a relationship, cache invalidation cannot properly invalidate by person name because it only has the person_ref_id.",
-      "file": "backend/memory/service.py",
-      "line": "261-307",
-      "suggestion": "Pass person name explicitly or look it up during save"
-    },
-    {
-      "id": "REV-012",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Import Inside Method",
-      "description": "The json module is imported inside the _extract_names_with_llm method, which is inefficient for repeated calls.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "~2185-2186",
-      "suggestion": "Move import to top of file"
-    },
-    {
-      "id": "REV-013",
-      "severity": "MEDIUM",
-      "category": "bug",
-      "title": "No Maximum Cache Size Limit",
-      "description": "The cache has no maximum size limit and could grow unbounded.",
-      "file": "backend/services/query_cache.py",
-      "line": "63-70",
-      "suggestion": "Add max size limit with LRU eviction"
-    },
-    {
-      "id": "REV-014",
-      "severity": "MEDIUM",
-      "category": "bug",
-      "title": "Hardcoded First Name Extraction",
-      "description": "The greeting handler splits display name on whitespace and assumes first element is first name. May not work for all name formats.",
-      "file": "backend/query/retriever.py",
-      "line": "1247-1248",
-      "suggestion": "Use more robust name parsing strategy"
-    },
-    {
-      "id": "REV-015",
-      "severity": "MEDIUM",
-      "category": "bug",
-      "title": "Missing Null Check for User ID",
-      "description": "The _store_relationship method converts user_id string to UUID without validating format first.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "2088-2089",
-      "suggestion": "Add validation or use try-except with clearer error message"
-    },
-    {
-      "id": "REV-016",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Neo4j Entity Query Without Index Hint",
-      "description": "Cypher query for fetching entity names doesn't use an index hint, which could cause performance issues.",
-      "file": "backend/services/anonymization.py",
-      "line": "323-328",
-      "suggestion": "Ensure index exists on user_id"
-    },
-    {
-      "id": "REV-017",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Global Singleton State Without Thread Safety",
-      "description": "Both _query_cache and _global_extractor are initialized lazily without thread-safety mechanisms.",
-      "file": "backend/services/query_cache.py",
-      "line": "324-340",
-      "suggestion": "Use asyncio.Lock() or initialize at application startup"
-    },
-    {
-      "id": "REV-018",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Unbounded In-Memory Cache Growth",
-      "description": "No mechanism to limit total memory usage or evict entries under memory pressure.",
-      "file": "backend/services/query_cache.py",
-      "line": "multiple",
-      "suggestion": "Schedule periodic cleanup_expired() calls"
-    },
-    {
-      "id": "REV-019",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "No Cancellation Mechanism for Background Extraction",
-      "description": "No way to cancel running extraction tasks or track which extractions are in progress.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "multiple",
-      "suggestion": "Integrate with existing BackgroundWorker and TaskRegistry"
-    },
-    {
-      "id": "REV-020",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Anonymization Token Ordering Vulnerability",
-      "description": "Inconsistent replacement order between anonymize and deanonymize could cause issues with substring matching.",
-      "file": "backend/services/anonymization.py",
-      "line": "multiple",
-      "suggestion": "Unify replacement strategy using regex word boundaries"
-    },
-    {
-      "id": "REV-021",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Incomplete assertion for LLM call in test",
-      "description": "Test only asserts mock_graph.query.called without verifying query content.",
-      "file": "tests/query/test_retriever.py",
-      "line": "4433-4463",
-      "suggestion": "Add more specific assertions"
-    },
-    {
-      "id": "REV-022",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Missing test for concurrent cache access",
-      "description": "No tests for thread-safety or concurrent access to the cache.",
-      "file": "tests/services/test_query_cache.py",
-      "line": "n/a",
-      "suggestion": "Add concurrent access test"
-    },
-    {
-      "id": "REV-023",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Hard-coded test user ID format",
-      "description": "Uses hard-coded UUID string which could mask UUID validation issues.",
-      "file": "tests/services/test_memory_extractor.py",
-      "line": "5758-5759",
-      "suggestion": "Use uuid.uuid4() to generate test UUIDs"
-    },
-    {
-      "id": "REV-024",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Missing boundary test for MIN_MESSAGE_WORDS",
-      "description": "Tests the boundary but doesn't verify the constant value itself is reasonable.",
-      "file": "tests/services/test_memory_extractor.py",
-      "line": "5833-5846",
-      "suggestion": "Add sanity check for constant value"
-    },
-    {
-      "id": "REV-025",
-      "severity": "MEDIUM",
-      "category": "quality",
-      "title": "Test fixture reuse causing potential state leakage",
-      "description": "Global cache tests don't cleanup between tests, which could affect other tests.",
-      "file": "tests/services/test_query_cache.py",
-      "line": "7033-7056",
-      "suggestion": "Use pytest fixture with cleanup"
-    },
-    {
-      "id": "REV-026",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Inconsistent Logging Levels",
-      "description": "Cache hits logged at INFO, misses at DEBUG - inconsistent.",
-      "file": "backend/services/query_cache.py",
-      "line": "various",
-      "suggestion": "Make both consistent"
-    },
-    {
-      "id": "REV-027",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Unused Imports",
-      "description": "Several imports appear to be unused: RelationshipSubtype, TrustLevel, EmotionalValence, VerificationStatus, create_urn.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "25-31",
-      "suggestion": "Remove unused imports"
-    },
-    {
-      "id": "REV-028",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Magic Number for MIN_MESSAGE_WORDS",
-      "description": "MIN_MESSAGE_WORDS = 5 is arbitrary without explanation.",
-      "file": "backend/services/memory_extractor.py",
-      "line": "40",
-      "suggestion": "Make configurable via environment variable"
-    },
-    {
-      "id": "REV-029",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Incomplete Docstring",
-      "description": "The _retrieve_by_strategy method doesn't document the return structure of evidence items.",
-      "file": "backend/query/evidence.py",
-      "line": "637-660",
-      "suggestion": "Add return structure documentation"
-    },
-    {
-      "id": "REV-030",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Deprecation Warning - datetime.utcnow()",
-      "description": "datetime.utcnow() is deprecated in Python 3.12+ in favor of datetime.now(timezone.utc).",
-      "file": "backend/services/memory_extractor.py",
-      "line": "73-74, 84",
-      "suggestion": "Use datetime.now(timezone.utc)"
-    },
-    {
-      "id": "REV-031",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Logger Using __name__ Inconsistently",
-      "description": "Some files use structlog.get_logger(__name__) while others don't.",
-      "file": "various",
-      "line": "n/a",
-      "suggestion": "Standardize on structlog.get_logger(__name__)"
-    },
-    {
-      "id": "REV-032",
-      "severity": "LOW",
-      "category": "quality",
-      "title": "Test Uses time.sleep() Instead of Mocking Time",
-      "description": "Tests use actual time.sleep(1.1) which makes tests slow.",
-      "file": "tests/services/test_query_cache.py",
-      "line": "153-157, 168-171",
-      "suggestion": "Mock time.time() to control TTL expiration"
-    },
-    {
-      "id": "REV-033",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Inconsistent test class naming convention",
-      "description": "Some test classes could be more specific in naming.",
-      "file": "various test files",
-      "line": "n/a",
-      "suggestion": "Make TestEdgeCases more specific"
-    },
-    {
-      "id": "REV-034",
-      "severity": "LOW",
-      "category": "style",
-      "title": "Magic numbers in test data",
-      "description": "Uses magic numbers like 300 for TTL without explaining significance.",
-      "file": "tests/services/test_query_cache.py",
-      "line": "various",
-      "suggestion": "Define constants"
-    },
-    {
-      "id": "REV-035",
-      "severity": "LOW",
-      "category": "quality",
-      "title": "Test file organization could be improved",
-      "description": "Test file is very large (1000+ lines). Consider splitting by category.",
-      "file": "tests/query/test_retriever.py",
-      "line": "n/a",
-      "suggestion": "Split into multiple files"
-    },
-    {
-      "id": "REV-036",
-      "severity": "LOW",
-      "category": "quality",
-      "title": "Query Type State Machine Has Implicit Default",
-      "description": "QueryAnalyzer.analyze() falls back to 'general' on LLM parsing failure without metrics.",
-      "file": "backend/query/analysis.py",
-      "line": "n/a",
-      "suggestion": "Add structured logging for monitoring"
-    },
-    {
-      "id": "REV-037",
-      "severity": "LOW",
-      "category": "quality",
-      "title": "Evidence Deduplication Key Selection",
-      "description": "Items without any of source_id, entity_id, or name bypass deduplication.",
-      "file": "backend/query/evidence.py",
-      "line": "201-215",
-      "suggestion": "Log warning when evidence items lack identifiable keys"
-    },
-    {
-      "id": "REV-038",
-      "severity": "LOW",
-      "category": "quality",
-      "title": "UserContext Alias Generation Could Produce False Positives",
-      "description": "Short aliases like two-letter initials could match unrelated text.",
-      "file": "backend/query/response.py",
-      "line": "n/a",
-      "suggestion": "Require minimum alias length of 3 characters"
-    }
-  ],
+  "timestamp": "2026-01-28T14:03:06Z",
+  "branch": "broad-retrieval-architecture",
+  "diff_file": "tmp/git-diffs/broad-retrieval-architecture-diff.txt",
+  "review_file": "tmp/code-reviews/broad-retrieval-architecture-review.md",
   "summary": {
-    "critical_count": 0,
-    "high_count": 9,
-    "medium_count": 16,
-    "low_count": 13,
+    "critical": 2,
+    "high": 5,
+    "medium": 9,
+    "low": 6,
     "blocking": true
-  }
+  },
+  "agents_completed": [
+    "application-code",
+    "tests-quality"
+  ],
+  "agents_timeout": [
+    "infrastructure-data",
+    "architecture"
+  ],
+  "findings": {
+    "critical": [
+      {
+        "id": "CRIT-001",
+        "category": "tests-quality",
+        "title": "Weak Assertions That Could Hide Bugs",
+        "location": "tests/test_query/test_broad_retrieval.py:107-108",
+        "description": "The assertion `assert len(relationship_results) >= 0` is ALWAYS true. This test will pass even if the code is completely broken and returns no results.",
+        "recommendation": "Assert a specific expected count or at minimum `> 0`.",
+        "auto_fixable": true
+      },
+      {
+        "id": "CRIT-002",
+        "category": "tests-quality",
+        "title": "Tests Calling Private Methods Directly Instead of Public API",
+        "location": "tests/test_query/test_broad_retrieval.py:1182",
+        "description": "Testing private methods (_retrieve_by_strategy) directly bypasses the public retrieve() method logic. This could lead to tests passing while the actual public API is broken.",
+        "recommendation": "Primarily test through the public retrieve() method. Only test private methods in isolated unit tests when specifically needed.",
+        "auto_fixable": false
+      }
+    ],
+    "high": [
+      {
+        "id": "HIGH-001",
+        "category": "application-code",
+        "title": "Duplicate Cypher Query Logic Between evidence.py and graph_queries.py",
+        "location": "backend/query/evidence.py:525-538, backend/query/graph_queries.py:124-142",
+        "description": "The helper methods _get_recent_relationships(), _get_recent_episodes(), and _get_recent_claims() duplicate Cypher queries that already exist in graph_queries.py with slight variations.",
+        "recommendation": "Either delegate the 'no entities' path from _get_recent_* methods to the existing graph_queries functions, or consolidate all query logic in one place.",
+        "auto_fixable": false
+      },
+      {
+        "id": "HIGH-002",
+        "category": "application-code",
+        "title": "Inconsistent Node Type Between _get_recent_episodes and graph_queries.query_episodes",
+        "location": "backend/query/evidence.py:587, backend/query/graph_queries.py:205",
+        "description": "evidence.py::_get_recent_episodes() queries EpisodeRecord node type while graph_queries.py::query_episodes() queries Episode node type when entities list is empty.",
+        "recommendation": "Clarify which node label is canonical and use it consistently across all queries.",
+        "auto_fixable": false
+      },
+      {
+        "id": "HIGH-003",
+        "category": "application-code",
+        "title": "Confidence Score Not Used from Cypher Result in graph_queries.query_episodes",
+        "location": "backend/query/graph_queries.py:225",
+        "description": "The Cypher query computes confidence_score but the code hardcodes confidence: 0.85 instead of using the result.",
+        "recommendation": "Use result.get('confidence_score', 0.85) like the other query functions do.",
+        "auto_fixable": true
+      },
+      {
+        "id": "HIGH-004",
+        "category": "tests-quality",
+        "title": "Flaky Test Pattern with Variable Mock Side Effects",
+        "location": "tests/test_query/test_broad_retrieval.py:1446-1479",
+        "description": "The closure variable query_calls is defined inside the loop but referenced by track_queries which is redefined each iteration, leading to confusing behavior.",
+        "recommendation": "Parametrize this test using @pytest.mark.parametrize instead of a for loop.",
+        "auto_fixable": true
+      },
+      {
+        "id": "HIGH-005",
+        "category": "tests-quality",
+        "title": "Missing Tests for Multiple Entity Handling",
+        "location": "tests/test_query/test_broad_retrieval.py",
+        "description": "The implementation creates separate tasks for each entity in the list, but no test verifies behavior with multiple entities.",
+        "recommendation": "Add tests for queries with 2+ entities to verify parallel task creation and result aggregation.",
+        "auto_fixable": false
+      }
+    ],
+    "medium": [
+      {
+        "id": "MED-001",
+        "category": "application-code",
+        "title": "Import Inside Function Body",
+        "location": "backend/query/evidence.py:165",
+        "description": "import asyncio is placed inside the _retrieve_by_strategy() method rather than at module level.",
+        "recommendation": "Move the import to the top of the file with other imports.",
+        "auto_fixable": true
+      },
+      {
+        "id": "MED-002",
+        "category": "application-code",
+        "title": "Silent Exception Swallowing in Safe Methods",
+        "location": "backend/query/evidence.py:252-348",
+        "description": "All safe wrapper methods catch exceptions and log at debug level, then return empty lists. Failures are essentially invisible in production logs.",
+        "recommendation": "Log at warning level for unexpected failures. Consider tracking failure counts for observability.",
+        "auto_fixable": true
+      },
+      {
+        "id": "MED-003",
+        "category": "application-code",
+        "title": "Context Budget Not Configurable at Retrieve Level",
+        "location": "backend/query/evidence.py:80-138",
+        "description": "The public retrieve() method doesn't expose the context_budget parameter. The budget is hardcoded to 40.",
+        "recommendation": "Either add context_budget parameter to retrieve(), or document why it's intentionally fixed.",
+        "auto_fixable": false
+      },
+      {
+        "id": "MED-004",
+        "category": "application-code",
+        "title": "Unused relationship_types Parameter in Broad Retrieval",
+        "location": "backend/query/evidence.py:188",
+        "description": "When doing entity-specific relationship queries, the code passes query_analysis.get('relationships', []) but the Cypher queries don't actually filter by relationship type.",
+        "recommendation": "Either implement relationship type filtering in the Cypher query, or remove the parameter to avoid confusion.",
+        "auto_fixable": false
+      },
+      {
+        "id": "MED-005",
+        "category": "tests-quality",
+        "title": "Test Assertions May Pass Vacuously",
+        "location": "tests/test_query/test_broad_retrieval.py:921, 1002, 1147-1158",
+        "description": "Several test assertions are very permissive like assert len(relationship_results) >= 0 and assert mock_graph.query.called.",
+        "recommendation": "Add more specific assertions about the expected behavior.",
+        "auto_fixable": true
+      },
+      {
+        "id": "MED-006",
+        "category": "tests-quality",
+        "title": "Duplicate Fixture Definitions Across Classes",
+        "location": "tests/test_query/test_broad_retrieval.py",
+        "description": "The same fixtures are copied identically in each test class, violating DRY and making maintenance harder.",
+        "recommendation": "Move common fixtures to a conftest.py file or use a base class with shared fixtures.",
+        "auto_fixable": false
+      },
+      {
+        "id": "MED-007",
+        "category": "tests-quality",
+        "title": "Inconsistent Assertion Patterns",
+        "location": "tests/test_query/test_broad_retrieval.py",
+        "description": "Some tests make specific assertions while others make weak assertions.",
+        "recommendation": "Establish consistent assertion patterns. Prefer specific assertions that validate expected behavior.",
+        "auto_fixable": false
+      },
+      {
+        "id": "MED-008",
+        "category": "tests-quality",
+        "title": "Missing Error Message Verification",
+        "location": "tests/test_query/test_evidence_helpers.py",
+        "description": "Tests only verify that empty list is returned on exception. They don't verify that the exception is logged.",
+        "recommendation": "Add log verification using pytest's caplog fixture.",
+        "auto_fixable": false
+      },
+      {
+        "id": "MED-009",
+        "category": "tests-quality",
+        "title": "Missing Tests for Deduplication Logic Edge Cases",
+        "location": "tests/test_query/test_broad_retrieval.py",
+        "description": "Only tests one deduplication scenario. The _deduplicate_evidence method has complex logic for handling items with different ID field names.",
+        "recommendation": "Add tests for items with entity_id, name field only, and items with no ID fields.",
+        "auto_fixable": false
+      }
+    ],
+    "low": [
+      {
+        "id": "LOW-001",
+        "category": "application-code",
+        "title": "Documentation Comment Outdated",
+        "location": "backend/query/evidence.py:28-33",
+        "description": "The class docstring still mentions 'Uses multiple strategies based on query analysis' which implies query-type-gating.",
+        "recommendation": "Update docstring to reflect the new broad retrieval approach.",
+        "auto_fixable": true
+      },
+      {
+        "id": "LOW-002",
+        "category": "application-code",
+        "title": "Default Limit Inconsistency",
+        "location": "backend/query/evidence.py:213, 219, 227 vs 305, 317, 329",
+        "description": "When calling helper methods from _retrieve_by_strategy(), limit is passed as 10, but the default in helper method signatures is 5.",
+        "recommendation": "Either use the defaults consistently or be explicit about why 10 is used in broad retrieval.",
+        "auto_fixable": true
+      },
+      {
+        "id": "LOW-003",
+        "category": "application-code",
+        "title": "Type Annotation Could Be More Specific",
+        "location": "backend/query/evidence.py:171",
+        "description": "The generic Dict[str, Any] could be replaced with a TypedDict or dataclass for better type safety.",
+        "recommendation": "Consider defining an Evidence TypedDict for the evidence structure.",
+        "auto_fixable": false
+      },
+      {
+        "id": "LOW-004",
+        "category": "tests-quality",
+        "title": "Test Data Not Realistic",
+        "location": "tests/test_query/test_evidence_helpers.py",
+        "description": "Mock data uses generic values like Person{i} and colleague.",
+        "recommendation": "Use more realistic test data that matches production patterns.",
+        "auto_fixable": false
+      },
+      {
+        "id": "LOW-005",
+        "category": "tests-quality",
+        "title": "Missing Type Hints in Test Functions",
+        "location": "tests/test_query/test_broad_retrieval.py, tests/test_query/test_evidence_helpers.py",
+        "description": "Test functions lack return type hints.",
+        "recommendation": "Add -> None return type hints to test functions.",
+        "auto_fixable": true
+      },
+      {
+        "id": "LOW-006",
+        "category": "tests-quality",
+        "title": "Unused Import",
+        "location": "tests/test_query/test_broad_retrieval.py",
+        "description": "patch is imported but never used.",
+        "recommendation": "Remove unused import.",
+        "auto_fixable": true
+      }
+    ]
+  },
+  "what_is_good": [
+    "Parallel Execution Pattern: Use of asyncio.create_task() and asyncio.gather(*tasks, return_exceptions=True) for parallel execution is well-implemented",
+    "Graceful Degradation: The _safe_* wrapper methods ensure individual strategy failures don't crash the entire retrieval process",
+    "Consistent Evidence Format: Evidence dictionaries maintain a consistent structure across all query types",
+    "User ID Isolation: All queries properly include user_id filtering, maintaining data isolation between users",
+    "Comprehensive Test Coverage: The new test files cover many scenarios including error handling and graceful degradation",
+    "Clean Separation of Concerns: The refactored _generate_response() helper method cleanly handles the branching between generators",
+    "Simplified Routing Logic: The removal of query-type-specific routing makes the code easier to understand and maintain",
+    "Context Budget Implementation: The context budget limiting and deduplication logic helps control token usage"
+  ]
 }

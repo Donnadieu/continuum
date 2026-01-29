@@ -1,0 +1,30 @@
+{
+    "schema_version": "2.0",
+    "input_file": "tmp/plans/broad-retrieval-architecture.md",
+    "current_phase": "review",
+    "phase_status": {
+        "prd": "completed",
+        "implement": "completed",
+        "simplify": "completed",
+        "qa": "completed",
+        "review": "running",
+        "confirm": "pending"
+    },
+    "review_cycle": 1,
+    "qa_cycle": 1,
+    "confirm_cycle": 0,
+    "total_iterations": 0,
+    "max_review_cycles": 5,
+    "max_qa_cycles": 3,
+    "max_total_iterations": 20,
+    "skip_simplify": false,
+    "skip_qa": false,
+    "feature_branch": null,
+    "confirmed_findings": [],
+    "qa_findings_file": null,
+    "review_findings_file": null,
+    "started_at": "2026-01-28T03:47:29Z",
+    "updated_at": "2026-01-28T10:00:11Z",
+    "completed_at": null,
+    "error": null
+}

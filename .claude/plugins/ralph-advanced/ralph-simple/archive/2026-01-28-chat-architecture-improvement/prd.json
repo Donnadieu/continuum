@@ -1,0 +1,124 @@
+{
+  "project": "Broad Retrieval Architecture",
+  "branchName": "broad-retrieval-architecture",
+  "description": "Remove conditional query-type gating from the retrieval system so all queries get comprehensive data retrieval. Currently, only 'who_is' queries get full retrieval (entities, relationships, episodes, facts) while 'general' queries skip important data sources. The solution: retrieve broadly from all sources and let the LLM filter what's relevant.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add recent-data helper methods to EvidenceRetriever",
+      "description": "As a developer, I want helper methods that retrieve recent relationships, episodes, and claims so that queries without specific entity mentions still return useful data.",
+      "acceptanceCriteria": [
+        "_get_recent_relationships returns relationships sorted by confidence score with configurable limit (default 5)",
+        "_get_recent_episodes returns episodes sorted by confidence score with configurable limit (default 5)",
+        "_get_recent_claims returns claims sorted by confidence score with configurable limit (default 5)",
+        "All helper methods handle empty results gracefully",
+        "All helper methods filter by user_id for proper data isolation",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Update graph queries to support empty entity lists",
+      "description": "As a developer, I want graph queries to work without specific entities so that broad retrieval queries can fetch recent data.",
+      "acceptanceCriteria": [
+        "query_relationships returns recent relationships sorted by confidence when entities list is empty",
+        "query_episodes returns recent episodes sorted by confidence when entities list is empty",
+        "query_semantic_knowledge returns recent claims sorted by confidence when entities list is empty",
+        "Existing entity-filtered queries continue to work unchanged",
+        "All queries properly filter by user_id",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Remove conditional gating from _retrieve_by_strategy",
+      "description": "As a user, I want all my queries to search across all data sources so that I get comprehensive answers regardless of how I phrase my question.",
+      "acceptanceCriteria": [
+        "_retrieve_by_strategy runs all retrieval strategies (semantic search, entity lookup, relationships, episodes, facts) in parallel",
+        "Query type is no longer used to gate which retrieval strategies run",
+        "When entities are mentioned, entity-specific queries are used",
+        "When no entities are mentioned, recent-data helper methods are used",
+        "Results are deduplicated before returning",
+        "Context budget is 30-50 items (configurable with reasonable default)",
+        "Failed retrieval strategies are silently ignored (no user-facing errors)",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Simplify retriever routing logic",
+      "description": "As a developer, I want simplified routing in RetrievalOrchestrator so that all non-special queries go through the same broad retrieval path.",
+      "acceptanceCriteria": [
+        "Greeting queries still get special handling (no retrieval needed)",
+        "Self-referential queries still get special handling",
+        "All other queries (who_is, how_do_i_know, general, etc.) use the same broad retrieval path",
+        "Query type is not used to determine retrieval strategy",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Add unit tests for helper methods",
+      "description": "As a developer, I want unit tests for the new helper methods so that I can verify they work correctly in isolation.",
+      "acceptanceCriteria": [
+        "Test _get_recent_relationships returns data sorted by confidence",
+        "Test _get_recent_episodes returns data sorted by confidence",
+        "Test _get_recent_claims returns data sorted by confidence",
+        "Test helper methods respect limit parameter",
+        "Test helper methods return empty list when no data exists",
+        "Test helper methods filter by user_id correctly",
+        "All tests pass with uv run pytest",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add integration tests for broad retrieval scenarios",
+      "description": "As a developer, I want integration tests for the key query scenarios so that I can verify broad retrieval works end-to-end.",
+      "acceptanceCriteria": [
+        "Test 'contacts' query returns list of people from knowledge graph",
+        "Test 'events/meetings' query returns recent episodes",
+        "Test 'general interest' query returns mix of people, events, and facts",
+        "Test 'specific person' query still works correctly (e.g., 'Who is Sarah?')",
+        "Test 'facts/claims' query returns semantic knowledge",
+        "Test 'time-based' query returns time-filtered results",
+        "All tests pass with uv run pytest",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Update mocks for conditional retrieval assumptions",
+      "description": "As a developer, I want existing test mocks updated so that they don't assume conditional retrieval behavior.",
+      "acceptanceCriteria": [
+        "Review existing tests in tests/test_query/ for conditional retrieval assumptions",
+        "Update mocks that expect query_type to gate retrieval strategies",
+        "Ensure all existing tests pass with the new broad retrieval behavior",
+        "No regressions in test coverage",
+        "All tests pass with uv run pytest tests/test_query/ -v",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}
