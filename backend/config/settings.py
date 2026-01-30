@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # LLM Provider
     llm_provider: str = Field(
         default="openai",
-        description="LLM provider to use: 'openai' or 'ollama'"
+        description="LLM provider to use: 'openai', 'ollama', or 'deepseek'"
     )
 
     # OpenAI
@@ -65,6 +65,24 @@ class Settings(BaseSettings):
     ollama_embedding_model: str = Field(
         default="nomic-embed-text",
         description="Ollama model for embeddings"
+    )
+
+    # DeepSeek
+    deepseek_api_key: str = Field(
+        default="",
+        description="DeepSeek API key"
+    )
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com",
+        description="DeepSeek API base URL"
+    )
+    deepseek_model: str = Field(
+        default="deepseek-chat",
+        description="DeepSeek model for chat completions"
+    )
+    deepseek_embedding_model: str = Field(
+        default="",
+        description="DeepSeek model for embeddings (empty to use OpenAI fallback)"
     )
 
     # Security
