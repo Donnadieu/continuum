@@ -697,6 +697,90 @@ check_prerequisites() {
 }
 
 #------------------------------------------------------------------------------
+# Session Archiving
+#------------------------------------------------------------------------------
+
+# Archive previous session files before starting a new session
+# Called when --resume is NOT passed to prevent overwriting previous work
+# Archives: prd.json, progress.txt, orchestration.json, review-findings.json, qa-findings.json
+archive_previous_session() {
+    local prd_path="$SCRIPT_DIR/ralph-simple/prd.json"
+    local progress_path="$SCRIPT_DIR/ralph-simple/progress.txt"
+    local orchestration_path="$STATE_DIR/orchestration.json"
+    local review_findings_path="$STATE_DIR/review-findings.json"
+    local qa_findings_path="$STATE_DIR/qa-findings.json"
+
+    # Check if there's anything to archive
+    if [[ ! -f "$prd_path" && ! -f "$progress_path" && ! -f "$orchestration_path" ]]; then
+        log_info "No previous session to archive."
+        return 0
+    fi
+
+    # Extract branch name from existing PRD for archive folder naming
+    local branch_name=""
+    if [[ -f "$prd_path" ]]; then
+        branch_name=$(python3 -c "import json; print(json.load(open('$prd_path')).get('branchName', 'unknown'))" 2>/dev/null || echo "unknown")
+    fi
+
+    # Sanitize branch name for use in directory name (replace / with -)
+    branch_name=$(echo "$branch_name" | tr '/' '-' | tr -cd '[:alnum:]-_')
+    if [[ -z "$branch_name" ]]; then
+        branch_name="unknown"
+    fi
+
+    # Create archive directory with date and branch name
+    local date_prefix
+    date_prefix=$(date +"%Y-%m-%d")
+    local archive_dir="$SCRIPT_DIR/ralph-simple/archive/${date_prefix}-${branch_name}"
+
+    # If archive already exists for today with same branch, add timestamp
+    if [[ -d "$archive_dir" ]]; then
+        local timestamp
+        timestamp=$(date +"%H%M%S")
+        archive_dir="${archive_dir}-${timestamp}"
+    fi
+
+    mkdir -p "$archive_dir"
+    log_info "Archiving previous session to: $archive_dir"
+
+    # Archive each file if it exists
+    local archived_count=0
+
+    if [[ -f "$prd_path" ]]; then
+        mv "$prd_path" "$archive_dir/prd.json"
+        log_info "  Archived: prd.json"
+        archived_count=$((archived_count + 1))
+    fi
+
+    if [[ -f "$progress_path" ]]; then
+        mv "$progress_path" "$archive_dir/progress.txt"
+        log_info "  Archived: progress.txt"
+        archived_count=$((archived_count + 1))
+    fi
+
+    if [[ -f "$orchestration_path" ]]; then
+        mv "$orchestration_path" "$archive_dir/orchestration.json"
+        log_info "  Archived: orchestration.json"
+        archived_count=$((archived_count + 1))
+    fi
+
+    if [[ -f "$review_findings_path" ]]; then
+        mv "$review_findings_path" "$archive_dir/review-findings.json"
+        log_info "  Archived: review-findings.json"
+        archived_count=$((archived_count + 1))
+    fi
+
+    if [[ -f "$qa_findings_path" ]]; then
+        mv "$qa_findings_path" "$archive_dir/qa-findings.json"
+        log_info "  Archived: qa-findings.json"
+        archived_count=$((archived_count + 1))
+    fi
+
+    log_success "Archived $archived_count file(s) from previous session."
+    return 0
+}
+
+#------------------------------------------------------------------------------
 # State Management
 #------------------------------------------------------------------------------
 
@@ -1581,6 +1665,8 @@ main() {
         load_state
         determine_resume_point
     else
+        # Archive previous session before starting fresh
+        archive_previous_session
         init_state "$INPUT_FILE"
     fi
 
