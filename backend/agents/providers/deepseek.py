@@ -48,6 +48,27 @@ class DeepSeekProvider(LLMProvider):
         self._embedding_model = embedding_model
         self._embedding_fallback_provider = embedding_fallback_provider
 
+    def _build_messages(
+        self, prompt: str, system_prompt: Optional[str] = None
+    ) -> list[dict[str, str]]:
+        """Build the messages list for a chat completion request.
+
+        Args:
+            prompt: The user prompt.
+            system_prompt: Optional system prompt to set context.
+
+        Returns:
+            List of message dictionaries for the API request.
+        """
+        messages: list[dict[str, str]] = []
+
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+
+        messages.append({"role": "user", "content": prompt})
+
+        return messages
+
     async def generate(
         self,
         prompt: str,
@@ -69,12 +90,7 @@ class DeepSeekProvider(LLMProvider):
         Raises:
             LLMProviderError: If the API call fails.
         """
-        messages = []
-
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-
-        messages.append({"role": "user", "content": prompt})
+        messages = self._build_messages(prompt, system_prompt)
 
         try:
             response = await self._client.chat.completions.create(
@@ -116,12 +132,7 @@ class DeepSeekProvider(LLMProvider):
         Raises:
             LLMProviderError: If the API call fails.
         """
-        messages = []
-
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-
-        messages.append({"role": "user", "content": prompt})
+        messages = self._build_messages(prompt, system_prompt)
 
         try:
             stream = await self._client.chat.completions.create(
