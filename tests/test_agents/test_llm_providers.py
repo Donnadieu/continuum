@@ -586,3 +586,62 @@ class TestGetLLMProvider:
             assert isinstance(provider, DeepSeekProvider)
             # Should have fallback provider configured
             assert provider._embedding_fallback_provider is not None
+
+
+# Integration tests for DeepSeek - skip when API key not available
+import os
+
+DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
+
+
+@pytest.mark.skipif(
+    not DEEPSEEK_API_KEY,
+    reason="DEEPSEEK_API_KEY not set - skipping DeepSeek integration tests",
+)
+class TestDeepSeekProviderIntegration:
+    """Integration tests for DeepSeekProvider that call the real API.
+
+    These tests are skipped when DEEPSEEK_API_KEY is not set.
+    Set the environment variable to run these tests against the real DeepSeek API.
+    """
+
+    @pytest.fixture
+    def provider(self):
+        """Create a DeepSeekProvider with real API key."""
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        return DeepSeekProvider(
+            api_key=DEEPSEEK_API_KEY,
+            model="deepseek-chat",
+            embedding_model="",  # No embedding model - use fallback or skip
+        )
+
+    @pytest.mark.asyncio
+    async def test_generate_real_api(self, provider):
+        """Test real generate() call returns non-empty response."""
+        response = await provider.generate(
+            "Say 'Hello' and nothing else.",
+            temperature=0.0,
+            max_tokens=10,
+        )
+
+        assert response is not None
+        assert len(response) > 0
+        assert "Hello" in response or "hello" in response.lower()
+
+    @pytest.mark.asyncio
+    async def test_generate_stream_real_api(self, provider):
+        """Test real generate_stream() yields content chunks."""
+        chunks = []
+        async for chunk in provider.generate_stream(
+            "Count from 1 to 3.",
+            temperature=0.0,
+            max_tokens=20,
+        ):
+            chunks.append(chunk)
+
+        assert len(chunks) > 0
+        full_response = "".join(chunks)
+        assert len(full_response) > 0
+        # Should contain some numbers
+        assert any(c.isdigit() for c in full_response)
