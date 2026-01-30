@@ -87,7 +87,7 @@ def get_llm_provider(provider: Optional[str] = None) -> LLMProvider:
     Args:
         provider: Optional provider name override. If not specified,
                   uses the configured default from settings.
-                  Supported values: "openai", "ollama"
+                  Supported values: "openai", "ollama", "deepseek"
 
     Returns:
         An instance of the appropriate LLMProvider implementation.
@@ -119,8 +119,30 @@ def get_llm_provider(provider: Optional[str] = None) -> LLMProvider:
             model=settings.ollama_model,
             embedding_model=settings.ollama_embedding_model,
         )
+    elif provider_name == "deepseek":
+        from backend.agents.providers.deepseek import DeepSeekProvider
+        from backend.agents.providers.openai import OpenAIProvider
+
+        # Create OpenAI fallback provider for embeddings if:
+        # - DeepSeek embedding model is not configured
+        # - OpenAI API key is available
+        embedding_fallback: Optional[LLMProvider] = None
+        if not settings.deepseek_embedding_model and settings.openai_api_key:
+            embedding_fallback = OpenAIProvider(
+                api_key=settings.openai_api_key,
+                model=settings.openai_model,
+                embedding_model=settings.openai_embedding_model,
+            )
+
+        return DeepSeekProvider(
+            api_key=settings.deepseek_api_key,
+            model=settings.deepseek_model,
+            embedding_model=settings.deepseek_embedding_model,
+            base_url=settings.deepseek_base_url,
+            embedding_fallback_provider=embedding_fallback,
+        )
     else:
         raise ValueError(
             f"Unsupported LLM provider: {provider_name}. "
-            f"Supported providers: openai, ollama"
+            f"Supported providers: openai, ollama, deepseek"
         )
