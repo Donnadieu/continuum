@@ -710,17 +710,34 @@ archive_previous_session() {
     local review_findings_path="$STATE_DIR/review-findings.json"
     local qa_findings_path="$STATE_DIR/qa-findings.json"
 
-    # Check if there's anything to archive
-    if [[ ! -f "$prd_path" && ! -f "$progress_path" && ! -f "$orchestration_path" ]]; then
-        log_info "No previous session to archive."
+    # Only archive if there's a meaningful session (prd.json must exist)
+    # If only state files exist without prd.json, it's an incomplete session - clean up instead
+    if [[ ! -f "$prd_path" ]]; then
+        # Clean up orphaned state files from incomplete sessions
+        local cleaned=0
+        if [[ -f "$orchestration_path" ]]; then
+            rm -f "$orchestration_path"
+            cleaned=$((cleaned + 1))
+        fi
+        if [[ -f "$review_findings_path" ]]; then
+            rm -f "$review_findings_path"
+            cleaned=$((cleaned + 1))
+        fi
+        if [[ -f "$qa_findings_path" ]]; then
+            rm -f "$qa_findings_path"
+            cleaned=$((cleaned + 1))
+        fi
+        if [[ $cleaned -gt 0 ]]; then
+            log_info "Cleaned up $cleaned orphaned state file(s) from incomplete session."
+        else
+            log_info "No previous session to archive."
+        fi
         return 0
     fi
 
     # Extract branch name from existing PRD for archive folder naming
     local branch_name=""
-    if [[ -f "$prd_path" ]]; then
-        branch_name=$(python3 -c "import json; print(json.load(open('$prd_path')).get('branchName', 'unknown'))" 2>/dev/null || echo "unknown")
-    fi
+    branch_name=$(python3 -c "import json; print(json.load(open('$prd_path')).get('branchName', 'unknown'))" 2>/dev/null || echo "unknown")
 
     # Sanitize branch name for use in directory name (replace / with -)
     branch_name=$(echo "$branch_name" | tr '/' '-' | tr -cd '[:alnum:]-_')
