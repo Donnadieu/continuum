@@ -1,0 +1,27 @@
+{
+    "schema_version": "4.0",
+    "input_file": "tmp/plans/deepseek-llm-provider.md",
+    "current_phase": "review",
+    "phase_status": {
+        "prd": "completed",
+        "implement": "completed",
+        "simplify": "completed",
+        "qa": "skipped",
+        "review": "running"
+    },
+    "review_cycle": 1,
+    "qa_cycle": 0,
+    "total_iterations": 0,
+    "max_review_cycles": 5,
+    "max_qa_cycles": 3,
+    "max_total_iterations": 20,
+    "skip_simplify": false,
+    "skip_qa": true,
+    "feature_branch": null,
+    "qa_findings_file": null,
+    "review_findings_file": null,
+    "started_at": "2026-01-30T04:21:07Z",
+    "updated_at": "2026-01-30T04:48:42Z",
+    "completed_at": null,
+    "error": null
+}

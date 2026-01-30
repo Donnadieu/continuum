@@ -1,113 +1,124 @@
 {
-  "project": "Chat Architecture Improvement",
-  "branchName": "chat-architecture-improvement",
-  "description": "Transform the chat system from hardcoded pattern matching to an intelligent, privacy-first architecture that always leverages Neo4j and uses LLM for query understanding and memory extraction.",
+  "project": "DeepSeek LLM Provider",
+  "branchName": "deepseek-llm-provider",
+  "description": "Add DeepSeek as a third LLM provider option via LLM_PROVIDER=deepseek environment variable. DeepSeek uses an OpenAI-compatible API, so the existing AsyncOpenAI SDK works with a different base_url. Supports flexible embedding configuration: use DeepSeek embeddings, fallback to OpenAI, or run without embeddings.",
   "userStories": [
     {
       "id": "US-001",
-      "title": "Remove hardcoded query routing",
-      "description": "As a user, I want all my queries to be intelligently understood so that natural language variations like 'Tell me about Sarah' work just as well as 'Who is Sarah?'.",
+      "title": "Add DeepSeek configuration settings",
+      "description": "As a developer, I want to configure DeepSeek via environment variables so that I can use it as an LLM provider.",
       "acceptanceCriteria": [
-        "Remove startswith('who is') and startswith('how do i know') branches from chat.py",
-        "All queries route through orchestrator.query() method",
-        "QueryAnalyzer classifies intents: who_is, how_do_i_know, self_referential, general, greeting",
-        "Move is_self_referential_query() logic into QueryAnalyzer",
-        "Query variations work: 'Who is X?', 'Tell me about X', 'What do you know about X?'",
-        "Unit tests verify intent classification for each query type",
-        "Integration tests verify query routing through unified path",
+        "DEEPSEEK_API_KEY setting exists in backend/config/settings.py",
+        "DEEPSEEK_BASE_URL setting exists with default 'https://api.deepseek.com'",
+        "DEEPSEEK_MODEL setting exists with default 'deepseek-chat'",
+        "DEEPSEEK_EMBEDDING_MODEL setting exists (empty string default)",
+        "LLM_PROVIDER description updated to include 'deepseek'",
         "Typecheck passes"
       ],
       "priority": 1,
-      "passes": true,
-      "notes": "This is foundational - must complete before other stories can build on unified query path"
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-002",
-      "title": "Always query Neo4j with caching",
-      "description": "As a user, I want the system to always check its memory for relevant context so that my queries are answered with personalized information when available.",
+      "title": "Create DeepSeekProvider class",
+      "description": "As a developer, I want a DeepSeekProvider that implements the LLMProvider interface so that I can use DeepSeek for chat completions.",
       "acceptanceCriteria": [
-        "Every non-greeting query triggers Neo4j lookup based on intent type",
-        "Query strategy follows intent matrix: who_is gets entity+relationships+episodes+semantic, how_do_i_know gets entity+relationships+episodes, etc.",
-        "Implement cache layer for Neo4j query results with 5-10 minute TTL",
-        "Cache is invalidated when new memory is extracted for an entity",
-        "Negative results (no data found) are NOT cached",
-        "Graceful degradation when Neo4j unavailable: serve from cache if available, else continue with conversational response",
-        "Log when serving from cache vs live query",
-        "Unit tests for cache hit/miss/invalidation scenarios",
-        "Integration tests verify Neo4j is queried for each intent type",
+        "DeepSeekProvider class exists in backend/agents/providers/deepseek.py",
+        "DeepSeekProvider extends LLMProvider abstract base class",
+        "Constructor accepts api_key, model, embedding_model, base_url, and optional embedding_fallback_provider",
+        "Uses AsyncOpenAI client with custom base_url for DeepSeek API",
+        "generate() method works for chat completions",
+        "generate_stream() method works for streaming completions",
+        "Raises LLMProviderError if API key is missing",
+        "DeepSeekProvider exported from backend/agents/providers/__init__.py",
         "Typecheck passes"
       ],
       "priority": 2,
-      "passes": true,
-      "notes": "Implement alongside US-001 since both modify query routing. Cache invalidation ties into US-004 memory extraction."
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-003",
-      "title": "Anonymization layer for LLM calls",
-      "description": "As a user, I want my personal information protected so that third-party LLMs never see my real names, emails, or phone numbers.",
+      "title": "Implement embedding with fallback support",
+      "description": "As a developer, I want DeepSeekProvider to support embeddings with optional OpenAI fallback so that I can use DeepSeek for chat while keeping OpenAI for embeddings.",
       "acceptanceCriteria": [
-        "Create AnonymizationService in backend/services/anonymization.py",
-        "Anonymize names using: known entities from Neo4j + LLM-based NER for new names",
-        "Anonymize emails using regex pattern matching",
-        "Anonymize phone numbers using regex pattern matching",
-        "Replace PII with consistent tokens: [PERSON_1], [EMAIL_1], [PHONE_1]",
-        "Store token mapping per request for de-anonymization",
-        "De-anonymize LLM response before returning to user",
-        "Wrap ResponseGenerator LLM calls with anonymization",
-        "OpenAI requests contain tokens, not real PII (verifiable in logs)",
-        "User receives response with real names restored",
-        "Unit tests for anonymization and de-anonymization",
-        "Unit tests for each PII type detection (names, emails, phones)",
-        "Integration test verifying end-to-end flow",
+        "embed() method uses DeepSeek if DEEPSEEK_EMBEDDING_MODEL is set",
+        "embed() method falls back to OpenAI if DEEPSEEK_EMBEDDING_MODEL is empty but OPENAI_API_KEY is set",
+        "embed() raises clear LLMProviderError if neither embedding option is available",
+        "Fallback provider is passed via embedding_fallback_provider constructor parameter",
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": true,
-      "notes": "LLM-based NER uses existing OpenAI infrastructure, no new dependencies needed"
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-004",
-      "title": "LLM-driven memory extraction",
-      "description": "As a user, I want the system to automatically learn facts about me and my relationships from our conversations so that it remembers important information without me explicitly telling it to.",
+      "title": "Add DeepSeek to provider factory",
+      "description": "As a developer, I want to select DeepSeek via LLM_PROVIDER=deepseek so that the factory creates the correct provider instance.",
       "acceptanceCriteria": [
-        "Create MemoryExtractor service in backend/services/memory_extractor.py",
-        "Analyze user messages with LLM to extract: self_facts, relationships, person_facts, preferences",
-        "Run extraction asynchronously (don't block chat response)",
-        "Skip extraction for messages under 5 words",
-        "Store extracted memories to Supabase Storage via MemoryService",
-        "Index extracted memories in Neo4j via MemoryService",
-        "Implement retry queue for failed extractions (LLM timeout, parsing error)",
-        "Retry failed extractions up to 3 times with exponential backoff",
-        "Log extraction results and failures",
-        "Invalidate relevant cache entries when new memory is extracted",
-        "Extracted facts are queryable in subsequent conversations",
-        "Unit tests for extraction prompt parsing",
-        "Unit tests for retry queue logic",
-        "Integration test: say 'My sister Emily lives in Austin', then ask 'Who is Emily?'",
+        "get_llm_provider() in backend/agents/llm_provider.py handles 'deepseek' provider",
+        "DeepSeekProvider is instantiated with settings from config",
+        "OpenAI fallback provider is created if openai_api_key is set and deepseek_embedding_model is empty",
+        "Error message updated to include 'deepseek' in supported providers list",
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": true,
-      "notes": "Most independent component. Cache invalidation connects to US-002 caching layer."
+      "passes": false,
+      "notes": ""
     },
     {
       "id": "US-005",
-      "title": "End-to-end integration verification",
-      "description": "As a developer, I want comprehensive tests verifying all components work together so that the architecture is production-ready.",
+      "title": "Add unit tests for DeepSeekProvider",
+      "description": "As a developer, I want unit tests for DeepSeekProvider so that I can verify it works correctly without calling the real API.",
       "acceptanceCriteria": [
-        "Integration test: Query variations all return same quality results",
-        "Integration test: Anonymization verified in LLM request logs",
-        "Integration test: Neo4j queried for all non-greeting queries",
-        "Integration test: Memory extraction stores and retrieves new facts",
-        "Integration test: Cache serves results when Neo4j unavailable",
-        "Integration test: System gracefully degrades without Neo4j",
-        "All existing chat tests continue to pass",
-        "No regressions in chat response quality",
+        "Test file exists at tests/test_agents/test_llm_providers.py or tests/test_agents/test_deepseek_provider.py",
+        "Test DeepSeekProvider initialization with valid API key",
+        "Test DeepSeekProvider raises error with missing API key",
+        "Test generate() method with mocked AsyncOpenAI client",
+        "Test generate_stream() method with mocked streaming response",
+        "Test embed() method with DeepSeek embedding model",
+        "Test embed() fallback to OpenAI when no DeepSeek embedding model",
+        "Test embed() error when no embedding option available",
+        "Test factory function returns DeepSeekProvider for 'deepseek'",
+        "All tests pass with: uv run pytest tests/test_agents/ -v",
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": true,
-      "notes": "Final verification story to ensure all components integrate correctly"
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add optional integration tests",
+      "description": "As a developer, I want optional integration tests that run against the real DeepSeek API so that I can verify end-to-end functionality.",
+      "acceptanceCriteria": [
+        "Integration tests are marked with @pytest.mark.skipif when DEEPSEEK_API_KEY not set",
+        "Test real generate() call returns non-empty response",
+        "Test real generate_stream() yields content chunks",
+        "Tests skip gracefully with clear message when API key missing",
+        "All tests pass with: uv run pytest tests/test_agents/ -v",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Update CLAUDE.md documentation",
+      "description": "As a developer, I want documentation for DeepSeek configuration so that I know how to set it up.",
+      "acceptanceCriteria": [
+        "DeepSeek environment variables table added to CLAUDE.md",
+        "Table includes DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, DEEPSEEK_EMBEDDING_MODEL",
+        "LLM_PROVIDER description updated to include 'deepseek' option",
+        "Usage example shows how to configure DeepSeek with OpenAI embedding fallback",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
     }
   ]
 }
