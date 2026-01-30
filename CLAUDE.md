@@ -276,7 +276,7 @@ All settings are loaded from environment variables via `backend/config/settings.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LLM_PROVIDER` | `openai` | LLM provider: `openai` or `ollama` |
+| `LLM_PROVIDER` | `openai` | LLM provider: `openai`, `ollama`, or `deepseek` |
 
 #### OpenAI Settings (when LLM_PROVIDER=openai)
 
@@ -293,6 +293,26 @@ All settings are loaded from environment variables via `backend/config/settings.
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama server URL |
 | `OLLAMA_MODEL` | `llama3` | Model for chat completions |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Model for embeddings |
+
+#### DeepSeek Settings (when LLM_PROVIDER=deepseek)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DEEPSEEK_API_KEY` | - | DeepSeek API key (required when using DeepSeek) |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API base URL |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | Model for chat completions |
+| `DEEPSEEK_EMBEDDING_MODEL` | - | Model for embeddings (empty to use OpenAI fallback) |
+
+DeepSeek uses an OpenAI-compatible API. When `DEEPSEEK_EMBEDDING_MODEL` is empty, embeddings fall back to OpenAI if `OPENAI_API_KEY` is configured.
+
+**Example: DeepSeek chat with OpenAI embedding fallback:**
+```bash
+LLM_PROVIDER=deepseek
+DEEPSEEK_API_KEY=your-deepseek-key
+DEEPSEEK_MODEL=deepseek-chat
+# DEEPSEEK_EMBEDDING_MODEL is empty (default)
+OPENAI_API_KEY=your-openai-key  # Used for embeddings
+```
 
 ### Google OAuth Configuration
 
