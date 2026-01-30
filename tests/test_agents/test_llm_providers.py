@@ -285,6 +285,214 @@ class TestOpenAIProvider:
                 await provider.embed("Hello world")
 
 
+class TestDeepSeekProvider:
+    """Tests for DeepSeekProvider."""
+
+    @pytest.fixture
+    def provider(self):
+        """Create a DeepSeekProvider instance."""
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        return DeepSeekProvider(
+            api_key="test-deepseek-key",
+            model="deepseek-chat",
+            embedding_model="deepseek-embedding",
+            base_url="https://api.deepseek.com",
+        )
+
+    @pytest.fixture
+    def provider_no_embedding(self):
+        """Create a DeepSeekProvider without embedding model."""
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        return DeepSeekProvider(
+            api_key="test-deepseek-key",
+            model="deepseek-chat",
+            embedding_model="",
+            base_url="https://api.deepseek.com",
+        )
+
+    def test_init_success(self):
+        """Test successful initialization with valid API key."""
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        provider = DeepSeekProvider(api_key="test-key")
+        assert provider._model == "deepseek-chat"
+        assert provider._embedding_model == ""
+
+    def test_init_no_api_key_error(self):
+        """Test that missing API key raises error."""
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        with pytest.raises(LLMProviderError, match="API key is required"):
+            DeepSeekProvider(api_key="")
+
+    @pytest.mark.asyncio
+    async def test_generate_success(self, provider):
+        """Test successful text generation."""
+        mock_response = MagicMock()
+        mock_response.choices = [
+            MagicMock(message=MagicMock(content="Hello from DeepSeek!"))
+        ]
+
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.return_value = mock_response
+
+            result = await provider.generate("Say hello")
+
+            assert result == "Hello from DeepSeek!"
+
+    @pytest.mark.asyncio
+    async def test_generate_with_system_prompt(self, provider):
+        """Test generation with system prompt."""
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock(message=MagicMock(content="I am helpful."))]
+
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.return_value = mock_response
+
+            result = await provider.generate(
+                "Who are you?", system_prompt="You are a helpful assistant."
+            )
+
+            assert result == "I am helpful."
+            # Verify messages included system prompt
+            call_args = mock_create.call_args
+            messages = call_args[1]["messages"]
+            assert messages[0]["role"] == "system"
+            assert messages[0]["content"] == "You are a helpful assistant."
+
+    @pytest.mark.asyncio
+    async def test_generate_empty_response_error(self, provider):
+        """Test that None response raises error."""
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock(message=MagicMock(content=None))]
+
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.return_value = mock_response
+
+            with pytest.raises(LLMProviderError, match="empty response"):
+                await provider.generate("Say hello")
+
+    @pytest.mark.asyncio
+    async def test_generate_api_error(self, provider):
+        """Test API error handling."""
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.side_effect = Exception("API rate limit exceeded")
+
+            with pytest.raises(LLMProviderError, match="DeepSeek API error"):
+                await provider.generate("Say hello")
+
+    @pytest.mark.asyncio
+    async def test_generate_stream_success(self, provider):
+        """Test successful streaming generation."""
+        # Create mock chunks
+        mock_chunk1 = MagicMock()
+        mock_chunk1.choices = [MagicMock(delta=MagicMock(content="Hello"))]
+        mock_chunk2 = MagicMock()
+        mock_chunk2.choices = [MagicMock(delta=MagicMock(content=" world"))]
+        mock_chunk3 = MagicMock()
+        mock_chunk3.choices = [MagicMock(delta=MagicMock(content="!"))]
+
+        async def mock_stream():
+            for chunk in [mock_chunk1, mock_chunk2, mock_chunk3]:
+                yield chunk
+
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.return_value = mock_stream()
+
+            chunks = []
+            async for chunk in provider.generate_stream("Say hello"):
+                chunks.append(chunk)
+
+            assert chunks == ["Hello", " world", "!"]
+
+    @pytest.mark.asyncio
+    async def test_generate_stream_api_error(self, provider):
+        """Test streaming API error handling."""
+        with patch.object(
+            provider._client.chat.completions, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.side_effect = Exception("Stream error")
+
+            with pytest.raises(LLMProviderError, match="DeepSeek streaming error"):
+                async for _ in provider.generate_stream("Say hello"):
+                    pass
+
+    @pytest.mark.asyncio
+    async def test_embed_with_deepseek_model(self, provider):
+        """Test embedding with DeepSeek embedding model configured."""
+        mock_embedding = [0.1, 0.2, 0.3, 0.4, 0.5]
+        mock_response = MagicMock()
+        mock_response.data = [MagicMock(embedding=mock_embedding)]
+
+        with patch.object(
+            provider._client.embeddings, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.return_value = mock_response
+
+            result = await provider.embed("Hello world")
+
+            assert result == mock_embedding
+            mock_create.assert_called_once_with(
+                model="deepseek-embedding", input="Hello world"
+            )
+
+    @pytest.mark.asyncio
+    async def test_embed_fallback_to_openai(self, provider_no_embedding):
+        """Test embedding fallback to OpenAI when no DeepSeek embedding model."""
+        from backend.agents.providers.openai import OpenAIProvider
+
+        mock_fallback = MagicMock(spec=OpenAIProvider)
+        mock_fallback.embed = AsyncMock(return_value=[0.5, 0.6, 0.7])
+        provider_no_embedding._embedding_fallback_provider = mock_fallback
+
+        result = await provider_no_embedding.embed("Hello world")
+
+        assert result == [0.5, 0.6, 0.7]
+        mock_fallback.embed.assert_called_once_with("Hello world")
+
+    @pytest.mark.asyncio
+    async def test_embed_no_provider_error(self, provider_no_embedding):
+        """Test error when no embedding option is available."""
+        # No embedding model and no fallback provider
+        with pytest.raises(LLMProviderError, match="No embedding provider configured"):
+            await provider_no_embedding.embed("Hello world")
+
+    @pytest.mark.asyncio
+    async def test_embed_empty_text_error(self, provider):
+        """Test that empty text raises error."""
+        with pytest.raises(LLMProviderError, match="empty text"):
+            await provider.embed("")
+
+    @pytest.mark.asyncio
+    async def test_embed_whitespace_only_error(self, provider):
+        """Test that whitespace-only text raises error."""
+        with pytest.raises(LLMProviderError, match="empty text"):
+            await provider.embed("   ")
+
+    @pytest.mark.asyncio
+    async def test_embed_api_error(self, provider):
+        """Test embedding API error handling."""
+        with patch.object(
+            provider._client.embeddings, "create", new_callable=AsyncMock
+        ) as mock_create:
+            mock_create.side_effect = Exception("Embedding model not found")
+
+            with pytest.raises(LLMProviderError, match="DeepSeek embedding error"):
+                await provider.embed("Hello world")
+
+
 class TestGetLLMProvider:
     """Tests for get_llm_provider factory function."""
 
@@ -340,3 +548,41 @@ class TestGetLLMProvider:
             provider = get_llm_provider()
 
             assert isinstance(provider, OllamaProvider)
+
+    def test_get_deepseek_provider(self):
+        """Test getting DeepSeek provider."""
+        from backend.agents.llm_provider import get_llm_provider
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        with patch("backend.config.get_settings") as mock_settings:
+            mock_settings.return_value.llm_provider = "deepseek"
+            mock_settings.return_value.deepseek_api_key = "test-deepseek-key"
+            mock_settings.return_value.deepseek_model = "deepseek-chat"
+            mock_settings.return_value.deepseek_embedding_model = "deepseek-embedding"
+            mock_settings.return_value.deepseek_base_url = "https://api.deepseek.com"
+            mock_settings.return_value.openai_api_key = ""
+
+            provider = get_llm_provider("deepseek")
+
+            assert isinstance(provider, DeepSeekProvider)
+
+    def test_get_deepseek_provider_with_openai_fallback(self):
+        """Test getting DeepSeek provider with OpenAI embedding fallback."""
+        from backend.agents.llm_provider import get_llm_provider
+        from backend.agents.providers.deepseek import DeepSeekProvider
+
+        with patch("backend.config.get_settings") as mock_settings:
+            mock_settings.return_value.llm_provider = "deepseek"
+            mock_settings.return_value.deepseek_api_key = "test-deepseek-key"
+            mock_settings.return_value.deepseek_model = "deepseek-chat"
+            mock_settings.return_value.deepseek_embedding_model = ""  # No DeepSeek embedding
+            mock_settings.return_value.deepseek_base_url = "https://api.deepseek.com"
+            mock_settings.return_value.openai_api_key = "test-openai-key"  # Has OpenAI key
+            mock_settings.return_value.openai_model = "gpt-4"
+            mock_settings.return_value.openai_embedding_model = "text-embedding-3-small"
+
+            provider = get_llm_provider("deepseek")
+
+            assert isinstance(provider, DeepSeekProvider)
+            # Should have fallback provider configured
+            assert provider._embedding_fallback_provider is not None
