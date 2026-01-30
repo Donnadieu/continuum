@@ -126,7 +126,6 @@ POST   /api/v1/evidence/verifications           # Verify evidence claim
 
 ### Chat
 ```
-POST   /api/v1/chat                              # Send chat message with RAG
 POST   /api/v1/chat/stream                       # Stream response token by token (NDJSON)
 GET    /api/v1/chat/conversations                # List conversations
 GET    /api/v1/chat/conversations/{id}           # Get conversation

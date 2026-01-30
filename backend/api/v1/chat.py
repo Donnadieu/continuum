@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.chat import (
     ChatRequest,
-    ChatResponse,
     ConversationListResponse,
     ConversationResponse,
     EvidenceItem,
@@ -21,7 +20,6 @@ from backend.api.v1.schemas.chat import (
     StreamChunk,
 )
 from backend.api.v1.schemas.common import DeleteResponse
-from backend.api.v1.schemas.entities import EntityBrief
 from backend.config import get_settings
 from backend.db.models.user import User
 from backend.db.repositories import ConversationRepository, MessageRepository
@@ -67,150 +65,6 @@ def get_message_repository(
 ) -> MessageRepository:
     """Get a MessageRepository instance."""
     return MessageRepository(db)
-
-
-@router.post("", response_model=ChatResponse)
-@limiter.limit(RateLimitConfig.CHAT_ENDPOINTS)
-async def send_message(
-    request: Request,
-    chat_request: ChatRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-    conversation_repo: Annotated[ConversationRepository, Depends(get_conversation_repository)],
-    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
-) -> ChatResponse:
-    """
-    Send a message and get an evidence-backed response.
-
-    This is the core conversational interface. The AI will:
-    1. Understand your query
-    2. Search your personal data for relevant information
-    3. Generate a response with inline citations
-    4. Verify all claims have supporting evidence
-
-    Example queries:
-    - "Who is Sarah Chen?"
-    - "When did I last meet with the Acme team?"
-    - "What do I know about Project X?"
-    - "Catch me up on my relationship with John"
-    """
-    user_id = str(current_user.id)
-
-    # Get or create conversation
-    if chat_request.conversation_id:
-        conversation = await conversation_repo.get_by_id_for_user(
-            chat_request.conversation_id,
-            current_user.id,
-        )
-        if not conversation:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Conversation not found",
-            )
-    else:
-        # Create new conversation
-        conversation = await conversation_repo.create_conversation(
-            user_id=current_user.id,
-            title=chat_request.message[:100],
-        )
-
-    # Store user message
-    await message_repo.create_user_message(
-        conversation_id=conversation.id,
-        content=chat_request.message,
-    )
-
-    # Initialize services
-    graph = await get_neo4j_service()
-    llm = get_llm_provider()
-
-    # Create user context for personalized responses
-    user_context = UserContext(
-        display_name=current_user.display_name or "",
-        email=current_user.email or "",
-        profession=current_user.profession or "",
-        location=current_user.location or "",
-        about=current_user.about or "",
-    )
-
-    try:
-        orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
-
-        # All queries go through the unified query method
-        # The orchestrator analyzes intent and routes appropriately
-        result = await orchestrator.query(user_id, chat_request.message, user_context)
-
-        # Build evidence items
-        evidence_items: List[EvidenceItem] = []
-        if chat_request.include_evidence:
-            for citation in result.citations:
-                evidence_items.append(
-                    EvidenceItem(
-                        id=uuid4(),
-                        claim=result.answer[:200] if result.answer else "",
-                        source_type=citation.source_type,
-                        source_date=datetime.now(timezone.utc),
-                        source_snippet=citation.excerpt or "",
-                        confidence=citation.confidence,
-                        extraction_method="retrieval",
-                    )
-                )
-
-        # Build entity briefs
-        entities_mentioned: List[EntityBrief] = []
-        for entity in result.entities_mentioned:
-            if isinstance(entity, dict):
-                entities_mentioned.append(
-                    EntityBrief(
-                        id=uuid4(),
-                        name=entity.get("name", entity.get("canonical_name", "Unknown")),
-                        entity_type=entity.get("type", entity.get("entity_type", "unknown")),
-                        relevance_score=entity.get("confidence", 0.5),
-                    )
-                )
-
-        # Store assistant response
-        await message_repo.create_assistant_message(
-            conversation_id=conversation.id,
-            content=result.answer,
-            evidence_ids=[e.id for e in evidence_items] or None,
-            entity_ids=[e.id for e in entities_mentioned] or None,
-        )
-
-        # Update conversation timestamp
-        await message_repo.update_conversation_timestamp(conversation.id)
-
-        await db.commit()
-
-        # Generate inline prompts for low-confidence entities
-        suggested_prompts = generate_inline_prompts(
-            entities=[
-                {"name": e.name, "type": e.entity_type, "confidence": e.relevance_score, "id": str(e.id)}
-                for e in entities_mentioned
-            ],
-            evidence=[
-                {"type": e.source_type, "name": "", "confidence": e.confidence}
-                for e in evidence_items
-            ],
-        )
-
-        # Trigger async memory extraction (fire-and-forget, don't block response)
-        asyncio.create_task(
-            extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
-        )
-
-        return ChatResponse(
-            message=result.answer,
-            conversation_id=conversation.id,
-            evidence=evidence_items,
-            entities_mentioned=entities_mentioned,
-            confidence_score=result.confidence,
-            suggested_prompts=suggested_prompts,
-        )
-
-    finally:
-        if graph.is_connected:
-            await graph.close()
 
 
 @router.post("/stream")
