@@ -362,6 +362,11 @@ export const integrationsApi = {
       `/integrations/${sourceId}?delete_data=${deleteData}`,
       { method: "DELETE" },
     ),
+  syncSource: (sourceId: string) =>
+    apiRequest<import("@/types").SyncTriggerResponse>(
+      `/integrations/${sourceId}/sync`,
+      { method: "POST" },
+    ),
 };
 
 // Sync API

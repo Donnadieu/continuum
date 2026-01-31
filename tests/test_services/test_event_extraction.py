@@ -3,13 +3,13 @@
 Tests verify that:
 1. EventExtractor is called for calendar source types
 2. Episodes are extracted from calendar data
-3. Episodes are saved via MemoryService
+3. Episodes are saved via MemoryService with correct user_id (UUID)
 4. episodes_extracted count is returned correctly
 """
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from unittest.mock import AsyncMock, MagicMock, patch, call
+from uuid import uuid4, UUID
 
 import pytest
 
@@ -129,9 +129,9 @@ class TestEventExtractionIntegration:
                                 user_id=user_id,
                             )
 
-                            # Verify episode was saved
+                            # Verify episode was saved with UUID(user_id) as first arg
                             mock_memory_service.save_episode.assert_called_once_with(
-                                mock_episode
+                                UUID(user_id), mock_episode
                             )
 
                             # Verify result
@@ -287,8 +287,11 @@ class TestEventExtractionIntegration:
                                 raw_data=calendar_raw_data,
                             )
 
-                            # Verify all episodes were saved
+                            # Verify all episodes were saved with UUID(user_id)
                             assert mock_memory_service.save_episode.call_count == 3
+                            # Verify each call includes UUID(user_id) as first arg
+                            for call_args in mock_memory_service.save_episode.call_args_list:
+                                assert call_args[0][0] == UUID(user_id)
                             assert result["episodes_extracted"] == 3
 
     @pytest.mark.asyncio
@@ -442,3 +445,101 @@ class TestEventExtractorCalendarSource:
                             # Verify EventExtractor was called for both source types
                             mock_event_extractor.extract_from_raw.assert_called_once()
                             assert result["episodes_extracted"] == 1
+
+
+class TestSaveEpisodeUserIdConversion:
+    """Tests for user_id UUID conversion when saving episodes.
+
+    Regression tests for bug where save_episode was called without user_id,
+    causing TypeError: save_episode() missing required positional argument.
+    """
+
+    @pytest.fixture
+    def user_id(self):
+        """Create a test user ID as string (as passed to process_extraction)."""
+        return str(uuid4())
+
+    @pytest.mark.asyncio
+    async def test_save_episode_receives_uuid_not_string(self, user_id):
+        """Test that save_episode receives UUID type, not string."""
+        from backend.workers.tasks.sync_extraction import register_extraction_tasks
+        from backend.workers.base import task_registry
+
+        calendar_raw_data = {
+            "id": "event-uuid-test",
+            "summary": "UUID Test Event",
+            "start": "2024-01-16T09:00:00Z",  # String format from sync
+            "end": "2024-01-16T10:00:00Z",
+        }
+
+        mock_episode = EpisodeRecord.create(
+            user_id=user_id,
+            summary="UUID Test Event",
+            event_type=EventType.MEETING,
+            significance=Significance.MINOR,
+            confidence=0.95,
+            source_type="calendar",
+            source_id="event-uuid-test",
+        )
+
+        # Clear and re-register tasks
+        task_registry._handlers.pop("sync.process_extraction", None)
+        register_extraction_tasks()
+
+        with patch(
+            "backend.workers.tasks.sync_extraction.PersonExtractor"
+        ) as MockPersonExtractor:
+            with patch(
+                "backend.workers.tasks.sync_extraction.RelationshipExtractor"
+            ) as MockRelExtractor:
+                with patch(
+                    "backend.workers.tasks.sync_extraction.EventExtractor"
+                ) as MockEventExtractor:
+                    with patch(
+                        "backend.workers.tasks.sync_extraction.get_storage_service"
+                    ) as mock_storage:
+                        with patch(
+                            "backend.workers.tasks.sync_extraction.get_memory_service"
+                        ) as mock_memory:
+                            # Setup mocks
+                            mock_person_extractor = AsyncMock()
+                            mock_person_extractor.extract_and_store = AsyncMock(
+                                return_value=[]
+                            )
+                            MockPersonExtractor.return_value = mock_person_extractor
+
+                            mock_rel_extractor = AsyncMock()
+                            MockRelExtractor.return_value = mock_rel_extractor
+
+                            mock_event_extractor = AsyncMock()
+                            mock_event_extractor.extract_from_raw = AsyncMock(
+                                return_value=[mock_episode]
+                            )
+                            mock_event_extractor.create_participant_edges = AsyncMock()
+                            MockEventExtractor.return_value = mock_event_extractor
+
+                            mock_storage.return_value = MagicMock()
+                            mock_memory_service = AsyncMock()
+                            mock_memory_service.save_episode = AsyncMock()
+                            mock_memory.return_value = mock_memory_service
+
+                            handler = task_registry.get("sync.process_extraction")
+                            await handler(
+                                user_id=user_id,  # String user_id
+                                source_type="google_calendar",
+                                artifact_id="event-uuid-test",
+                                raw_data=calendar_raw_data,
+                            )
+
+                            # Verify save_episode was called with UUID, not string
+                            mock_memory_service.save_episode.assert_called_once()
+                            call_args = mock_memory_service.save_episode.call_args
+                            first_arg = call_args[0][0]
+
+                            # Must be UUID type, not string
+                            assert isinstance(first_arg, UUID), (
+                                f"Expected UUID type, got {type(first_arg).__name__}. "
+                                "save_episode must receive UUID(user_id), not string."
+                            )
+                            # Must match the original user_id
+                            assert str(first_arg) == user_id

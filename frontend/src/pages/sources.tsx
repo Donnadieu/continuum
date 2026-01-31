@@ -5,6 +5,7 @@
 import { useState, useEffect } from "react";
 import { SidebarLayout } from "@/components/layout";
 import { useSources, useDisconnectSource } from "@/hooks/use-continuum";
+import { integrationsApi } from "@/lib/api";
 import { Database } from "lucide-react";
 import {
   SourceCard,
@@ -86,6 +87,9 @@ export default function SourcesPage() {
   // Disconnect mutation
   const disconnectMutation = useDisconnectSource();
 
+  // Track which sources are currently syncing
+  const [syncingSourceIds, setSyncingSourceIds] = useState<Set<string>>(new Set());
+
   // Handle OAuth callback URL parameters
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -142,6 +146,39 @@ export default function SourcesPage() {
   const handleDisconnect = (source: SourceConfig, dataSource: DataSource) => {
     setSourceToDisconnect({ source, dataSource });
     setDisconnectDialogOpen(true);
+  };
+
+  // Handle sync click - triggers sync for a specific source
+  const handleSync = async (source: SourceConfig, dataSource: DataSource) => {
+    // Add to syncing set
+    setSyncingSourceIds((prev) => new Set(prev).add(dataSource.id));
+
+    try {
+      await integrationsApi.syncSource(dataSource.id);
+      toast({
+        title: "Sync started",
+        description: `Syncing ${source.name}. This may take a moment.`,
+      });
+      // Refetch to get updated sync status
+      refetch();
+    } catch (error) {
+      toast({
+        title: "Sync failed",
+        description: error instanceof Error ? error.message : "Failed to start sync.",
+        variant: "destructive",
+      });
+    } finally {
+      // Remove from syncing set after a delay to allow status to update
+      setTimeout(() => {
+        setSyncingSourceIds((prev) => {
+          const next = new Set(prev);
+          next.delete(dataSource.id);
+          return next;
+        });
+        // Refetch again to get final status
+        refetch();
+      }, 2000);
+    }
   };
 
   // Handle confirming disconnect - calls API
@@ -247,6 +284,8 @@ export default function SourcesPage() {
           connectedSources={connectedSources}
           isLoading={isLoading}
           onDisconnect={handleDisconnect}
+          onSync={handleSync}
+          syncingSourceIds={syncingSourceIds}
         />
       </div>
 

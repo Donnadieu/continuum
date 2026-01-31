@@ -224,6 +224,66 @@ class TestExtractFromCalendar:
         assert "Me" not in episodes[0].participant_names
         assert "Other Person" in episodes[0].participant_names
 
+    @pytest.mark.asyncio
+    async def test_extract_with_string_time_format(self):
+        """Test extraction when start/end are strings (from calendar_sync.py).
+
+        Regression test for bug where _parse_calendar_time expected dict
+        but calendar_sync.py returns string values for start/end.
+        """
+        extractor = EventExtractor()
+        user_id = str(uuid4())
+
+        # This is the format calendar_sync.py actually produces
+        calendar_data = {
+            "id": "sync-event-123",
+            "summary": "Synced Meeting",
+            "start": "2024-12-15T09:00:00Z",  # String, not dict!
+            "end": "2024-12-15T10:00:00Z",    # String, not dict!
+            "location": "Office",
+        }
+
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
+
+        assert len(episodes) == 1
+        episode = episodes[0]
+        assert episode.summary == "Synced Meeting"
+        assert episode.occurred_at is not None
+        assert episode.occurred_at.hour == 9
+        assert episode.ended_at is not None
+        assert episode.ended_at.hour == 10
+
+    @pytest.mark.asyncio
+    async def test_extract_multiple_with_string_times(self):
+        """Test extracting multiple events with string time format."""
+        extractor = EventExtractor()
+        user_id = str(uuid4())
+
+        calendar_data = {
+            "items": [
+                {
+                    "id": "event1",
+                    "summary": "Morning Sync",
+                    "start": "2024-12-15T09:00:00Z",
+                    "end": "2024-12-15T09:30:00Z",
+                },
+                {
+                    "id": "event2",
+                    "summary": "Afternoon Review",
+                    "start": "2024-12-15T14:00:00Z",
+                    "end": "2024-12-15T15:00:00Z",
+                },
+            ]
+        }
+
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
+
+        assert len(episodes) == 2
+        assert episodes[0].summary == "Morning Sync"
+        assert episodes[0].occurred_at.hour == 9
+        assert episodes[1].summary == "Afternoon Review"
+        assert episodes[1].occurred_at.hour == 14
+
 
 class TestExtractWithLLM:
     """Tests for _extract_with_llm method."""
@@ -425,6 +485,53 @@ class TestParseCalendarTime:
         """Test parsing None."""
         extractor = EventExtractor()
         result = extractor._parse_calendar_time(None)
+        assert result is None
+
+    def test_parse_string_datetime_utc(self):
+        """Test parsing string datetime with Z suffix (from calendar sync)."""
+        extractor = EventExtractor()
+        # This is the format returned by calendar_sync.py
+        time_str = "2024-12-15T14:30:00Z"
+
+        result = extractor._parse_calendar_time(time_str)
+
+        assert result is not None
+        assert result.year == 2024
+        assert result.month == 12
+        assert result.day == 15
+        assert result.hour == 14
+        assert result.minute == 30
+
+    def test_parse_string_datetime_with_timezone(self):
+        """Test parsing string datetime with timezone offset."""
+        extractor = EventExtractor()
+        time_str = "2024-12-15T14:30:00-05:00"
+
+        result = extractor._parse_calendar_time(time_str)
+
+        assert result is not None
+        assert result.hour == 14
+        assert result.minute == 30
+
+    def test_parse_string_date_only(self):
+        """Test parsing string date (all-day events from sync)."""
+        extractor = EventExtractor()
+        time_str = "2024-12-25"
+
+        result = extractor._parse_calendar_time(time_str)
+
+        assert result is not None
+        assert result.year == 2024
+        assert result.month == 12
+        assert result.day == 25
+
+    def test_parse_string_invalid(self):
+        """Test parsing invalid string returns None."""
+        extractor = EventExtractor()
+        time_str = "not-a-date"
+
+        result = extractor._parse_calendar_time(time_str)
+
         assert result is None
 
 

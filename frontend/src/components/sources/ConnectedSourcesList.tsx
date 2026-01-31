@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Clock,
   Unplug,
+  RefreshCw,
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 
@@ -25,6 +26,10 @@ export interface ConnectedSourcesListProps {
   isLoading?: boolean;
   /** Callback when user clicks Disconnect on a source */
   onDisconnect?: (source: SourceConfig, dataSource: DataSource) => void;
+  /** Callback when user clicks Sync on a source */
+  onSync?: (source: SourceConfig, dataSource: DataSource) => void;
+  /** Set of source IDs currently syncing */
+  syncingSourceIds?: Set<string>;
   /** Additional className for the container */
   className?: string;
 }
@@ -84,10 +89,14 @@ function ConnectedSourceRow({
   dataSource,
   sourceConfig,
   onDisconnect,
+  onSync,
+  isSyncing,
 }: {
   dataSource: DataSource;
   sourceConfig: SourceConfig;
   onDisconnect?: (source: SourceConfig, dataSource: DataSource) => void;
+  onSync?: (source: SourceConfig, dataSource: DataSource) => void;
+  isSyncing?: boolean;
 }) {
   const Icon = getSourceIcon(sourceConfig.provider);
 
@@ -96,6 +105,15 @@ function ConnectedSourceRow({
       onDisconnect(sourceConfig, dataSource);
     }
   };
+
+  const handleSync = () => {
+    if (onSync && !isSyncing) {
+      onSync(sourceConfig, dataSource);
+    }
+  };
+
+  // Show syncing status if currently syncing or if dataSource says syncing
+  const showSyncing = isSyncing || dataSource.syncStatus === "syncing";
 
   return (
     <div className="group flex items-center gap-3 sm:gap-4 p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors min-w-[320px]">
@@ -110,7 +128,7 @@ function ConnectedSourceRow({
           <span className="font-medium text-sm truncate">
             {sourceConfig.name}
           </span>
-          <SyncStatusBadge status={dataSource.syncStatus} />
+          <SyncStatusBadge status={showSyncing ? "syncing" : dataSource.syncStatus} />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground mt-0.5">
           <span className="whitespace-nowrap">
@@ -130,19 +148,32 @@ function ConnectedSourceRow({
         </div>
       </div>
 
-      {/* Disconnect button - visible on hover (desktop) or always (mobile) */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className={cn(
-          "shrink-0 text-xs text-muted-foreground hover:text-destructive",
-          "md:opacity-0 md:group-hover:opacity-100 transition-opacity"
-        )}
-        onClick={handleDisconnect}
-      >
-        <Unplug className="w-4 h-4 sm:mr-1" />
-        <span className="hidden sm:inline">Disconnect</span>
-      </Button>
+      {/* Action buttons - always visible */}
+      <div className="flex items-center gap-1 shrink-0">
+        {/* Sync button */}
+        <Button
+          variant="outline"
+          size="sm"
+          className="text-xs"
+          onClick={handleSync}
+          disabled={showSyncing}
+        >
+          <RefreshCw className={cn("w-4 h-4 sm:mr-1", showSyncing && "animate-spin")} />
+          <span className="hidden sm:inline">{showSyncing ? "Syncing" : "Sync"}</span>
+        </Button>
+
+        {/* Disconnect button */}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-xs text-muted-foreground hover:text-destructive"
+          onClick={handleDisconnect}
+          disabled={showSyncing}
+        >
+          <Unplug className="w-4 h-4 sm:mr-1" />
+          <span className="hidden sm:inline">Disconnect</span>
+        </Button>
+      </div>
     </div>
   );
 }
@@ -154,6 +185,8 @@ export function ConnectedSourcesList({
   connectedSources,
   isLoading,
   onDisconnect,
+  onSync,
+  syncingSourceIds,
   className,
 }: ConnectedSourcesListProps) {
   // Loading state
@@ -213,6 +246,8 @@ export function ConnectedSourcesList({
             dataSource={dataSource}
             sourceConfig={sourceConfig}
             onDisconnect={onDisconnect}
+            onSync={onSync}
+            isSyncing={syncingSourceIds?.has(dataSource.id)}
           />
         ))}
       </div>

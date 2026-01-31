@@ -156,24 +156,40 @@ class EventExtractor:
             llm_output, user_id, source_type, source_id
         )
 
-    def _parse_calendar_time(self, time_obj: Dict[str, Any]) -> Optional[datetime]:
-        """Parse calendar time objects (dateTime or date)."""
-        if not time_obj:
+    def _parse_calendar_time(self, time_value: Any) -> Optional[datetime]:
+        """Parse calendar time - handles both dict format and string format.
+
+        Supports:
+        - Dict with dateTime key: {"dateTime": "2024-01-15T10:00:00Z"}
+        - Dict with date key: {"date": "2024-01-15"}
+        - Direct string: "2024-01-15T10:00:00Z" or "2024-01-15"
+        """
+        if not time_value:
             return None
 
-        date_time_str = time_obj.get("dateTime")
-        if date_time_str:
+        # Handle string format directly (from our sync)
+        if isinstance(time_value, str):
             try:
-                return datetime.fromisoformat(date_time_str.replace("Z", "+00:00"))
+                return datetime.fromisoformat(time_value.replace("Z", "+00:00"))
             except ValueError:
-                logger.warning("Could not parse dateTime", value=date_time_str)
+                logger.warning("Could not parse time string", value=time_value)
+                return None
 
-        date_str = time_obj.get("date")
-        if date_str:
-            try:
-                return datetime.fromisoformat(date_str)
-            except ValueError:
-                logger.warning("Could not parse date", value=date_str)
+        # Handle dict format (from Google API directly)
+        if isinstance(time_value, dict):
+            date_time_str = time_value.get("dateTime")
+            if date_time_str:
+                try:
+                    return datetime.fromisoformat(date_time_str.replace("Z", "+00:00"))
+                except ValueError:
+                    logger.warning("Could not parse dateTime", value=date_time_str)
+
+            date_str = time_value.get("date")
+            if date_str:
+                try:
+                    return datetime.fromisoformat(date_str)
+                except ValueError:
+                    logger.warning("Could not parse date", value=date_str)
 
         return None
 

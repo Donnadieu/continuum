@@ -8,6 +8,7 @@ Handles extraction of entities from raw artifacts after sync:
 
 import structlog
 from typing import Any
+from uuid import UUID
 
 from backend.extractors.person import PersonExtractor
 from backend.extractors.relationship import RelationshipExtractor
@@ -146,7 +147,7 @@ def register_extraction_tasks() -> None:
                 # Save episodes via MemoryService and index in Neo4j
                 for episode in episodes:
                     try:
-                        await memory_service.save_episode(episode)
+                        await memory_service.save_episode(UUID(user_id), episode)
                         # Create participant edges in graph if available
                         if graph and graph.is_connected:
                             await event_extractor.create_participant_edges(

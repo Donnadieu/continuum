@@ -174,7 +174,7 @@ async def trigger_sync(
     """
     from backend.db.repositories import DataSourceRepository
     from backend.core.enums import SyncStatus
-    from backend.services.background_sync import is_sync_running_for_user
+    from backend.services.background_sync import is_sync_running_for_user, trigger_background_sync
 
     repo = DataSourceRepository(db)
 
