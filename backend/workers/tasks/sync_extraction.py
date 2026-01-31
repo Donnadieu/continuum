@@ -3,6 +3,7 @@
 Handles extraction of entities from raw artifacts after sync:
 - Person extraction
 - Relationship extraction
+- Event/Episode extraction
 """
 
 import structlog
@@ -10,6 +11,7 @@ from typing import Any
 
 from backend.extractors.person import PersonExtractor
 from backend.extractors.relationship import RelationshipExtractor
+from backend.extractors.event import EventExtractor
 from backend.memory.service import get_memory_service
 from backend.storage.interface import get_storage_service
 from backend.workers.base import task_registry
@@ -51,6 +53,7 @@ def register_extraction_tasks() -> None:
             "source_type": source_type,
             "persons_extracted": 0,
             "relationships_extracted": 0,
+            "episodes_extracted": 0,
             "errors": [],
         }
 
@@ -93,6 +96,10 @@ def register_extraction_tasks() -> None:
             graph=graph,
             memory_service=memory_service,
         )
+        event_extractor = EventExtractor(
+            storage_service=storage,
+            graph_service=graph,
+        )
 
         try:
             # Extract persons
@@ -128,12 +135,46 @@ def register_extraction_tasks() -> None:
                     artifact_id=artifact_id,
                 )
 
+            # Extract episodes/events from calendar data
+            # source_type can be "calendar" or "google_calendar"
+            if source_type in ("calendar", "google_calendar"):
+                episodes = await event_extractor.extract_from_raw(
+                    raw_data=raw_data,
+                    source_type="calendar",
+                    user_id=user_id,
+                )
+                # Save episodes via MemoryService and index in Neo4j
+                for episode in episodes:
+                    try:
+                        await memory_service.save_episode(episode)
+                        # Create participant edges in graph if available
+                        if graph and graph.is_connected:
+                            await event_extractor.create_participant_edges(
+                                episode=episode,
+                                person_ids={},  # Person IDs would come from person extraction
+                            )
+                    except Exception as e:
+                        logger.error(
+                            "Failed to save episode",
+                            episode_id=episode.id,
+                            error=str(e),
+                        )
+                        result["errors"].append(f"Episode save failed: {str(e)}")
+
+                result["episodes_extracted"] = len(episodes)
+                logger.info(
+                    "Extracted EpisodeRecords from calendar to Storage via MemoryService",
+                    count=len(episodes),
+                    artifact_id=artifact_id,
+                )
+
             logger.info(
                 "Extraction complete",
                 source_type=source_type,
                 artifact_id=artifact_id,
                 persons=result["persons_extracted"],
                 relationships=result["relationships_extracted"],
+                episodes=result["episodes_extracted"],
             )
 
         except Exception as e:

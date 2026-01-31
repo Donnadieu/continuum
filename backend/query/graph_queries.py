@@ -141,6 +141,61 @@ async def query_relationships(
     return evidence
 
 
+def _parse_time_context(time_context: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Parse time context string into date range.
+
+    Args:
+        time_context: Natural language time context (e.g., "today", "this week", "yesterday")
+
+    Returns:
+        Tuple of (start_date, end_date) in ISO format, or (None, None) if not parseable
+    """
+    if not time_context:
+        return None, None
+
+    from datetime import datetime, timedelta, timezone
+
+    time_context_lower = time_context.lower().strip()
+    today = datetime.now(timezone.utc).date()
+
+    if time_context_lower in ("today", "now", "current"):
+        start = today.isoformat()
+        end = (today + timedelta(days=1)).isoformat()
+        return start, end
+    elif time_context_lower == "yesterday":
+        start = (today - timedelta(days=1)).isoformat()
+        end = today.isoformat()
+        return start, end
+    elif time_context_lower == "tomorrow":
+        start = (today + timedelta(days=1)).isoformat()
+        end = (today + timedelta(days=2)).isoformat()
+        return start, end
+    elif time_context_lower in ("this week", "week"):
+        # Start of week (Monday)
+        start_of_week = today - timedelta(days=today.weekday())
+        end_of_week = start_of_week + timedelta(days=7)
+        return start_of_week.isoformat(), end_of_week.isoformat()
+    elif time_context_lower in ("next week",):
+        start_of_week = today - timedelta(days=today.weekday())
+        next_week_start = start_of_week + timedelta(days=7)
+        next_week_end = next_week_start + timedelta(days=7)
+        return next_week_start.isoformat(), next_week_end.isoformat()
+    elif time_context_lower in ("last week", "past week"):
+        start_of_week = today - timedelta(days=today.weekday())
+        last_week_start = start_of_week - timedelta(days=7)
+        return last_week_start.isoformat(), start_of_week.isoformat()
+    elif time_context_lower in ("this month", "month"):
+        start = today.replace(day=1).isoformat()
+        # First day of next month
+        if today.month == 12:
+            end = today.replace(year=today.year + 1, month=1, day=1).isoformat()
+        else:
+            end = today.replace(month=today.month + 1, day=1).isoformat()
+        return start, end
+
+    return None, None
+
+
 async def query_episodes(
     graph: Neo4jService,
     user_id: str,
@@ -153,7 +208,7 @@ async def query_episodes(
         graph: Neo4j service for graph queries
         user_id: User ID for data isolation
         entities: List of entity names to search
-        time_context: Optional time filter context
+        time_context: Optional time filter context (e.g., "today", "this week")
 
     Returns:
         List of episode evidence
@@ -161,31 +216,42 @@ async def query_episodes(
     if not graph or not graph.is_connected:
         return []
 
+    # Parse time context into date range
+    start_date, end_date = _parse_time_context(time_context)
+
+    # Build time filter clause
+    time_filter = ""
+    params: dict = {"user_id": user_id}
+
+    if start_date and end_date:
+        time_filter = "AND ep.occurred_at >= $start_date AND ep.occurred_at < $end_date"
+        params["start_date"] = start_date
+        params["end_date"] = end_date
+
     # Query for episodes involving named entities
     if entities:
-        cypher = """
-        MATCH (e {user_id: $user_id})-[:PARTICIPATED_IN]->(ep:Episode)
+        cypher = f"""
+        MATCH (e {{user_id: $user_id}})-[:PARTICIPATED_IN]->(ep:Episode)
         WHERE (e:Entity OR e:PersonRecord)
           AND (toLower(e.canonical_name) IN $names
                OR toLower(e.name) IN $names)
-        RETURN ep {.*} as episode
+          {time_filter}
+        RETURN ep {{.*}} as episode
         ORDER BY ep.occurred_at DESC
-        LIMIT 10
+        LIMIT 20
         """
-        names_lower = [name.lower() for name in entities]
-        results = await graph.query(
-            cypher,
-            {"user_id": user_id, "names": names_lower},
-        )
+        params["names"] = [name.lower() for name in entities]
+        results = await graph.query(cypher, params)
     else:
-        # Get recent episodes without entity filter
-        cypher = """
-        MATCH (ep:Episode {user_id: $user_id})
-        RETURN ep {.*} as episode
+        # Get episodes without entity filter (use time filter if present)
+        cypher = f"""
+        MATCH (ep:Episode {{user_id: $user_id}})
+        WHERE true {time_filter}
+        RETURN ep {{.*}} as episode
         ORDER BY ep.occurred_at DESC
-        LIMIT 10
+        LIMIT 20
         """
-        results = await graph.query(cypher, {"user_id": user_id})
+        results = await graph.query(cypher, params)
 
     evidence = []
     for result in results:

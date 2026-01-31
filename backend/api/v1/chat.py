@@ -409,25 +409,31 @@ async def stream_message(
                         role = "User" if msg["role"] == "user" else "Assistant"
                         history_text += f"{role}: {msg['content']}\n"
 
+                # Get current date for context
+                today = datetime.now(timezone.utc).strftime("%A, %B %d, %Y")
+
                 conversational_prompt = f"""You are Continuum, a personal AI assistant.
 
-STYLE:
-- Brief and direct - match the length and energy of the user's message
-- Natural variety - don't start every response the same way
-- No filler phrases like "Great to hear from you" or "That's a great question"
-- No emojis unless the user uses them first
-- Skip greetings if already in conversation flow
+Today's date: {today}
 
-RESPOND NATURALLY:
-- Short messages get short replies
-- Questions get direct answers
-- Casual chat stays casual
-- If you can help with their emails, calendar, or notes, mention it naturally when relevant
-- When user refers to something from the conversation (like "her", "that", "it"), use the conversation history to understand context
+PROVENANCE RULE (ABSOLUTE - NEVER VIOLATE):
+This message has NO user data attached. You have ZERO information about the user's:
+- Calendar, events, meetings, schedule
+- Contacts, people, relationships
+- Emails, notes, files
+- Any personal facts about their life
+
+For ANY question about personal data: say "I don't have that information stored"
+NEVER invent, guess, or fabricate ANY information. Say "I don't know" rather than guess.
+
+STYLE:
+- Brief and direct
+- No filler phrases
+- Use conversation history for context (like "her", "that", "it")
 {history_text}
 User: {chat_request.message}
 
-Reply naturally:"""
+Reply honestly. Say "I don't have that information" for personal data questions:"""
 
                 full_response = ""
                 async for token in llm.generate_stream(
@@ -471,7 +477,12 @@ Reply naturally:"""
                     history_text += f"{role}: {msg['content']}\n"
                 history_text += "\n"
 
-            prompt = f"""You are answering questions for {user_name} based on their personal knowledge base.
+            # Get current date for context
+            today = datetime.now(timezone.utc).strftime("%A, %B %d, %Y")
+
+            prompt = f"""You are answering questions for {user_name}.
+
+Today's date: {today}
 
 {context_text}
 {history_text}Evidence from their data:
@@ -479,14 +490,20 @@ Reply naturally:"""
 
 Query: {chat_request.message}
 
-When the user refers to something from the conversation (like "her", "that", "it", "more"), use the conversation history to understand context.
-Provide a helpful, personalized response:"""
+PROVENANCE RULE (ABSOLUTE - NEVER VIOLATE):
+You can ONLY state facts that appear in the "Evidence" section above.
+- If the evidence doesn't answer the question: say "I don't have that information"
+- NEVER invent, guess, or fabricate ANY information (names, dates, places, events, facts)
+- It is ALWAYS better to say "I don't know" than to make something up
+- Use conversation history for context (like "her", "that", "it")
+
+Respond based ONLY on the evidence. Say "I don't have that information" if evidence is missing:"""
 
             # Stream response tokens
             full_response = ""
             async for token in llm.generate_stream(
                 prompt=prompt,
-                system_prompt="You are a helpful personal assistant with access to the user's memories, contacts, and calendar. Address them personally and reference specific details from the evidence.",
+                system_prompt="You are a helpful personal assistant. ONLY use information from the provided evidence. If the evidence doesn't contain the answer, say you don't have that information. NEVER fabricate data.",
                 temperature=0.3,
             ):
                 full_response += token
