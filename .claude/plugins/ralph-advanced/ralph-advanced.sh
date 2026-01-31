@@ -185,6 +185,14 @@ PYEOF
     rm -f "$temp_file" 2>/dev/null || true
 }
 
+#------------------------------------------------------------------------------
+# Archive Previous Findings
+#------------------------------------------------------------------------------
+
+# Archive previous findings files before starting a new session
+# Called from run_orchestration() for fresh runs only (not resume)
+# This preserves findings history across workflow runs
+
 # Cleanup function for error trap
 cleanup_on_error() {
     local exit_code=$?
@@ -213,6 +221,7 @@ MAX_QA_CYCLES=3
 MAX_TOTAL_ITERATIONS=20
 SKIP_SIMPLIFY=false
 SKIP_QA=false
+SKIP_REVIEW=false
 SKIP_PERMISSIONS=false
 RESUME=false
 INPUT_FILE=""
@@ -509,8 +518,8 @@ run_claude_capture() {
     get_claude_args "$phase"
 
     if [[ -n "$TIMEOUT_CMD" ]]; then
-        # Use timeout/gtimeout command
-        CLAUDE_OUTPUT=$("$TIMEOUT_CMD" --signal=TERM "$CLAUDE_TIMEOUT" claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
+        # Use timeout/gtimeout command with pipe + --print pattern for reliable skill/agent execution
+        CLAUDE_OUTPUT=$("$TIMEOUT_CMD" --signal=TERM "$CLAUDE_TIMEOUT" bash -c 'echo "$1" | claude '"${CLAUDE_ARGS[*]}"' --print 2>&1' _ "$prompt") || exit_code=$?
 
         if [[ $exit_code -eq 124 ]]; then
             log_error "Claude timed out after ${CLAUDE_TIMEOUT}s in Phase $phase"
@@ -519,8 +528,8 @@ run_claude_capture() {
         fi
     else
         # Fallback: run without timeout on systems without timeout/gtimeout (e.g., macOS)
-        # Note: Install coreutils for timeout support: brew install coreutils
-        CLAUDE_OUTPUT=$(claude "${CLAUDE_ARGS[@]}" -p "$prompt" 2>&1) || exit_code=$?
+        # Use pipe + --print pattern (same as run_claude) for reliable skill/agent execution
+        CLAUDE_OUTPUT=$(echo "$prompt" | claude "${CLAUDE_ARGS[@]}" --print 2>&1) || exit_code=$?
     fi
 
     echo "$CLAUDE_OUTPUT"
@@ -568,6 +577,7 @@ Options:
   --max-iterations N       Maximum iterations per phase (default: 50)
   --skip-simplify          Skip Phase 3 (Code Simplifier)
   --skip-qa                Skip Phase 4 (QA Assessment)
+  --skip-review            Skip Phase 5 (Code Review)
   --skip-permissions       ⚠️  DANGEROUS: Bypass all permission checks (requires confirmation)
   --resume                 Resume from last saved state
   -h, --help               Show this help message
@@ -697,103 +707,65 @@ check_prerequisites() {
 }
 
 #------------------------------------------------------------------------------
-# Session Archiving
+# Session Reset
 #------------------------------------------------------------------------------
 
-# Archive previous session files before starting a new session
-# Called when --resume is NOT passed to prevent overwriting previous work
-# Archives: prd.json, progress.txt, orchestration.json, review-findings.json, qa-findings.json
-archive_previous_session() {
+# Archive previous session and reset state for fresh run
+# Called when --resume is NOT passed
+archive_and_reset() {
     local prd_path="$SCRIPT_DIR/ralph-simple/prd.json"
-    local progress_path="$SCRIPT_DIR/ralph-simple/progress.txt"
-    local orchestration_path="$STATE_DIR/orchestration.json"
-    local review_findings_path="$STATE_DIR/review-findings.json"
-    local qa_findings_path="$STATE_DIR/qa-findings.json"
+    local archive_dir=""
 
-    # Only archive if there's a meaningful session (prd.json must exist)
-    # If only state files exist without prd.json, it's an incomplete session - clean up instead
-    if [[ ! -f "$prd_path" ]]; then
-        # Clean up orphaned state files from incomplete sessions
-        local cleaned=0
-        if [[ -f "$orchestration_path" ]]; then
-            rm -f "$orchestration_path"
-            cleaned=$((cleaned + 1))
-        fi
-        if [[ -f "$review_findings_path" ]]; then
-            rm -f "$review_findings_path"
-            cleaned=$((cleaned + 1))
-        fi
-        if [[ -f "$qa_findings_path" ]]; then
-            rm -f "$qa_findings_path"
-            cleaned=$((cleaned + 1))
-        fi
-        if [[ $cleaned -gt 0 ]]; then
-            log_info "Cleaned up $cleaned orphaned state file(s) from incomplete session."
-        else
-            log_info "No previous session to archive."
-        fi
+    # All files to archive and delete
+    local -a files=(
+        "$SCRIPT_DIR/ralph-simple/prd.json"
+        "$SCRIPT_DIR/ralph-simple/progress.txt"
+        "$STATE_DIR/orchestration.json"
+        "$STATE_DIR/qa-findings.json"
+        "$STATE_DIR/qa-findings.md"
+        "$STATE_DIR/review-findings.json"
+        "$STATE_DIR/review-findings.md"
+    )
+
+    # Check if any files exist
+    local has_files=false
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] && has_files=true && break
+    done
+
+    if [[ "$has_files" == "false" ]]; then
+        log_info "No previous session to archive."
         return 0
     fi
 
-    # Extract branch name from existing PRD for archive folder naming
-    local branch_name=""
-    branch_name=$(python3 -c "import json; print(json.load(open('$prd_path')).get('branchName', 'unknown'))" 2>/dev/null || echo "unknown")
-
-    # Sanitize branch name for use in directory name (replace / with -)
-    branch_name=$(echo "$branch_name" | tr '/' '-' | tr -cd '[:alnum:]-_')
-    if [[ -z "$branch_name" ]]; then
-        branch_name="unknown"
+    # Create archive directory (use branch name from PRD if available)
+    local branch_name="unknown"
+    if [[ -f "$prd_path" ]]; then
+        branch_name=$(python3 -c "import json; print(json.load(open('$prd_path')).get('branchName', 'unknown'))" 2>/dev/null || echo "unknown")
+        branch_name=$(echo "$branch_name" | tr '/' '-' | tr -cd '[:alnum:]-_')
+        [[ -z "$branch_name" ]] && branch_name="unknown"
     fi
 
-    # Create archive directory with date and branch name
-    local date_prefix
-    date_prefix=$(date +"%Y-%m-%d")
-    local archive_dir="$SCRIPT_DIR/ralph-simple/archive/${date_prefix}-${branch_name}"
+    archive_dir="$SCRIPT_DIR/ralph-simple/archive/$(date +%Y-%m-%d)-${branch_name}"
+    [[ -d "$archive_dir" ]] && archive_dir="${archive_dir}-$(date +%H%M%S)"
 
-    # If archive already exists for today with same branch, add timestamp
-    if [[ -d "$archive_dir" ]]; then
-        local timestamp
-        timestamp=$(date +"%H%M%S")
-        archive_dir="${archive_dir}-${timestamp}"
-    fi
+    mkdir -p "$archive_dir" || {
+        log_error "Failed to create archive directory: $archive_dir"
+        return 1
+    }
 
-    mkdir -p "$archive_dir"
     log_info "Archiving previous session to: $archive_dir"
 
-    # Archive each file if it exists
-    local archived_count=0
+    # Archive and delete each file
+    local count=0
+    for f in "${files[@]}"; do
+        if [[ -f "$f" ]]; then
+            local fname=$(basename "$f")
+            cp "$f" "$archive_dir/$fname" && rm -f "$f" && count=$((count + 1))
+        fi
+    done
 
-    if [[ -f "$prd_path" ]]; then
-        mv "$prd_path" "$archive_dir/prd.json"
-        log_info "  Archived: prd.json"
-        archived_count=$((archived_count + 1))
-    fi
-
-    if [[ -f "$progress_path" ]]; then
-        mv "$progress_path" "$archive_dir/progress.txt"
-        log_info "  Archived: progress.txt"
-        archived_count=$((archived_count + 1))
-    fi
-
-    if [[ -f "$orchestration_path" ]]; then
-        mv "$orchestration_path" "$archive_dir/orchestration.json"
-        log_info "  Archived: orchestration.json"
-        archived_count=$((archived_count + 1))
-    fi
-
-    if [[ -f "$review_findings_path" ]]; then
-        mv "$review_findings_path" "$archive_dir/review-findings.json"
-        log_info "  Archived: review-findings.json"
-        archived_count=$((archived_count + 1))
-    fi
-
-    if [[ -f "$qa_findings_path" ]]; then
-        mv "$qa_findings_path" "$archive_dir/qa-findings.json"
-        log_info "  Archived: qa-findings.json"
-        archived_count=$((archived_count + 1))
-    fi
-
-    log_success "Archived $archived_count file(s) from previous session."
+    log_success "Archived $count file(s). State reset for fresh run."
     return 0
 }
 
@@ -809,7 +781,7 @@ _init_state_impl() {
 
     # Use Python for safe JSON construction to prevent injection
     # H-8 FIX: Add schema_version for forward compatibility
-    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$STATE_SCHEMA_VERSION" << 'PYEOF'
+    python3 - "$STATE_FILE" "$input_file" "$timestamp" "$MAX_REVIEW_CYCLES" "$MAX_QA_CYCLES" "$MAX_TOTAL_ITERATIONS" "$SKIP_SIMPLIFY" "$SKIP_QA" "$SKIP_REVIEW" "$STATE_SCHEMA_VERSION" << 'PYEOF'
 import json
 import sys
 
@@ -821,7 +793,8 @@ max_qa_cycles = int(sys.argv[5])
 max_total_iterations = int(sys.argv[6])
 skip_simplify = sys.argv[7].lower() == "true"
 skip_qa = sys.argv[8].lower() == "true"
-schema_version = sys.argv[9]
+skip_review = sys.argv[9].lower() == "true"
+schema_version = sys.argv[10]
 
 state = {
     "schema_version": schema_version,
@@ -842,6 +815,7 @@ state = {
     "max_total_iterations": max_total_iterations,
     "skip_simplify": skip_simplify,
     "skip_qa": skip_qa,
+    "skip_review": skip_review,
     "feature_branch": None,
     "qa_findings_file": None,
     "review_findings_file": None,
@@ -854,6 +828,15 @@ state = {
 with open(state_file, 'w') as f:
     json.dump(state, f, indent=4)
 PYEOF
+    local py_exit=$?
+    if [[ $py_exit -ne 0 ]]; then
+        log_error "Python failed to create state file (exit code: $py_exit)"
+        return 1
+    fi
+    if [[ ! -f "$STATE_FILE" ]]; then
+        log_error "State file was not created: $STATE_FILE"
+        return 1
+    fi
     log_info "Initialized state file: $STATE_FILE"
 }
 
@@ -963,6 +946,7 @@ PYEOF
     # Restore configuration from state (use internal get to avoid nested locking)
     SKIP_SIMPLIFY=$(_get_state_impl "skip_simplify" 2>/dev/null || echo "false")
     SKIP_QA=$(_get_state_impl "skip_qa" 2>/dev/null || echo "false")
+    SKIP_REVIEW=$(_get_state_impl "skip_review" 2>/dev/null || echo "false")
     MAX_REVIEW_CYCLES=$(_get_state_impl "max_review_cycles" 2>/dev/null || echo "5")
     MAX_QA_CYCLES=$(_get_state_impl "max_qa_cycles" 2>/dev/null || echo "3")
     MAX_TOTAL_ITERATIONS=$(_get_state_impl "max_total_iterations" 2>/dev/null || echo "20")
@@ -1395,6 +1379,12 @@ run_phase_3_simplify() {
 run_phase_5_review() {
     log_info "=== Phase 5: Code Review ==="
 
+    if [[ "$SKIP_REVIEW" == "true" ]]; then
+        log_info "Phase 5 skipped (--skip-review flag)."
+        update_state "phase_status.review" '"skipped"'
+        return 0
+    fi
+
     update_state "current_phase" '"review"'
     update_state "phase_status.review" '"running"'
 
@@ -1411,25 +1401,24 @@ run_phase_5_review() {
 
     local prompt_file="$PROMPTS_DIR/phase5-review.md"
 
+    # Clear any previous findings files so we can detect fresh creation
+    local findings_json="$STATE_DIR/review-findings.json"
+    local findings_md="$STATE_DIR/review-findings.md"
+    rm -f "$findings_json" "$findings_md"
+
     if [[ -f "$prompt_file" ]]; then
-        local review_output
-        run_claude_capture 5 "$(cat "$prompt_file")"
-        review_output="$CLAUDE_OUTPUT"
+        run_claude 5 "$(cat "$prompt_file")"
 
         # Unset exported variables to prevent leakage to other processes
         unset CODE_REVIEW_PARSEABLE
 
-        # Check for review findings and save to state
-        # Phase 5 outputs REVIEW_STATUS=FINDINGS when issues found (saved to state/review-findings.json)
-        # Phase 5 outputs REVIEW_STATUS=CLEAN when no issues found
-        if echo "$review_output" | grep -qE "REVIEW_STATUS=FINDINGS"; then
+        # Check if findings file was created - that's the completion signal
+        if [[ -f "$findings_json" ]] && [[ -s "$findings_json" ]]; then
             log_info "Review findings saved to state/review-findings.json (and state/review-findings.md)."
-            # Record the findings file path in state
             update_state "review_findings_file" '"state/review-findings.json"'
             update_state "phase_status.review" '"completed_with_findings"'
             log_success "Phase 5 (Review) completed - findings recorded."
         else
-            # REVIEW_STATUS=CLEAN or no issues found
             update_state "phase_status.review" '"completed"'
             log_success "Phase 5 (Review) completed - no issues found."
         fi
@@ -1457,28 +1446,23 @@ run_phase_4_qa() {
 
     local prompt_file="$PROMPTS_DIR/phase4-qa.md"
 
-    if [[ -f "$prompt_file" ]]; then
-        local qa_output
-        run_claude_capture 4 "$(cat "$prompt_file")"
-        qa_output="$CLAUDE_OUTPUT"
+    # Clear any previous findings files so we can detect fresh creation
+    local findings_json="$STATE_DIR/qa-findings.json"
+    local findings_md="$STATE_DIR/qa-findings.md"
+    rm -f "$findings_json" "$findings_md"
 
-        # Check for QA findings and save to state
-        # Phase 4 outputs QA_STATUS=FINDINGS when issues found (saved to state/qa-findings.json + qa-findings.md)
-        # Phase 4 outputs QA_STATUS=COMPLETE when all checks pass
-        # Phase 4 outputs QA_STATUS=SKIPPED when feature is not QAable
-        # No remediation loop - findings are output as JSON + MD for human review
-        if echo "$qa_output" | grep -qE "QA_STATUS=FINDINGS"; then
+    if [[ -f "$prompt_file" ]]; then
+        # Use file-based detection instead of stdout parsing
+        # This is more reliable as Claude may not always output parseable markers
+        run_claude 4 "$(cat "$prompt_file")"
+
+        # Check if findings file was created - that's the completion signal
+        if [[ -f "$findings_json" ]] && [[ -s "$findings_json" ]]; then
             log_info "QA findings saved to state/qa-findings.json (and state/qa-findings.md)."
-            # Record the findings file path in state
             update_state "qa_findings_file" '"state/qa-findings.json"'
             update_state "phase_status.qa" '"completed_with_findings"'
             log_success "Phase 4 (QA) completed - findings recorded."
-        elif echo "$qa_output" | grep -qE "QA_STATUS=SKIPPED"; then
-            log_info "Feature not QAable - proceeding to Phase 5 (Review)."
-            update_state "phase_status.qa" '"skipped"'
-            log_success "Phase 4 (QA) completed - skipped (not QAable)."
         else
-            # QA_STATUS=COMPLETE or no issues found
             update_state "phase_status.qa" '"completed"'
             log_success "Phase 4 (QA) completed - all checks passed."
         fi
@@ -1502,6 +1486,7 @@ run_orchestration() {
     log_info "Max iterations: $MAX_ITERATIONS"
     log_info "Skip simplify: $SKIP_SIMPLIFY"
     log_info "Skip QA: $SKIP_QA"
+    log_info "Skip review: $SKIP_REVIEW"
 
     # Determine starting phase
     local start_phase_idx=0
@@ -1614,6 +1599,10 @@ parse_args() {
                 SKIP_QA=true
                 shift
                 ;;
+            --skip-review)
+                SKIP_REVIEW=true
+                shift
+                ;;
             --skip-permissions)
                 SKIP_PERMISSIONS=true
                 shift
@@ -1682,9 +1671,18 @@ main() {
         load_state
         determine_resume_point
     else
-        # Archive previous session before starting fresh
-        archive_previous_session
-        init_state "$INPUT_FILE"
+        # Archive and reset for fresh run
+        archive_and_reset
+        if ! init_state "$INPUT_FILE"; then
+            log_error "Failed to initialize state file."
+            exit 1
+        fi
+        # Verify orchestration.json was created (source of truth)
+        if [[ ! -f "$STATE_FILE" ]]; then
+            log_error "State file not created: $STATE_FILE"
+            log_error "This is a critical error - orchestration.json is the source of truth."
+            exit 1
+        fi
     fi
 
     # Run orchestration

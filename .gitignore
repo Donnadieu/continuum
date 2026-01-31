@@ -83,3 +83,12 @@ epic-google-sync/
 .claude/plugins/ralph-orchestrator/
 .claude/skills/dev-browser/profiles/
 .claude/settings.local.json
+
+# Ralph Advanced working files (not tracked - regenerated each run)
+.claude/plugins/ralph-advanced/ralph-simple/prd.json
+.claude/plugins/ralph-advanced/ralph-simple/progress.txt
+.claude/plugins/ralph-advanced/ralph-simple/archive/
+.claude/plugins/ralph-advanced/state/**
+
+# Ralph Advanced generated files (not tracked - regenerated each run)
+.claude/plugins/ralph-advanced/ralph-simple/**
