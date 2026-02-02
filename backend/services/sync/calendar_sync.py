@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import structlog
 from google.oauth2.credentials import Credentials
@@ -56,10 +56,12 @@ async def _process_events(
             status=event.get("status", "confirmed"),
         )
 
+        # Use deterministic UUID based on event ID for idempotent writes
+        memory_id = uuid5(NAMESPACE_URL, f"calendar:{event['id']}")
         await storage.write_memory(
             user_id=user_id,
             memory_type="calendar_event",
-            memory_id=uuid4(),
+            memory_id=memory_id,
             data=event_data,
         )
         items_synced += 1
