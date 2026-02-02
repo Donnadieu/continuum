@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from googleapiclient.errors import HttpError
 
 from backend.services.sync.contacts_sync import (
     MAX_PAGE_SIZE,
@@ -523,3 +524,131 @@ class TestIntegration:
         assert len(alice["email_addresses"]) == 2
         assert "alice@work.com" in alice["email_addresses"]
         assert "alice@personal.com" in alice["email_addresses"]
+
+
+class TestSyncContacts410Error:
+    """Tests for 410 error handling in contacts sync."""
+
+    @pytest.mark.asyncio
+    async def test_410_error_triggers_full_resync(
+        self, mock_storage, mock_credentials, sample_contact
+    ):
+        """Test that 410 error triggers a full resync with cursor=None."""
+        user_id = uuid4()
+        call_count = 0
+
+        def mock_execute():
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                # First call with sync token raises 410
+                resp = MagicMock()
+                resp.status = 410
+                raise HttpError(resp, b"Sync token expired")
+            else:
+                # Retry without sync token succeeds
+                return {
+                    "connections": [sample_contact],
+                    "nextSyncToken": "new_sync_token",
+                }
+
+        mock_connections_list = MagicMock()
+        mock_connections_list.execute.side_effect = mock_execute
+
+        mock_connections = MagicMock()
+        mock_connections.list.return_value = mock_connections_list
+
+        mock_people = MagicMock()
+        mock_people.connections.return_value = mock_connections
+
+        mock_service = MagicMock()
+        mock_service.people.return_value = mock_people
+
+        with patch("backend.services.sync.contacts_sync.build", return_value=mock_service):
+            items_synced, cursor, raw_items = await sync_contacts(
+                user_id=user_id,
+                credentials=mock_credentials,
+                storage=mock_storage,
+                cursor="old_expired_token",
+            )
+
+        # Should have succeeded after retry
+        assert items_synced == 1
+        assert cursor == "new_sync_token"
+        assert len(raw_items) == 1
+        # Should have been called twice (first with token, then without)
+        assert call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_non_410_error_is_raised(
+        self, mock_storage, mock_credentials
+    ):
+        """Test that non-410 errors are re-raised."""
+        user_id = uuid4()
+
+        resp = MagicMock()
+        resp.status = 500
+
+        mock_connections_list = MagicMock()
+        mock_connections_list.execute.side_effect = HttpError(resp, b"Internal error")
+
+        mock_connections = MagicMock()
+        mock_connections.list.return_value = mock_connections_list
+
+        mock_people = MagicMock()
+        mock_people.connections.return_value = mock_connections
+
+        mock_service = MagicMock()
+        mock_service.people.return_value = mock_people
+
+        with patch("backend.services.sync.contacts_sync.build", return_value=mock_service):
+            with pytest.raises(HttpError) as exc_info:
+                await sync_contacts(
+                    user_id=user_id,
+                    credentials=mock_credentials,
+                    storage=mock_storage,
+                    cursor=None,
+                )
+
+        assert exc_info.value.status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_persistent_410_does_not_cause_infinite_loop(
+        self, mock_storage, mock_credentials
+    ):
+        """Test that persistent 410 error does not cause infinite recursion."""
+        user_id = uuid4()
+        call_count = 0
+
+        def mock_execute():
+            nonlocal call_count
+            call_count += 1
+            # Always raise 410
+            resp = MagicMock()
+            resp.status = 410
+            raise HttpError(resp, b"Sync token expired")
+
+        mock_connections_list = MagicMock()
+        mock_connections_list.execute.side_effect = mock_execute
+
+        mock_connections = MagicMock()
+        mock_connections.list.return_value = mock_connections_list
+
+        mock_people = MagicMock()
+        mock_people.connections.return_value = mock_connections
+
+        mock_service = MagicMock()
+        mock_service.people.return_value = mock_people
+
+        with patch("backend.services.sync.contacts_sync.build", return_value=mock_service):
+            with pytest.raises(HttpError) as exc_info:
+                await sync_contacts(
+                    user_id=user_id,
+                    credentials=mock_credentials,
+                    storage=mock_storage,
+                    cursor="token",
+                )
+
+        # Should only be called twice (original + one retry), then raise
+        assert call_count == 2
+        assert exc_info.value.status_code == 410
