@@ -264,6 +264,68 @@ async def check_orphaned_extraction_tasks() -> None:
         logger.error("Failed to check for stuck extraction tasks", error=str(e))
 
 
+async def check_stuck_sync_status() -> None:
+    """Check for and reset data sources stuck in 'syncing' status on startup.
+
+    Detects data sources where sync_status='syncing' which indicates the server
+    crashed or restarted while a sync was in progress.
+
+    These are reset to sync_status='failed' so they can be retried.
+    """
+    from sqlalchemy import select, update
+
+    from backend.core.enums import SyncStatus
+    from backend.db.models.data_source import DataSource
+    from backend.db.session import get_session_factory
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            # Find data sources stuck in 'syncing' status
+            result = await session.execute(
+                select(DataSource).where(
+                    DataSource.sync_status == SyncStatus.SYNCING.value
+                )
+            )
+            stuck_sources = result.scalars().all()
+
+            if stuck_sources:
+                logger.warning(
+                    "Found stuck sync operations from previous server run",
+                    count=len(stuck_sources),
+                    source_types=[s.source_type for s in stuck_sources],
+                )
+
+                # Reset stuck syncs to failed status so they can be retried
+                for source in stuck_sources:
+                    error_msg = "Sync was interrupted due to server restart"
+                    logger.warning(
+                        "Resetting stuck sync status",
+                        source_type=source.source_type,
+                        user_id=str(source.user_id),
+                        previous_status=source.sync_status,
+                    )
+
+                    await session.execute(
+                        update(DataSource)
+                        .where(DataSource.id == source.id)
+                        .values(
+                            sync_status=SyncStatus.ERROR.value,
+                            sync_error=error_msg,
+                        )
+                    )
+
+                await session.commit()
+                logger.info(
+                    "Reset stuck sync statuses",
+                    count=len(stuck_sources),
+                )
+            else:
+                logger.debug("No stuck sync operations found")
+    except Exception as e:
+        logger.error("Failed to check for stuck sync operations", error=str(e))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan context manager for startup/shutdown events."""
@@ -277,6 +339,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Check for orphaned extraction tasks from previous server run
     await check_orphaned_extraction_tasks()
+
+    # Check for stuck sync operations from previous server run
+    await check_stuck_sync_status()
 
     # Initialize background workers and scheduler
     scheduler = None

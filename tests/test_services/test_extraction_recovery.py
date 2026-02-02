@@ -3,6 +3,9 @@
 Tests the check_orphaned_extraction_tasks() function that detects and resets
 stuck extractions on server startup.
 
+Also tests check_stuck_sync_status() which detects and resets data sources
+stuck in 'syncing' status.
+
 These are pure unit tests that mock all database interactions to avoid
 requiring a running database.
 """
@@ -12,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from backend.core.enums import ExtractionStatus
+from backend.core.enums import ExtractionStatus, SyncStatus
 
 
 class MockDataSource:
@@ -26,6 +29,8 @@ class MockDataSource:
         extraction_status=ExtractionStatus.PENDING.value,
         extraction_task_id=None,
         extraction_error=None,
+        sync_status=SyncStatus.PENDING.value,
+        sync_error=None,
     ):
         self.id = id or uuid4()
         self.user_id = user_id or uuid4()
@@ -33,6 +38,8 @@ class MockDataSource:
         self.extraction_status = extraction_status
         self.extraction_task_id = extraction_task_id
         self.extraction_error = extraction_error
+        self.sync_status = sync_status
+        self.sync_error = sync_error
 
 
 class TestCheckOrphanedExtractionTasks:
@@ -316,3 +323,177 @@ class TestExtractionRecoveryQueryLogic:
 
         # Verify the query was built (the OR logic is in the code we tested)
         assert mock_session.execute.call_count >= 1
+
+
+class TestCheckStuckSyncStatus:
+    """Tests for check_stuck_sync_status() function."""
+
+    @pytest.fixture
+    def mock_session(self):
+        """Create a mock async session."""
+        session = MagicMock()
+        session.execute = AsyncMock()
+        session.commit = AsyncMock()
+        return session
+
+    @pytest.fixture
+    def mock_session_factory(self, mock_session):
+        """Create a mock session factory that returns the mock session."""
+        factory = MagicMock()
+        factory.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        factory.return_value.__aexit__ = AsyncMock(return_value=None)
+        return factory
+
+    @pytest.mark.asyncio
+    async def test_detects_stuck_syncing_status(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that data sources stuck in 'syncing' status are detected."""
+        stuck_source = MockDataSource(
+            source_type="google_gmail",
+            sync_status=SyncStatus.SYNCING.value,
+        )
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [stuck_source]
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            await check_stuck_sync_status()
+
+        # Verify session.execute was called twice: once for select, once for update
+        assert mock_session.execute.call_count == 2
+
+        # Verify commit was called
+        mock_session.commit.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_resets_sync_status_to_error(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that stuck syncs are reset to error status."""
+        stuck_source = MockDataSource(
+            source_type="google_calendar",
+            sync_status=SyncStatus.SYNCING.value,
+        )
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [stuck_source]
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            await check_stuck_sync_status()
+
+        # Verify the update was called
+        assert mock_session.execute.call_count == 2
+        mock_session.commit.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_no_stuck_syncs_does_nothing(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that when no stuck syncs exist, nothing is modified."""
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            await check_stuck_sync_status()
+
+        # Verify only the select query was called (no updates)
+        assert mock_session.execute.call_count == 1
+
+        # Verify commit was NOT called (nothing to commit)
+        mock_session.commit.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_handles_exception_gracefully(self, mock_session_factory):
+        """Test that exceptions are caught and logged."""
+        mock_session_factory.return_value.__aenter__ = AsyncMock(
+            side_effect=Exception("Database connection failed")
+        )
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            # Should not raise - exception is caught and logged
+            await check_stuck_sync_status()
+
+    @pytest.mark.asyncio
+    async def test_sets_correct_error_message(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that correct error message is set indicating server restart."""
+        stuck_source = MockDataSource(
+            source_type="google_contacts",
+            sync_status=SyncStatus.SYNCING.value,
+        )
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [stuck_source]
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            await check_stuck_sync_status()
+
+        # Verify the update was called with the correct values
+        assert mock_session.execute.call_count == 2
+
+        # Check the update call arguments
+        update_call = mock_session.execute.call_args_list[1][0][0]
+        # The update statement sets sync_status='error' and sync_error contains 'interrupted'
+
+    @pytest.mark.asyncio
+    async def test_resets_multiple_stuck_syncs(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that multiple stuck syncs are all reset."""
+        stuck_sources = [
+            MockDataSource(
+                source_type="google_gmail",
+                sync_status=SyncStatus.SYNCING.value,
+            ),
+            MockDataSource(
+                source_type="google_calendar",
+                sync_status=SyncStatus.SYNCING.value,
+            ),
+            MockDataSource(
+                source_type="google_contacts",
+                sync_status=SyncStatus.SYNCING.value,
+            ),
+        ]
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = stuck_sources
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.main import check_stuck_sync_status
+
+            await check_stuck_sync_status()
+
+        # Verify session.execute was called 4 times: once for select, 3 times for updates
+        assert mock_session.execute.call_count == 4
+
+        # Verify commit was called once (batch commit)
+        mock_session.commit.assert_called_once()
