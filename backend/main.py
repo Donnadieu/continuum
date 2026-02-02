@@ -174,11 +174,15 @@ async def generic_exception_handler(
 async def check_orphaned_extraction_tasks() -> None:
     """Check for and log warnings about orphaned extraction tasks on startup.
 
-    Orphaned tasks are extraction tasks that were in progress when the server
-    was shut down or crashed. These tasks have a non-null extraction_task_id
-    but no corresponding running asyncio task.
+    Detects two types of stuck extractions:
+    1. Tasks with non-null extraction_task_id but no corresponding running asyncio task
+       (server crashed while extraction was running)
+    2. Tasks with extraction_status='extracting' but null extraction_task_id
+       (failed to set task_id after setting status to extracting)
+
+    Both are reset to pending status so they can be retried.
     """
-    from sqlalchemy import select, update
+    from sqlalchemy import or_, select, update
 
     from backend.core.enums import ExtractionStatus
     from backend.db.models.data_source import DataSource
@@ -187,28 +191,59 @@ async def check_orphaned_extraction_tasks() -> None:
     try:
         session_factory = get_session_factory()
         async with session_factory() as session:
-            # Find data sources with non-null extraction_task_id (orphaned tasks)
+            # Find data sources with stuck extractions:
+            # 1. extraction_task_id IS NOT NULL (orphaned with task_id)
+            # 2. extraction_status='extracting' AND extraction_task_id IS NULL (stuck without task_id)
             result = await session.execute(
-                select(DataSource).where(DataSource.extraction_task_id.isnot(None))
+                select(DataSource).where(
+                    or_(
+                        DataSource.extraction_task_id.isnot(None),
+                        (
+                            DataSource.extraction_status
+                            == ExtractionStatus.EXTRACTING.value
+                        )
+                        & DataSource.extraction_task_id.is_(None),
+                    )
+                )
             )
             orphaned_sources = result.scalars().all()
 
             if orphaned_sources:
+                # Categorize for logging
+                with_task_id = [
+                    s for s in orphaned_sources if s.extraction_task_id is not None
+                ]
+                without_task_id = [
+                    s for s in orphaned_sources if s.extraction_task_id is None
+                ]
+
                 logger.warning(
-                    "Found orphaned extraction tasks from previous server run",
-                    orphaned_count=len(orphaned_sources),
-                    task_ids=[s.extraction_task_id for s in orphaned_sources],
+                    "Found stuck extraction tasks from previous server run",
+                    total_count=len(orphaned_sources),
+                    with_task_id_count=len(with_task_id),
+                    without_task_id_count=len(without_task_id),
+                    task_ids=[s.extraction_task_id for s in with_task_id],
                     source_types=[s.source_type for s in orphaned_sources],
                 )
 
-                # Reset orphaned tasks to pending status so they can be retried
+                # Reset stuck tasks to pending status so they can be retried
                 for source in orphaned_sources:
+                    error_msg = (
+                        "Task was orphaned due to server restart"
+                        if source.extraction_task_id is not None
+                        else "Extraction was stuck without task_id"
+                    )
                     logger.warning(
-                        "Resetting orphaned extraction task",
+                        "Resetting stuck extraction task",
                         task_id=source.extraction_task_id,
                         source_type=source.source_type,
                         user_id=str(source.user_id),
                         previous_status=source.extraction_status,
+                        stuck_type=(
+                            "orphaned_task"
+                            if source.extraction_task_id is not None
+                            else "stuck_extracting"
+                        ),
                     )
 
                     await session.execute(
@@ -217,19 +252,19 @@ async def check_orphaned_extraction_tasks() -> None:
                         .values(
                             extraction_task_id=None,
                             extraction_status=ExtractionStatus.PENDING.value,
-                            extraction_error="Task was orphaned due to server restart",
+                            extraction_error=error_msg,
                         )
                     )
 
                 await session.commit()
                 logger.info(
-                    "Reset orphaned extraction tasks",
+                    "Reset stuck extraction tasks",
                     count=len(orphaned_sources),
                 )
             else:
-                logger.debug("No orphaned extraction tasks found")
+                logger.debug("No stuck extraction tasks found")
     except Exception as e:
-        logger.error("Failed to check for orphaned extraction tasks", error=str(e))
+        logger.error("Failed to check for stuck extraction tasks", error=str(e))
 
 
 @asynccontextmanager
