@@ -1,6 +1,6 @@
 """Google Contacts synchronization logic."""
 
-from typing import Any, Optional, List
+from typing import Any, Optional
 from uuid import UUID, uuid4
 
 import structlog
@@ -12,47 +12,34 @@ from backend.storage.interface import StorageService
 
 logger = structlog.get_logger()
 
+# Maximum page size allowed by Google People API (1000)
+MAX_PAGE_SIZE = 1000
 
-async def sync_contacts(
+
+async def _process_contacts(
+    connections: list[dict[str, Any]],
     user_id: UUID,
-    credentials: Credentials,
-    storage: StorageService,
-    cursor: Optional[str] = None,
-) -> tuple[int, Optional[str], list[dict[str, Any]]]:
-    """Sync Google Contacts.
+    storage: "StorageService[Any]",
+) -> tuple[int, list[dict[str, Any]]]:
+    """Process a list of contacts and store them.
 
     Args:
+        connections: List of person data from Google People API.
         user_id: The user's UUID.
-        credentials: Google OAuth credentials.
         storage: Storage service for writing data.
-        cursor: Optional page token for pagination.
 
     Returns:
-        Tuple of (items_synced, new_cursor, raw_items) where raw_items is
-        a list of dicts for extraction processing.
+        Tuple of (items_synced, raw_items).
     """
-    service = build("people", "v1", credentials=credentials)
-
     items_synced = 0
-    new_cursor = None
     raw_items: list[dict[str, Any]] = []
 
-    # Get connections (contacts)
-    results = (
-        service.people()
-        .connections()
-        .list(
-            resourceName="people/me",
-            pageSize=100,
-            personFields="names,emailAddresses,phoneNumbers,organizations",
-            pageToken=cursor if cursor else None,
-        )
-        .execute()
-    )
-
-    connections = results.get("connections", [])
-
     for person in connections:
+        # Skip deleted contacts (returned during incremental sync)
+        metadata = person.get("metadata", {})
+        if metadata.get("deleted"):
+            continue
+
         # Extract data
         names = person.get("names", [])
         display_name = names[0].get("displayName") if names else None
@@ -97,5 +84,97 @@ async def sync_contacts(
             "source_integration": "contacts",
         })
 
-    new_cursor = results.get("nextPageToken")
+    return items_synced, raw_items
+
+
+async def sync_contacts(
+    user_id: UUID,
+    credentials: Credentials,
+    storage: "StorageService[Any]",
+    cursor: Optional[str] = None,
+) -> tuple[int, Optional[str], list[dict[str, Any]]]:
+    """Sync Google Contacts with full pagination support.
+
+    Args:
+        user_id: The user's UUID.
+        credentials: Google OAuth credentials.
+        storage: Storage service for writing data.
+        cursor: Optional sync token for incremental sync.
+
+    Returns:
+        Tuple of (items_synced, new_cursor, raw_items) where raw_items is
+        a list of dicts for extraction processing.
+    """
+    service = build("people", "v1", credentials=credentials)
+
+    items_synced = 0
+    new_cursor: Optional[str] = None
+    raw_items: list[dict[str, Any]] = []
+
+    # Build initial request parameters
+    # requestSyncToken=True enables getting nextSyncToken for future incremental syncs
+    request_params = {
+        "resourceName": "people/me",
+        "pageSize": MAX_PAGE_SIZE,
+        "personFields": "names,emailAddresses,phoneNumbers,organizations",
+        "requestSyncToken": True,
+    }
+
+    # Use sync token for incremental sync if provided
+    if cursor:
+        request_params["syncToken"] = cursor
+
+    page_token: Optional[str] = None
+    page_count = 0
+    results: dict[str, Any] = {}
+
+    # Pagination loop - fetch all pages
+    while True:
+        page_count += 1
+
+        # Add page token if we're on a subsequent page
+        if page_token:
+            request_params["pageToken"] = page_token
+        elif "pageToken" in request_params:
+            del request_params["pageToken"]
+
+        results = (
+            service.people()
+            .connections()
+            .list(**request_params)
+            .execute()
+        )
+
+        connections = results.get("connections", [])
+        logger.info(
+            "contacts_sync_page",
+            user_id=str(user_id),
+            page=page_count,
+            contacts_in_page=len(connections),
+        )
+
+        # Process contacts in this page
+        page_synced, page_items = await _process_contacts(
+            connections, user_id, storage
+        )
+        items_synced += page_synced
+        raw_items.extend(page_items)
+
+        # Get next page token (None if no more pages)
+        page_token = results.get("nextPageToken")
+        if not page_token:
+            break
+
+    # Capture sync token ONLY after all pages are fetched
+    # The nextSyncToken is only present on the final page
+    new_cursor = results.get("nextSyncToken")
+
+    logger.info(
+        "contacts_sync_complete",
+        user_id=str(user_id),
+        total_pages=page_count,
+        total_items=items_synced,
+        has_sync_token=new_cursor is not None,
+    )
+
     return items_synced, new_cursor, raw_items
