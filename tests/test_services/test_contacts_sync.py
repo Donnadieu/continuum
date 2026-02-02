@@ -9,7 +9,7 @@ These tests verify that the sync_contacts function correctly:
 """
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -20,23 +20,6 @@ from backend.services.sync.contacts_sync import (
     _process_contacts,
     sync_contacts,
 )
-
-
-@pytest.fixture
-def mock_storage():
-    """Create a mock storage service."""
-    storage = MagicMock()
-    storage.write_memory = AsyncMock(return_value="memories/path.json")
-    return storage
-
-
-@pytest.fixture
-def mock_credentials():
-    """Create mock Google OAuth credentials."""
-    creds = MagicMock()
-    creds.token = "test-token"
-    creds.refresh_token = "test-refresh-token"
-    return creds
 
 
 @pytest.fixture

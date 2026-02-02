@@ -8,9 +8,8 @@ These tests verify that the sync_calendar function correctly:
 - Triggers full re-sync on 410 (token expired) error
 """
 
-from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -18,23 +17,6 @@ from googleapiclient.errors import HttpError
 from httplib2 import Response
 
 from backend.services.sync.calendar_sync import sync_calendar, MAX_RESULTS, _process_events
-
-
-@pytest.fixture
-def mock_storage():
-    """Create a mock storage service."""
-    storage = MagicMock()
-    storage.write_memory = AsyncMock(return_value="memories/path.json")
-    return storage
-
-
-@pytest.fixture
-def mock_credentials():
-    """Create mock Google OAuth credentials."""
-    creds = MagicMock()
-    creds.token = "test-token"
-    creds.refresh_token = "test-refresh-token"
-    return creds
 
 
 @pytest.fixture
