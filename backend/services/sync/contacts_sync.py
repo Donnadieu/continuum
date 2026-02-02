@@ -114,9 +114,9 @@ async def sync_contacts(
     new_cursor: Optional[str] = None
     raw_items: list[dict[str, Any]] = []
 
-    # Build initial request parameters
+    # Build base request parameters (immutable - do not modify during pagination)
     # requestSyncToken=True enables getting nextSyncToken for future incremental syncs
-    request_params = {
+    base_params: dict[str, Any] = {
         "resourceName": "people/me",
         "pageSize": MAX_PAGE_SIZE,
         "personFields": "names,emailAddresses,phoneNumbers,organizations",
@@ -125,7 +125,7 @@ async def sync_contacts(
 
     # Use sync token for incremental sync if provided
     if cursor:
-        request_params["syncToken"] = cursor
+        base_params["syncToken"] = cursor
 
     page_token: Optional[str] = None
     page_count = 0
@@ -136,16 +136,15 @@ async def sync_contacts(
         while True:
             page_count += 1
 
-            # Add page token if we're on a subsequent page
+            # Create fresh params copy for this request (never mutate base_params)
+            current_params = base_params.copy()
             if page_token:
-                request_params["pageToken"] = page_token
-            elif "pageToken" in request_params:
-                del request_params["pageToken"]
+                current_params["pageToken"] = page_token
 
             results = (
                 service.people()
                 .connections()
-                .list(**request_params)
+                .list(**current_params)
                 .execute()
             )
 
