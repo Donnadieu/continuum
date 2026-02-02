@@ -1,7 +1,7 @@
 """Google Calendar synchronization logic."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, List
+from typing import Any, Optional
 from uuid import UUID, uuid4
 
 import structlog
@@ -14,14 +14,86 @@ from backend.storage.interface import StorageService
 
 logger = structlog.get_logger()
 
+# Maximum page size allowed by Google Calendar API
+MAX_RESULTS = 250
+
+
+async def _process_events(
+    events: list[dict[str, Any]],
+    user_id: UUID,
+    storage: "StorageService[Any]",
+) -> tuple[int, list[dict[str, Any]]]:
+    """Process a list of calendar events and store them.
+
+    Args:
+        events: List of event data from Google Calendar API.
+        user_id: The user's UUID.
+        storage: Storage service for writing data.
+
+    Returns:
+        Tuple of (items_synced, raw_items).
+    """
+    items_synced = 0
+    raw_items: list[dict[str, Any]] = []
+
+    for event in events:
+        # Extract start/end times
+        start = event.get("start", {})
+        end = event.get("end", {})
+
+        attendee_emails = [
+            a.get("email", "") for a in event.get("attendees", [])
+        ]
+
+        event_data = CalendarEvent(
+            id=event["id"],
+            summary=event.get("summary"),
+            description=event.get("description"),
+            location=event.get("location"),
+            start=start.get("dateTime") or start.get("date"),
+            end=end.get("dateTime") or end.get("date"),
+            attendees=attendee_emails,
+            status=event.get("status", "confirmed"),
+        )
+
+        await storage.write_memory(
+            user_id=user_id,
+            memory_type="calendar_event",
+            memory_id=uuid4(),
+            data=event_data,
+        )
+        items_synced += 1
+
+        # Build raw item for extraction
+        raw_items.append({
+            "id": event["id"],
+            "summary": event.get("summary"),
+            "description": event.get("description"),
+            "attendees": [
+                {
+                    "email": a.get("email"),
+                    "displayName": a.get("displayName"),
+                    "responseStatus": a.get("responseStatus"),
+                }
+                for a in event.get("attendees", [])
+            ],
+            "start": start.get("dateTime") or start.get("date"),
+            "end": end.get("dateTime") or end.get("date"),
+            "location": event.get("location"),
+            "source_type": "google_calendar",
+            "source_integration": "calendar",
+        })
+
+    return items_synced, raw_items
+
 
 async def sync_calendar(
     user_id: UUID,
     credentials: Credentials,
-    storage: StorageService,
+    storage: "StorageService[Any]",
     cursor: Optional[str] = None,
 ) -> tuple[int, Optional[str], list[dict[str, Any]]]:
-    """Sync Google Calendar events.
+    """Sync Google Calendar events with full pagination support.
 
     Args:
         user_id: The user's UUID.
@@ -36,16 +108,17 @@ async def sync_calendar(
     service = build("calendar", "v3", credentials=credentials)
 
     items_synced = 0
-    new_cursor = cursor
+    new_cursor: Optional[str] = None
     raw_items: list[dict[str, Any]] = []
 
     try:
-        # List events, using sync token if available
+        # Build initial request - use sync token for incremental sync
         if cursor:
-            events_result = (
-                service.events()
-                .list(calendarId="primary", syncToken=cursor)
-                .execute()
+            # Incremental sync using sync token
+            request = service.events().list(
+                calendarId="primary",
+                syncToken=cursor,
+                maxResults=MAX_RESULTS,
             )
         else:
             # Initial sync - get events from last 30 days
@@ -54,73 +127,58 @@ async def sync_calendar(
             )
             time_min = time_min - timedelta(days=30)
 
-            events_result = (
-                service.events()
-                .list(
-                    calendarId="primary",
-                    timeMin=time_min.isoformat(),
-                    maxResults=100,
-                    singleEvents=True,
-                    orderBy="startTime",
-                )
-                .execute()
+            request = service.events().list(
+                calendarId="primary",
+                timeMin=time_min.isoformat(),
+                maxResults=MAX_RESULTS,
+                singleEvents=True,
+                orderBy="startTime",
             )
 
-        events = events_result.get("items", [])
+        # Pagination loop - fetch all pages
+        page_count = 0
+        while request is not None:
+            page_count += 1
+            events_result = request.execute()
 
-        for event in events:
-            # Extract start/end times
-            start = event.get("start", {})
-            end = event.get("end", {})
-
-            attendee_emails = [
-                a.get("email", "") for a in event.get("attendees", [])
-            ]
-
-            event_data = CalendarEvent(
-                id=event["id"],
-                summary=event.get("summary"),
-                description=event.get("description"),
-                location=event.get("location"),
-                start=start.get("dateTime") or start.get("date"),
-                end=end.get("dateTime") or end.get("date"),
-                attendees=attendee_emails,
-                status=event.get("status", "confirmed"),
+            events = events_result.get("items", [])
+            logger.info(
+                "calendar_sync_page",
+                user_id=str(user_id),
+                page=page_count,
+                events_in_page=len(events),
             )
 
-            await storage.write_memory(
-                user_id=user_id,
-                memory_type="calendar_event",
-                memory_id=uuid4(),
-                data=event_data,
+            # Process events in this page
+            page_synced, page_items = await _process_events(
+                events, user_id, storage
             )
-            items_synced += 1
+            items_synced += page_synced
+            raw_items.extend(page_items)
 
-            # Build raw item for extraction
-            raw_items.append({
-                "id": event["id"],
-                "summary": event.get("summary"),
-                "description": event.get("description"),
-                "attendees": [
-                    {
-                        "email": a.get("email"),
-                        "displayName": a.get("displayName"),
-                        "responseStatus": a.get("responseStatus"),
-                    }
-                    for a in event.get("attendees", [])
-                ],
-                "start": start.get("dateTime") or start.get("date"),
-                "end": end.get("dateTime") or end.get("date"),
-                "location": event.get("location"),
-                "source_type": "google_calendar",
-                "source_integration": "calendar",
-            })
+            # Get next page request (returns None if no more pages)
+            request = service.events().list_next(request, events_result)
 
+        # Capture sync token ONLY after all pages are fetched
+        # The nextSyncToken is only present on the final page
         new_cursor = events_result.get("nextSyncToken")
+
+        logger.info(
+            "calendar_sync_complete",
+            user_id=str(user_id),
+            total_pages=page_count,
+            total_items=items_synced,
+            has_sync_token=new_cursor is not None,
+        )
 
     except HttpError as e:
         # 410 Gone: syncToken is invalid or expired, need full sync
         if e.status_code == 410:
+            logger.warning(
+                "calendar_sync_token_expired",
+                user_id=str(user_id),
+                error=str(e),
+            )
             return await sync_calendar(user_id, credentials, storage, None)
         raise
 
