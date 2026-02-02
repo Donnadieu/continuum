@@ -163,6 +163,18 @@ class TestCheckOrphanedExtractionTasks:
         # Verify commit was called
         mock_session.commit.assert_called_once()
 
+        # Verify both updates set extraction_status to 'pending' and extraction_task_id to None
+        for i in [1, 2]:  # Second and third execute calls are updates
+            update_call = mock_session.execute.call_args_list[i][0][0]
+            update_str = str(update_call.compile(compile_kwargs={"literal_binds": True}))
+
+            # Verify extraction_status is set to 'pending'
+            assert "extraction_status" in update_str
+            assert ExtractionStatus.PENDING.value in update_str
+
+            # Verify extraction_task_id is set to None (NULL in SQL)
+            assert "extraction_task_id" in update_str
+
     @pytest.mark.asyncio
     async def test_no_stuck_extractions_does_nothing(
         self, mock_session, mock_session_factory
@@ -225,11 +237,21 @@ class TestCheckOrphanedExtractionTasks:
 
             await check_orphaned_extraction_tasks()
 
-        # Check that the update was called with the correct error message
-        # The second execute call is the update
+        # Verify the update was called
+        assert mock_session.execute.call_count == 2
+
+        # Get the update call (second execute call)
         update_call = mock_session.execute.call_args_list[1][0][0]
-        # Since we're checking the update statement parameters, we verify the call was made
-        # The actual error message "Extraction was stuck without task_id" is set in the code
+
+        # Verify the update statement contains correct values by compiling it
+        # The update should set extraction_task_id=None, extraction_status='pending',
+        # and extraction_error='Extraction was stuck without task_id'
+        update_str = str(update_call.compile(compile_kwargs={"literal_binds": True}))
+        assert "extraction_task_id" in update_str
+        assert "extraction_status" in update_str
+        assert "extraction_error" in update_str
+        # The error message for stuck without task_id
+        assert "stuck" in update_str.lower()
 
     @pytest.mark.asyncio
     async def test_correct_error_message_for_orphaned_task(
@@ -255,6 +277,17 @@ class TestCheckOrphanedExtractionTasks:
 
         # Verify the update was called
         assert mock_session.execute.call_count == 2
+
+        # Get the update call (second execute call)
+        update_call = mock_session.execute.call_args_list[1][0][0]
+
+        # Verify the update statement contains correct values
+        update_str = str(update_call.compile(compile_kwargs={"literal_binds": True}))
+        assert "extraction_task_id" in update_str
+        assert "extraction_status" in update_str
+        assert "extraction_error" in update_str
+        # The error message for orphaned task
+        assert "orphaned" in update_str.lower()
 
 
 class TestExtractionRecoveryQueryLogic:
@@ -396,6 +429,14 @@ class TestCheckStuckSyncStatus:
         assert mock_session.execute.call_count == 2
         mock_session.commit.assert_called_once()
 
+        # Get the update call and verify sync_status is set to 'error'
+        update_call = mock_session.execute.call_args_list[1][0][0]
+        update_str = str(update_call.compile(compile_kwargs={"literal_binds": True}))
+
+        # Verify sync_status is set to error status
+        assert "sync_status" in update_str
+        assert SyncStatus.ERROR.value in update_str
+
     @pytest.mark.asyncio
     async def test_no_stuck_syncs_does_nothing(
         self, mock_session, mock_session_factory
@@ -457,9 +498,19 @@ class TestCheckStuckSyncStatus:
         # Verify the update was called with the correct values
         assert mock_session.execute.call_count == 2
 
-        # Check the update call arguments
+        # Get the update call (second execute call)
         update_call = mock_session.execute.call_args_list[1][0][0]
-        # The update statement sets sync_status='error' and sync_error contains 'interrupted'
+
+        # Verify the update statement contains correct values
+        update_str = str(update_call.compile(compile_kwargs={"literal_binds": True}))
+
+        # Verify sync_status is set to 'error'
+        assert "sync_status" in update_str
+        assert SyncStatus.ERROR.value in update_str
+
+        # Verify sync_error contains 'interrupted'
+        assert "sync_error" in update_str
+        assert "interrupted" in update_str.lower()
 
     @pytest.mark.asyncio
     async def test_resets_multiple_stuck_syncs(
