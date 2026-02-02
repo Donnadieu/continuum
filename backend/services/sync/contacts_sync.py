@@ -1,6 +1,6 @@
 """Google Contacts synchronization logic."""
 
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import structlog
@@ -15,6 +15,9 @@ logger = structlog.get_logger()
 
 # Maximum page size allowed by Google People API (1000)
 MAX_PAGE_SIZE = 1000
+
+# Type alias for page callback function
+PageCallback = Callable[[list[dict[str, Any]]], None]
 
 
 async def _process_contacts(
@@ -96,6 +99,7 @@ async def sync_contacts(
     storage: "StorageService[Any]",
     cursor: Optional[str] = None,
     _full_sync_retry: bool = False,
+    on_page_processed: Optional[PageCallback] = None,
 ) -> tuple[int, Optional[str], list[dict[str, Any]]]:
     """Sync Google Contacts with full pagination support.
 
@@ -105,15 +109,22 @@ async def sync_contacts(
         storage: Storage service for writing data.
         cursor: Optional sync token for incremental sync.
         _full_sync_retry: Internal flag to prevent infinite recursion on 410 errors.
+        on_page_processed: Optional callback invoked with raw items after each page.
+            When provided, enables batch processing mode where items are processed
+            per-page instead of accumulated. This prevents memory exhaustion for
+            large syncs.
 
     Returns:
         Tuple of (items_synced, new_cursor, raw_items) where raw_items is
-        a list of dicts for extraction processing.
+        a list of dicts for extraction processing. When on_page_processed is
+        provided, raw_items will be empty (items are processed via callback).
     """
     service = build("people", "v1", credentials=credentials)
 
     items_synced = 0
+    total_items = 0
     new_cursor: Optional[str] = None
+    # Only accumulate raw_items when not using batch processing
     raw_items: list[dict[str, Any]] = []
 
     # Build base request parameters (immutable - do not modify during pagination)
@@ -163,7 +174,16 @@ async def sync_contacts(
                 connections, user_id, storage
             )
             items_synced += page_synced
-            raw_items.extend(page_items)
+            total_items += len(page_items)
+
+            # Batch processing: invoke callback and clear page items
+            if on_page_processed is not None and page_items:
+                on_page_processed(page_items)
+                # Clear page_items after callback to free memory
+                page_items.clear()
+            else:
+                # Legacy mode: accumulate all items
+                raw_items.extend(page_items)
 
             # Get next page token (None if no more pages)
             page_token = results.get("nextPageToken")
@@ -178,8 +198,9 @@ async def sync_contacts(
             "contacts_sync_complete",
             user_id=str(user_id),
             total_pages=page_count,
-            total_items=items_synced,
+            total_items=total_items,
             has_sync_token=new_cursor is not None,
+            batch_mode=on_page_processed is not None,
         )
 
     except HttpError as e:
@@ -194,7 +215,8 @@ async def sync_contacts(
             if _full_sync_retry:
                 raise
             return await sync_contacts(
-                user_id, credentials, storage, cursor=None, _full_sync_retry=True
+                user_id, credentials, storage, cursor=None,
+                _full_sync_retry=True, on_page_processed=on_page_processed
             )
         raise
 

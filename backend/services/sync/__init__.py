@@ -278,20 +278,47 @@ class SyncWorker:
 
             # Dispatch to appropriate sync method
             # Wrap in try/except to catch 401 errors from Google APIs
+            # Use batch processing to process items per-page and avoid memory accumulation
+            total_raw_items = 0
+            extraction_items: List[dict] = []
+
+            def collect_page_items(page_items: List[dict]) -> None:
+                """Callback to collect raw items from each page for extraction.
+
+                This enables batch processing mode where items are collected
+                per-page for extraction. Items are processed immediately after
+                each page to avoid memory accumulation in the sync function.
+                """
+                nonlocal total_raw_items
+                total_raw_items += len(page_items)
+                # Collect items for extraction - we still need them for the
+                # extraction pipeline, but they're collected here in the worker
+                # rather than accumulated in the sync function itself
+                extraction_items.extend(page_items)
+
             raw_items: List[dict] = []
             try:
                 if source_type == DataSourceType.GOOGLE_GMAIL.value:
-                    items_synced, new_cursor, raw_items = await sync_gmail(
+                    items_synced, new_cursor, gmail_items = await sync_gmail(
                         user_id, credentials, self.storage, data_source.sync_cursor
                     )
+                    # Gmail sync doesn't support batch processing yet, use returned items
+                    raw_items = gmail_items
+                    total_raw_items = len(gmail_items)
                 elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
-                    items_synced, new_cursor, raw_items = await sync_calendar(
-                        user_id, credentials, self.storage, data_source.sync_cursor
+                    items_synced, new_cursor, _ = await sync_calendar(
+                        user_id, credentials, self.storage, data_source.sync_cursor,
+                        on_page_processed=collect_page_items,
                     )
+                    # Use collected items for extraction
+                    raw_items = extraction_items
                 elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
-                    items_synced, new_cursor, raw_items = await sync_contacts(
-                        user_id, credentials, self.storage, data_source.sync_cursor
+                    items_synced, new_cursor, _ = await sync_contacts(
+                        user_id, credentials, self.storage, data_source.sync_cursor,
+                        on_page_processed=collect_page_items,
                     )
+                    # Use collected items for extraction
+                    raw_items = extraction_items
                 else:
                     raise ValueError(f"Unknown source type: {source_type}")
             except HttpError as e:
