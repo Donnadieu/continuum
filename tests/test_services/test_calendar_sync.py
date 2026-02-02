@@ -407,6 +407,38 @@ class TestSyncCalendar410Error:
 
         assert exc_info.value.status_code == 403
 
+    @pytest.mark.asyncio
+    async def test_persistent_410_does_not_cause_infinite_loop(
+        self, mock_storage, mock_credentials
+    ):
+        """Test that persistent 410 errors don't cause infinite recursion."""
+        user_id = uuid4()
+
+        # Always raise 410 to test recursion protection
+        mock_events_list = MagicMock()
+        http_response = Response({"status": 410})
+        mock_events_list.execute.side_effect = HttpError(http_response, b"Sync token expired")
+
+        mock_events = MagicMock()
+        mock_events.list.return_value = mock_events_list
+
+        mock_service = MagicMock()
+        mock_service.events.return_value = mock_events
+
+        with patch("backend.services.sync.calendar_sync.build", return_value=mock_service):
+            with pytest.raises(HttpError) as exc_info:
+                await sync_calendar(
+                    user_id=user_id,
+                    credentials=mock_credentials,
+                    storage=mock_storage,
+                    cursor="expired_token",
+                )
+
+        # Should have raised after 2 attempts (original + 1 retry)
+        assert exc_info.value.status_code == 410
+        # events.list should have been called twice (not infinitely)
+        assert mock_events.list.call_count == 2
+
 
 class TestProcessEvents:
     """Tests for _process_events helper function."""

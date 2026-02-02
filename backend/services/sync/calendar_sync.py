@@ -92,6 +92,7 @@ async def sync_calendar(
     credentials: Credentials,
     storage: "StorageService[Any]",
     cursor: Optional[str] = None,
+    _full_sync_retry: bool = False,
 ) -> tuple[int, Optional[str], list[dict[str, Any]]]:
     """Sync Google Calendar events with full pagination support.
 
@@ -100,6 +101,7 @@ async def sync_calendar(
         credentials: Google OAuth credentials.
         storage: Storage service for writing data.
         cursor: Optional sync token for incremental sync.
+        _full_sync_retry: Internal flag to prevent infinite recursion on 410 errors.
 
     Returns:
         Tuple of (items_synced, new_cursor, raw_items) where raw_items is
@@ -179,7 +181,12 @@ async def sync_calendar(
                 user_id=str(user_id),
                 error=str(e),
             )
-            return await sync_calendar(user_id, credentials, storage, None)
+            # Prevent infinite recursion if full sync also gets 410
+            if _full_sync_retry:
+                raise
+            return await sync_calendar(
+                user_id, credentials, storage, cursor=None, _full_sync_retry=True
+            )
         raise
 
     return items_synced, new_cursor, raw_items
