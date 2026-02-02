@@ -228,9 +228,10 @@ async def check_orphaned_extraction_tasks() -> None:
 
                 # Reset stuck tasks to pending status so they can be retried
                 for source in orphaned_sources:
+                    has_task_id = source.extraction_task_id is not None
                     error_msg = (
                         "Task was orphaned due to server restart"
-                        if source.extraction_task_id is not None
+                        if has_task_id
                         else "Extraction was stuck without task_id"
                     )
                     logger.warning(
@@ -239,11 +240,7 @@ async def check_orphaned_extraction_tasks() -> None:
                         source_type=source.source_type,
                         user_id=str(source.user_id),
                         previous_status=source.extraction_status,
-                        stuck_type=(
-                            "orphaned_task"
-                            if source.extraction_task_id is not None
-                            else "stuck_extracting"
-                        ),
+                        stuck_type="orphaned_task" if has_task_id else "stuck_extracting",
                     )
 
                     await session.execute(
