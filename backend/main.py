@@ -326,6 +326,69 @@ async def check_stuck_sync_status() -> None:
         logger.error("Failed to check for stuck sync operations", error=str(e))
 
 
+async def recover_failed_extractions() -> None:
+    """Reset failed extractions on startup so they can be retried.
+
+    Finds data sources with extraction_status='error' that haven't exceeded
+    the maximum retry count, increments their retry count, and resets them
+    to 'pending' status.
+
+    This allows the system to self-heal from transient failures that may have
+    occurred before a server restart.
+    """
+    from sqlalchemy import select
+
+    from backend.core.enums import ExtractionStatus
+    from backend.db.models.data_source import DataSource
+    from backend.db.session import get_session_factory
+    from backend.workers.tasks.cleanup import MAX_EXTRACTION_RETRIES
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            # Find sources with error status that can still be retried
+            result = await session.execute(
+                select(DataSource).where(
+                    DataSource.extraction_status == ExtractionStatus.ERROR.value,
+                    DataSource.extraction_retry_count < MAX_EXTRACTION_RETRIES,
+                )
+            )
+            failed_sources = result.scalars().all()
+
+            if failed_sources:
+                logger.info(
+                    "Found failed extractions eligible for startup retry",
+                    count=len(failed_sources),
+                    source_types=[s.source_type for s in failed_sources],
+                )
+
+                # Reset each source to pending and increment retry count
+                for source in failed_sources:
+                    previous_retry_count = source.extraction_retry_count
+                    source.extraction_retry_count += 1
+                    source.extraction_status = ExtractionStatus.PENDING.value
+                    source.extraction_error = None
+
+                    logger.info(
+                        "Reset failed extraction for startup retry",
+                        source_id=str(source.id),
+                        source_type=source.source_type,
+                        user_id=str(source.user_id),
+                        previous_retry_count=previous_retry_count,
+                        new_retry_count=source.extraction_retry_count,
+                    )
+
+                await session.commit()
+                logger.info(
+                    "Reset failed extractions for retry",
+                    count=len(failed_sources),
+                )
+            else:
+                logger.debug("No failed extractions eligible for startup retry")
+    except Exception as e:
+        logger.error("Failed to recover failed extractions", error=str(e))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan context manager for startup/shutdown events."""
@@ -342,6 +405,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Check for stuck sync operations from previous server run
     await check_stuck_sync_status()
+
+    # Recover failed extractions eligible for retry
+    await recover_failed_extractions()
 
     # Initialize background workers and scheduler
     scheduler = None
@@ -361,6 +427,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             # Schedule periodic tasks
             scheduler.schedule_hourly(
                 "cleanup.expire_prompts",
+                run_immediately=False,
+            )
+
+            # Schedule hourly retry of failed extractions
+            scheduler.schedule_hourly(
+                "cleanup.retry_failed_extractions",
                 run_immediately=False,
             )
 
