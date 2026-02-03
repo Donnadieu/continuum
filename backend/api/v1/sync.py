@@ -1,12 +1,14 @@
 """Sync management endpoints."""
 
 from typing import Annotated
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.sync import (
+    RetryExtractionResponse,
     SourceStatusResponse,
     SourceSyncResult,
     SyncProgressResponse,
@@ -275,4 +277,72 @@ async def get_sync_progress(
         sourcesSyncing=syncing_count,
         sourcesCompleted=completed_count,
         sourcesError=error_count,
+    )
+
+
+@router.post("/retry-extraction/{source_id}", response_model=RetryExtractionResponse)
+@limiter.limit(RateLimitConfig.SYNC_ENDPOINTS)
+async def retry_extraction(
+    request: Request,
+    source_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> RetryExtractionResponse:
+    """
+    Manually retry a failed extraction for a data source.
+
+    This endpoint allows users to immediately retry a failed extraction
+    without waiting for the scheduled retry task.
+
+    The extraction must be in 'error' status to be retried.
+
+    Args:
+        source_id: The UUID of the data source to retry extraction for
+
+    Returns:
+        RetryExtractionResponse with status 'queued_for_retry'
+
+    Raises:
+        404: If the data source is not found or doesn't belong to the user
+        400: If the extraction is not in error state
+    """
+    from backend.db.repositories import DataSourceRepository
+
+    repo = DataSourceRepository(db)
+
+    # Get the data source, validating user ownership
+    data_source = await repo.get_by_id_for_user(source_id, current_user.id)
+
+    if not data_source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Data source not found",
+        )
+
+    # Check if extraction is in error state
+    if data_source.extraction_status != "error":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Extraction is not in error state. Current status: {data_source.extraction_status}",
+        )
+
+    # Capture source_type before modifying
+    source_type = data_source.source_type
+
+    # Reset extraction status to pending and clear error
+    data_source.extraction_status = "pending"
+    data_source.extraction_error = None
+    await db.commit()
+
+    logger.info(
+        "Manual extraction retry triggered",
+        user_id=str(current_user.id),
+        source_id=str(source_id),
+        source_type=source_type,
+    )
+
+    return RetryExtractionResponse(
+        status="queued_for_retry",
+        source_id=str(source_id),
+        source_type=source_type,
     )

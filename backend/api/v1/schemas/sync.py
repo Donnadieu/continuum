@@ -158,3 +158,11 @@ class SyncProgressResponse(BaseModel):
         default=0,
         description="Number of sources with sync errors",
     )
+
+
+class RetryExtractionResponse(BaseModel):
+    """Response from triggering an extraction retry."""
+
+    status: str = Field(..., description="Status of the retry operation")
+    source_id: str = Field(..., description="ID of the data source")
+    source_type: str = Field(..., description="Type of the data source")

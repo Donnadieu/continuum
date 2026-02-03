@@ -702,3 +702,222 @@ class TestSyncProgressEndpoint:
                     assert call_args[1]["completed"] == 1
         finally:
             app.dependency_overrides.clear()
+
+
+class TestRetryExtractionEndpoint:
+    """Tests for POST /api/v1/sync/retry-extraction/{source_id} endpoint."""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        """Create a test client."""
+        return TestClient(app)
+
+    @pytest.fixture
+    def mock_user(self) -> User:
+        """Create a mock user."""
+        return create_mock_user()
+
+    def test_retry_extraction_success(self, client, mock_user):
+        """Test successful extraction retry."""
+        source_id = uuid4()
+        error_source = DataSource(
+            id=source_id,
+            user_id=mock_user.id,
+            source_type="google_gmail",
+            sync_status="completed",
+            extraction_status="error",
+            extraction_error="Neo4j connection failed",
+            credentials_encrypted=b"encrypted",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo, \
+                 patch("backend.api.v1.sync.get_db_session") as mock_get_session:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=error_source)
+                mock_repo.return_value = mock_repo_instance
+
+                # Mock the db session to handle commit
+                mock_session = MagicMock()
+                mock_session.commit = AsyncMock()
+                mock_get_session.return_value = mock_session
+
+                response = client.post(
+                    f"/api/v1/sync/retry-extraction/{source_id}",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            assert data["status"] == "queued_for_retry"
+            assert data["source_id"] == str(source_id)
+            assert data["source_type"] == "google_gmail"
+
+            # Verify extraction status was reset
+            assert error_source.extraction_status == "pending"
+            assert error_source.extraction_error is None
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_retry_extraction_source_not_found(self, client, mock_user):
+        """Test retry extraction when source doesn't exist or belongs to another user."""
+        source_id = uuid4()
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=None)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.post(
+                    f"/api/v1/sync/retry-extraction/{source_id}",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 404
+            data = response.json()
+            assert data["error"] == "not_found"
+            assert "not found" in data["message"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_retry_extraction_not_in_error_state(self, client, mock_user):
+        """Test retry extraction when extraction is not in error state."""
+        source_id = uuid4()
+        completed_source = DataSource(
+            id=source_id,
+            user_id=mock_user.id,
+            source_type="google_gmail",
+            sync_status="completed",
+            extraction_status="completed",
+            credentials_encrypted=b"encrypted",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=completed_source)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.post(
+                    f"/api/v1/sync/retry-extraction/{source_id}",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 400
+            data = response.json()
+            assert data["error"] == "bad_request"
+            assert "not in error state" in data["message"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_retry_extraction_pending_state(self, client, mock_user):
+        """Test retry extraction when extraction is in pending state."""
+        source_id = uuid4()
+        pending_source = DataSource(
+            id=source_id,
+            user_id=mock_user.id,
+            source_type="google_calendar",
+            sync_status="completed",
+            extraction_status="pending",
+            credentials_encrypted=b"encrypted",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=pending_source)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.post(
+                    f"/api/v1/sync/retry-extraction/{source_id}",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+
+            assert response.status_code == 400
+            data = response.json()
+            assert "not in error state" in data["message"].lower()
+            assert "pending" in data["message"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_retry_extraction_unauthorized(self, client):
+        """Test retry extraction without authentication."""
+        source_id = uuid4()
+        app.dependency_overrides[get_current_user] = create_auth_error
+        try:
+            response = client.post(f"/api/v1/sync/retry-extraction/{source_id}")
+            assert response.status_code == 401
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_retry_extraction_logs_action(self, client, mock_user):
+        """Test that retry extraction logs the action."""
+        source_id = uuid4()
+        error_source = DataSource(
+            id=source_id,
+            user_id=mock_user.id,
+            source_type="google_contacts",
+            sync_status="completed",
+            extraction_status="error",
+            extraction_error="Storage timeout",
+            credentials_encrypted=b"encrypted",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: mock_user
+        try:
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo, \
+                 patch("backend.api.v1.sync.get_db_session") as mock_get_session:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=error_source)
+                mock_repo.return_value = mock_repo_instance
+
+                # Mock the db session to handle commit
+                mock_session = MagicMock()
+                mock_session.commit = AsyncMock()
+                mock_get_session.return_value = mock_session
+
+                with patch("backend.api.v1.sync.logger") as mock_logger:
+                    response = client.post(
+                        f"/api/v1/sync/retry-extraction/{source_id}",
+                        headers={"Authorization": "Bearer test-token"},
+                    )
+
+                    assert response.status_code == 200
+
+                    # Verify logger was called with retry info
+                    mock_logger.info.assert_called_once()
+                    call_args = mock_logger.info.call_args
+                    assert "Manual extraction retry triggered" in call_args[0][0]
+                    assert call_args[1]["source_id"] == str(source_id)
+                    assert call_args[1]["source_type"] == "google_contacts"
+        finally:
+            app.dependency_overrides.clear()
+
+
+class TestRetryExtractionResponseSchema:
+    """Tests for RetryExtractionResponse schema."""
+
+    def test_retry_extraction_response_schema(self):
+        """Test RetryExtractionResponse schema."""
+        from backend.api.v1.schemas.sync import RetryExtractionResponse
+
+        response = RetryExtractionResponse(
+            status="queued_for_retry",
+            source_id="abc-123",
+            source_type="google_gmail",
+        )
+
+        data = response.model_dump()
+        assert data["status"] == "queued_for_retry"
+        assert data["source_id"] == "abc-123"
+        assert data["source_type"] == "google_gmail"
