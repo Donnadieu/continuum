@@ -78,6 +78,10 @@ class DataSource(Base, UUIDMixin, TimestampMixin):
         Integer,
         default=0,
     )
+    extraction_retry_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+    )  # Number of retry attempts for failed extractions
 
     # Background task tracking for extraction
     # Stores the asyncio task name to detect orphaned tasks on restart
