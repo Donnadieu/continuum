@@ -43,6 +43,7 @@ class Neo4jConnection:
         self._username = username or settings.neo4j_username
         self._password = password or settings.neo4j_password
         self._driver: Optional[AsyncDriver] = None
+        self._connection_error: Optional[str] = None
 
     @property
     def uri(self) -> Optional[str]:
@@ -54,14 +55,21 @@ class Neo4jConnection:
         """Check if connected to Neo4j."""
         return self._driver is not None
 
+    @property
+    def connection_error(self) -> Optional[str]:
+        """Get the connection error if any."""
+        return self._connection_error
+
     async def connect(self) -> None:
         """Establish connection to Neo4j database."""
         if not self._uri:
-            logger.warning("Neo4j URI not configured, graph features disabled")
+            self._connection_error = "Neo4j URI not configured"
+            logger.error("Neo4j URI not configured, graph features disabled")
             return
 
         if not self._password:
-            logger.warning("Neo4j password not configured, graph features disabled")
+            self._connection_error = "Neo4j password not configured"
+            logger.error("Neo4j password not configured, graph features disabled")
             return
 
         try:
