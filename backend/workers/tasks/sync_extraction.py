@@ -56,6 +56,8 @@ def register_extraction_tasks() -> None:
             "relationships_extracted": 0,
             "episodes_extracted": 0,
             "errors": [],
+            "neo4j_skipped": False,
+            "neo4j_reason": None,
         }
 
         # If no raw_data provided, return pending status
@@ -72,17 +74,40 @@ def register_extraction_tasks() -> None:
 
         # Connect to Neo4j for graph indexing
         graph = None
+        neo4j_skip_reason = None
         try:
             from backend.graph.service import Neo4jService
 
             graph = Neo4jService()
             await graph.connect()
             if not graph.is_connected:
-                logger.warning("Neo4j not available, extraction will skip graph indexing")
+                # Check for specific connection error from Neo4jConnection
+                # Access via _connection since Neo4jService wraps Neo4jConnection
+                connection_error = getattr(graph._connection, 'connection_error', None)
+                if connection_error:
+                    neo4j_skip_reason = connection_error
+                else:
+                    neo4j_skip_reason = "Neo4j connection not established"
+                logger.warning(
+                    "Neo4j indexing skipped during extraction",
+                    artifact_id=artifact_id,
+                    reason=neo4j_skip_reason,
+                )
                 graph = None
         except Exception as e:
-            logger.warning("Failed to connect to Neo4j", error=str(e))
+            neo4j_skip_reason = f"Neo4j connection failed: {str(e)}"
+            logger.warning(
+                "Neo4j indexing skipped during extraction",
+                artifact_id=artifact_id,
+                reason=neo4j_skip_reason,
+                error=str(e),
+            )
             graph = None
+
+        # Set neo4j_skipped status in result
+        if graph is None:
+            result["neo4j_skipped"] = True
+            result["neo4j_reason"] = neo4j_skip_reason
 
         memory_service = get_memory_service(storage=storage, graph=graph)
 
