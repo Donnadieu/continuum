@@ -4,6 +4,7 @@ Handles:
 - Expiring old prompts
 - Cleaning up stale sessions
 - Purging old event logs
+- Retrying failed extractions
 """
 
 import structlog
@@ -14,6 +15,9 @@ from uuid import UUID
 from backend.workers.base import task_registry
 
 logger = structlog.get_logger(__name__)
+
+# Maximum number of retry attempts for failed extractions
+MAX_EXTRACTION_RETRIES = 3
 
 
 def register_cleanup_tasks() -> None:
@@ -107,5 +111,57 @@ def register_cleanup_tasks() -> None:
                 logger.info("Removed orphaned embeddings", count=orphan_count)
 
             return orphan_count
+
+    @task_registry.register("cleanup.retry_failed_extractions")
+    async def retry_failed_extractions(
+        max_retries: int = MAX_EXTRACTION_RETRIES,
+    ) -> dict[str, int | list[str]]:
+        """Retry extractions that failed but haven't exceeded retry limit.
+
+        Finds data sources with extraction_status='error' and
+        extraction_retry_count < max_retries, resets them to 'pending'
+        status, and increments the retry count.
+
+        Args:
+            max_retries: Maximum number of retry attempts allowed
+
+        Returns:
+            Dict with 'retried' count and list of 'source_ids' retried
+        """
+        from backend.db.session import async_session_maker
+        from backend.db.models.data_source import DataSource
+        from backend.core.enums import ExtractionStatus
+        from sqlalchemy import select, update
+
+        async with async_session_maker() as session:
+            # Find sources that failed but can still be retried
+            query = select(DataSource).where(
+                DataSource.extraction_status == ExtractionStatus.ERROR.value,
+                DataSource.extraction_retry_count < max_retries,
+            )
+            result = await session.execute(query)
+            sources_to_retry = result.scalars().all()
+
+            if not sources_to_retry:
+                logger.info("No failed extractions to retry")
+                return {"retried": 0, "source_ids": []}
+
+            source_ids = [str(s.id) for s in sources_to_retry]
+
+            # Update each source: reset status and increment retry count
+            for source in sources_to_retry:
+                source.extraction_status = ExtractionStatus.PENDING.value
+                source.extraction_retry_count += 1
+                source.extraction_error = None  # Clear previous error
+                logger.info(
+                    "Queued extraction retry",
+                    source_id=str(source.id),
+                    source_type=source.source_type,
+                    retry_count=source.extraction_retry_count,
+                )
+
+            await session.commit()
+            logger.info("Retried failed extractions", count=len(source_ids))
+            return {"retried": len(source_ids), "source_ids": source_ids}
 
     logger.debug("Cleanup tasks registered")
