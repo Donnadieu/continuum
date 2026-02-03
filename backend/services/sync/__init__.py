@@ -290,11 +290,19 @@ class SyncWorker:
                 each page to avoid memory accumulation in the sync function.
                 """
                 nonlocal total_raw_items
-                total_raw_items += len(page_items)
+                page_size = len(page_items)
+                total_raw_items += page_size
                 # Collect items for extraction - we still need them for the
                 # extraction pipeline, but they're collected here in the worker
                 # rather than accumulated in the sync function itself
-                extraction_items.extend(page_items)
+                extraction_items.extend(list(page_items))
+                logger.info(
+                    "Collected page items for extraction",
+                    user_id=str(user_id),
+                    source_type=source_type,
+                    page_size=page_size,
+                    total_so_far=total_raw_items,
+                )
 
             raw_items: List[dict] = []
             try:
@@ -330,6 +338,15 @@ class SyncWorker:
                     ) from e
                 # Re-raise other HTTP errors
                 raise
+
+            # Log sync completion with item counts for diagnostics
+            logger.info(
+                "Sync collection completed",
+                user_id=str(user_id),
+                source_type=source_type,
+                raw_items_count=len(raw_items),
+                extraction_items_count=len(extraction_items),
+            )
 
             # Update sync state on success
             await session.execute(
