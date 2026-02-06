@@ -301,8 +301,9 @@ class TestSyncCalendarIncrementalSync:
         call_kwargs = mock_events.list.call_args[1]
         assert "timeMin" in call_kwargs
         assert "syncToken" not in call_kwargs
-        assert call_kwargs["singleEvents"] is True
-        assert call_kwargs["orderBy"] == "startTime"
+        # singleEvents and orderBy must NOT be present (breaks nextSyncToken)
+        assert "singleEvents" not in call_kwargs
+        assert "orderBy" not in call_kwargs
 
 
 class TestSyncCalendar410Error:
