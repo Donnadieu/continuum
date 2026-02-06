@@ -7,7 +7,7 @@ fetching data from Google APIs and storing it in canonical storage.
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 import structlog
@@ -34,6 +34,31 @@ from backend.workers.tasks.sync import run_extraction
 logger = structlog.get_logger()
 
 
+def _format_error(e: Exception, max_length: int = 1000) -> str:
+    """Format an exception into a truncated error message string."""
+    return (str(e) or repr(e) or type(e).__name__)[:max_length]
+
+
+async def _update_extraction_status(
+    session_factory: Any,
+    data_source_id: UUID,
+    **values: Any,
+) -> None:
+    """Update extraction status fields for a data source.
+
+    Opens a new session, applies the update, and commits. This keeps each
+    status transition in its own transaction so partial progress is persisted
+    even if later steps fail.
+    """
+    async with session_factory() as session:
+        await session.execute(
+            update(DataSource)
+            .where(DataSource.id == data_source_id)
+            .values(**values)
+        )
+        await session.commit()
+
+
 async def _run_extraction_background(
     user_id: str,
     source_type: str,
@@ -58,16 +83,11 @@ async def _run_extraction_background(
 
     try:
         # Update status to extracting (task_id was already set before task creation)
-        async with session_factory() as session:
-            await session.execute(
-                update(DataSource)
-                .where(DataSource.id == data_source_id)
-                .values(
-                    extraction_status=ExtractionStatus.EXTRACTING.value,
-                    extraction_error=None,
-                )
-            )
-            await session.commit()
+        await _update_extraction_status(
+            session_factory, data_source_id,
+            extraction_status=ExtractionStatus.EXTRACTING.value,
+            extraction_error=None,
+        )
 
         logger.info(
             "Starting background extraction",
@@ -82,19 +102,14 @@ async def _run_extraction_background(
         )
 
         # Update status to completed with count and clear task_id
-        async with session_factory() as session:
-            await session.execute(
-                update(DataSource)
-                .where(DataSource.id == data_source_id)
-                .values(
-                    extraction_status=ExtractionStatus.COMPLETED.value,
-                    last_extraction_at=datetime.now(timezone.utc),
-                    items_extracted=extraction_count,
-                    extraction_error=None,
-                    extraction_task_id=None,  # Clear task ID on completion
-                )
-            )
-            await session.commit()
+        await _update_extraction_status(
+            session_factory, data_source_id,
+            extraction_status=ExtractionStatus.COMPLETED.value,
+            last_extraction_at=datetime.now(timezone.utc),
+            items_extracted=extraction_count,
+            extraction_error=None,
+            extraction_task_id=None,
+        )
 
         logger.info(
             "Background extraction completed",
@@ -103,20 +118,14 @@ async def _run_extraction_background(
             extraction_count=extraction_count,
         )
     except Exception as e:
-        # Update status to error and clear task_id
-        error_msg = (str(e) or repr(e) or type(e).__name__)[:1000]
+        error_msg = _format_error(e)
         try:
-            async with session_factory() as session:
-                await session.execute(
-                    update(DataSource)
-                    .where(DataSource.id == data_source_id)
-                    .values(
-                        extraction_status=ExtractionStatus.ERROR.value,
-                        extraction_error=error_msg,
-                        extraction_task_id=None,  # Clear task ID on error
-                    )
-                )
-                await session.commit()
+            await _update_extraction_status(
+                session_factory, data_source_id,
+                extraction_status=ExtractionStatus.ERROR.value,
+                extraction_error=error_msg,
+                extraction_task_id=None,
+            )
         except Exception as db_err:
             logger.error("Failed to update extraction error status", error=str(db_err))
 
@@ -276,56 +285,30 @@ class SyncWorker:
                         reason=f"Token refresh failed: {e}",
                     ) from e
 
-            # Dispatch to appropriate sync method
-            # Wrap in try/except to catch 401 errors from Google APIs
-            # Use batch processing to process items per-page and avoid memory accumulation
-            total_raw_items = 0
+            # Batch processing collects items per-page to avoid memory accumulation
             extraction_items: List[dict] = []
 
             def collect_page_items(page_items: List[dict]) -> None:
-                """Callback to collect raw items from each page for extraction.
-
-                This enables batch processing mode where items are collected
-                per-page for extraction. Items are processed immediately after
-                each page to avoid memory accumulation in the sync function.
-                """
-                nonlocal total_raw_items
-                page_size = len(page_items)
-                total_raw_items += page_size
-                # Collect items for extraction - we still need them for the
-                # extraction pipeline, but they're collected here in the worker
-                # rather than accumulated in the sync function itself
-                extraction_items.extend(list(page_items))
-                logger.info(
-                    "Collected page items for extraction",
-                    user_id=str(user_id),
-                    source_type=source_type,
-                    page_size=page_size,
-                    total_so_far=total_raw_items,
-                )
+                """Callback to collect raw items from each page for extraction."""
+                extraction_items.extend(page_items)
 
             raw_items: List[dict] = []
             try:
                 if source_type == DataSourceType.GOOGLE_GMAIL.value:
-                    items_synced, new_cursor, gmail_items = await sync_gmail(
+                    items_synced, new_cursor, raw_items = await sync_gmail(
                         user_id, credentials, self.storage, data_source.sync_cursor
                     )
-                    # Gmail sync doesn't support batch processing yet, use returned items
-                    raw_items = gmail_items
-                    total_raw_items = len(gmail_items)
                 elif source_type == DataSourceType.GOOGLE_CALENDAR.value:
                     items_synced, new_cursor, _ = await sync_calendar(
                         user_id, credentials, self.storage, data_source.sync_cursor,
                         on_page_processed=collect_page_items,
                     )
-                    # Use collected items for extraction
                     raw_items = extraction_items
                 elif source_type == DataSourceType.GOOGLE_CONTACTS.value:
                     items_synced, new_cursor, _ = await sync_contacts(
                         user_id, credentials, self.storage, data_source.sync_cursor,
                         on_page_processed=collect_page_items,
                     )
-                    # Use collected items for extraction
                     raw_items = extraction_items
                 else:
                     raise ValueError(f"Unknown source type: {source_type}")
@@ -339,13 +322,11 @@ class SyncWorker:
                 # Re-raise other HTTP errors
                 raise
 
-            # Log sync completion with item counts for diagnostics
             logger.info(
                 "Sync collection completed",
                 user_id=str(user_id),
                 source_type=source_type,
                 raw_items_count=len(raw_items),
-                extraction_items_count=len(extraction_items),
             )
 
             # Update sync state on success
@@ -439,7 +420,7 @@ class SyncWorker:
             )
 
         except Exception as e:
-            error_msg = (str(e) or repr(e) or type(e).__name__)[:1000]
+            error_msg = _format_error(e)
             logger.error(
                 "Sync failed",
                 user_id=str(user_id),

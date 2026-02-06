@@ -40,13 +40,13 @@ async def _process_events(
     raw_items: list[dict[str, Any]] = []
 
     for event in events:
-        # Skip cancelled events
         if event.get("status") == "cancelled":
             continue
 
-        # Extract start/end times
         start = event.get("start", {})
         end = event.get("end", {})
+        start_time = start.get("dateTime") or start.get("date")
+        end_time = end.get("dateTime") or end.get("date")
 
         attendee_emails = [
             a.get("email", "") for a in event.get("attendees", [])
@@ -57,8 +57,8 @@ async def _process_events(
             summary=event.get("summary"),
             description=event.get("description"),
             location=event.get("location"),
-            start=start.get("dateTime") or start.get("date"),
-            end=end.get("dateTime") or end.get("date"),
+            start=start_time,
+            end=end_time,
             attendees=attendee_emails,
             status=event.get("status", "confirmed"),
             recurrence=event.get("recurrence"),
@@ -88,8 +88,8 @@ async def _process_events(
                 }
                 for a in event.get("attendees", [])
             ],
-            "start": start.get("dateTime") or start.get("date"),
-            "end": end.get("dateTime") or end.get("date"),
+            "start": start_time,
+            "end": end_time,
             "location": event.get("location"),
             "source_type": "google_calendar",
             "source_integration": "calendar",
@@ -138,7 +138,6 @@ async def sync_calendar(
     raw_items: list[dict[str, Any]] = []
 
     try:
-        # Build initial request - use sync token for incremental sync
         if cursor:
             # Incremental sync using sync token
             request = service.events().list(
@@ -148,10 +147,10 @@ async def sync_calendar(
             )
         else:
             # Initial sync - get events from last 30 days
-            time_min = datetime.now(timezone.utc).replace(
-                hour=0, minute=0, second=0
+            time_min = (
+                datetime.now(timezone.utc).replace(hour=0, minute=0, second=0)
+                - timedelta(days=30)
             )
-            time_min = time_min - timedelta(days=30)
 
             request = service.events().list(
                 calendarId="primary",

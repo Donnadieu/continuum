@@ -16,12 +16,11 @@ from backend.api.v1.schemas.sync import (
     SyncTriggerRequest,
     SyncTriggerResponse,
 )
-from backend.core.enums import DataSourceType
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.middleware.rate_limit import limiter, RateLimitConfig
-from backend.services.sync import SyncWorker, SyncResult, get_sync_worker
+from backend.services.sync import get_sync_worker
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -70,11 +69,7 @@ async def trigger_sync(
     sync_worker = get_sync_worker()
 
     # Determine which source types to sync
-    source_types = request.source_types
-
-    # If scope is "all", set source_types to None (sync all)
-    if request.scope == "all":
-        source_types = None
+    source_types = None if request.scope == "all" else request.source_types
 
     # Validate requested source types if specified
     valid_source_types = {"google_gmail", "google_calendar", "google_contacts"}
@@ -326,9 +321,6 @@ async def retry_extraction(
             detail=f"Extraction is not in error state. Current status: {data_source.extraction_status}",
         )
 
-    # Capture source_type before modifying
-    source_type = data_source.source_type
-
     # Reset extraction status to pending and clear error
     data_source.extraction_status = "pending"
     data_source.extraction_error = None
@@ -337,18 +329,21 @@ async def retry_extraction(
     # Trigger background sync to re-extract data
     import asyncio
     from backend.services.background_sync import trigger_background_sync
-    asyncio.create_task(trigger_background_sync(current_user.id, source_types=[source_type]))
+
+    asyncio.create_task(
+        trigger_background_sync(current_user.id, source_types=[data_source.source_type])
+    )
 
     logger.info(
         "Manual extraction retry triggered",
         user_id=str(current_user.id),
         source_id=str(source_id),
-        source_type=source_type,
+        source_type=data_source.source_type,
     )
 
     return RetryExtractionResponse(
         status="queued_for_retry",
         source_id=str(source_id),
-        source_type=source_type,
+        source_type=data_source.source_type,
         message="Re-extraction has been triggered via background sync",
     )

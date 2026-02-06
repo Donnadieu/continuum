@@ -504,7 +504,9 @@ run_claude() {
     local prompt="$2"
     get_claude_args "$phase"
     # Use pipe + --print pattern (same as ralph.sh) for reliable execution
+    # PIPESTATUS[1] captures claude's exit code instead of tee's (which always returns 0)
     echo "$prompt" | claude "${CLAUDE_ARGS[@]}" --print 2>&1 | tee /dev/stderr
+    return "${PIPESTATUS[1]}"
 }
 
 # Run claude with timeout and capture output

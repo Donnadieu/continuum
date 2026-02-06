@@ -7,7 +7,7 @@ Handles extraction of entities from raw artifacts after sync:
 """
 
 import structlog
-from typing import Any
+from typing import Any, Optional
 from uuid import UUID
 
 from backend.extractors.person import PersonExtractor
@@ -18,6 +18,29 @@ from backend.storage.interface import get_storage_service
 from backend.workers.base import task_registry
 
 logger = structlog.get_logger(__name__)
+
+
+async def _try_connect_neo4j() -> tuple[Any, Optional[str]]:
+    """Attempt to connect to Neo4j, returning (graph, skip_reason).
+
+    Returns a connected Neo4jService instance and None skip_reason on success.
+    Returns None graph and a descriptive skip_reason string on failure.
+    """
+    try:
+        from backend.graph.service import Neo4jService
+
+        graph = Neo4jService()
+        await graph.connect()
+        if graph.is_connected:
+            return graph, None
+
+        skip_reason = (
+            getattr(graph._connection, 'connection_error', None)
+            or "Neo4j connection not established"
+        )
+        return None, skip_reason
+    except Exception as e:
+        return None, f"Neo4j connection failed ({type(e).__name__}): {e}"
 
 
 def register_extraction_tasks() -> None:
@@ -72,46 +95,18 @@ def register_extraction_tasks() -> None:
         # Initialize services
         storage = get_storage_service()
 
-        # Connect to Neo4j for graph indexing
-        graph = None
-        neo4j_skip_reason = None
-        try:
-            from backend.graph.service import Neo4jService
-
-            graph = Neo4jService()
-            await graph.connect()
-            if not graph.is_connected:
-                # Check for specific connection error from Neo4jConnection
-                # Access via _connection since Neo4jService wraps Neo4jConnection
-                connection_error = getattr(graph._connection, 'connection_error', None)
-                if connection_error:
-                    neo4j_skip_reason = connection_error
-                else:
-                    neo4j_skip_reason = "Neo4j connection not established"
-                logger.warning(
-                    "Neo4j indexing skipped during extraction",
-                    artifact_id=artifact_id,
-                    reason=neo4j_skip_reason,
-                )
-                graph = None
-        except Exception as e:
-            neo4j_skip_reason = f"Neo4j connection failed ({type(e).__name__}): {str(e)}"
+        graph, neo4j_skip_reason = await _try_connect_neo4j()
+        if neo4j_skip_reason:
             logger.warning(
                 "Neo4j indexing skipped during extraction",
                 artifact_id=artifact_id,
                 reason=neo4j_skip_reason,
-                error=str(e),
             )
-            graph = None
-
-        # Set neo4j_skipped status in result
-        if graph is None:
             result["neo4j_skipped"] = True
             result["neo4j_reason"] = neo4j_skip_reason
 
         memory_service = get_memory_service(storage=storage, graph=graph)
 
-        # Initialize extractors with MemoryService and graph injection
         person_extractor = PersonExtractor(
             storage=storage,
             graph=graph,
@@ -152,9 +147,7 @@ def register_extraction_tasks() -> None:
                     source_artifact_id=artifact_id,
                 )
                 result["relationships_extracted"] = rel_result.get("created_count", 0)
-                rel_errors = rel_result.get("errors", [])
-                if rel_errors:
-                    result["errors"].extend(rel_errors)
+                result["errors"].extend(rel_result.get("errors", []))
                 logger.info(
                     "Extracted RelationshipRecords from artifact to Storage via MemoryService",
                     count=result["relationships_extracted"],

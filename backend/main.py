@@ -107,13 +107,14 @@ async def validation_exception_handler(
     """Handle Pydantic validation errors with standard error response format."""
     # Extract validation error details
     errors = exc.errors()
-    error_details: list[dict[str, Any]] = []
-    for error in errors:
-        error_details.append({
+    error_details: list[dict[str, Any]] = [
+        {
             "field": ".".join(str(loc) for loc in error.get("loc", [])),
             "message": error.get("msg", "Validation error"),
             "type": error.get("type", "unknown"),
-        })
+        }
+        for error in errors
+    ]
 
     logger.warning(
         "Validation error occurred",
@@ -209,31 +210,23 @@ async def check_orphaned_extraction_tasks() -> None:
             orphaned_sources = result.scalars().all()
 
             if orphaned_sources:
-                # Categorize for logging
-                with_task_id = [
-                    s for s in orphaned_sources if s.extraction_task_id is not None
+                orphaned_task_ids = [
+                    s.extraction_task_id
+                    for s in orphaned_sources
+                    if s.extraction_task_id is not None
                 ]
-                without_task_id = [
-                    s for s in orphaned_sources if s.extraction_task_id is None
-                ]
-
                 logger.warning(
                     "Found stuck extraction tasks from previous server run",
                     total_count=len(orphaned_sources),
-                    with_task_id_count=len(with_task_id),
-                    without_task_id_count=len(without_task_id),
-                    task_ids=[s.extraction_task_id for s in with_task_id],
+                    with_task_id_count=len(orphaned_task_ids),
+                    without_task_id_count=len(orphaned_sources) - len(orphaned_task_ids),
+                    task_ids=orphaned_task_ids,
                     source_types=[s.source_type for s in orphaned_sources],
                 )
 
                 # Reset stuck tasks to pending status so they can be retried
                 for source in orphaned_sources:
                     has_task_id = source.extraction_task_id is not None
-                    error_msg = (
-                        "Task was orphaned due to server restart"
-                        if has_task_id
-                        else "Extraction was stuck without task_id"
-                    )
                     logger.warning(
                         "Resetting stuck extraction task",
                         task_id=source.extraction_task_id,
@@ -249,7 +242,11 @@ async def check_orphaned_extraction_tasks() -> None:
                         .values(
                             extraction_task_id=None,
                             extraction_status=ExtractionStatus.PENDING.value,
-                            extraction_error=error_msg,
+                            extraction_error=(
+                                "Task was orphaned due to server restart"
+                                if has_task_id
+                                else "Extraction was stuck without task_id"
+                            ),
                         )
                     )
 
@@ -298,7 +295,6 @@ async def check_stuck_sync_status() -> None:
 
                 # Reset stuck syncs to failed status so they can be retried
                 for source in stuck_sources:
-                    error_msg = "Sync was interrupted due to server restart"
                     logger.warning(
                         "Resetting stuck sync status",
                         source_type=source.source_type,
@@ -311,7 +307,7 @@ async def check_stuck_sync_status() -> None:
                         .where(DataSource.id == source.id)
                         .values(
                             sync_status=SyncStatus.ERROR.value,
-                            sync_error=error_msg,
+                            sync_error="Sync was interrupted due to server restart",
                         )
                     )
 
@@ -329,79 +325,20 @@ async def check_stuck_sync_status() -> None:
 async def recover_failed_extractions() -> None:
     """Reset failed extractions on startup so they can be retried.
 
-    Finds data sources with extraction_status='error' that haven't exceeded
-    the maximum retry count, increments their retry count, and resets them
-    to 'pending' status.
+    Delegates to the shared reset_failed_extractions helper which finds
+    data sources with extraction_status='error' that haven't exceeded the
+    maximum retry count, resets them to 'pending', and triggers background sync.
 
     This allows the system to self-heal from transient failures that may have
     occurred before a server restart.
     """
-    from sqlalchemy import select
-
-    from backend.core.enums import ExtractionStatus
-    from backend.db.models.data_source import DataSource
-    from backend.db.session import get_session_factory
-    from backend.workers.tasks.cleanup import MAX_EXTRACTION_RETRIES
+    from backend.workers.tasks.cleanup import reset_failed_extractions
 
     try:
-        session_factory = get_session_factory()
-        async with session_factory() as session:
-            # Find sources with error status that can still be retried
-            result = await session.execute(
-                select(DataSource).where(
-                    DataSource.extraction_status == ExtractionStatus.ERROR.value,
-                    DataSource.extraction_retry_count < MAX_EXTRACTION_RETRIES,
-                )
-            )
-            failed_sources = result.scalars().all()
-
-            if failed_sources:
-                logger.info(
-                    "Found failed extractions eligible for startup retry",
-                    count=len(failed_sources),
-                    source_types=[s.source_type for s in failed_sources],
-                )
-
-                # Reset each source to pending and increment retry count
-                for source in failed_sources:
-                    previous_retry_count = source.extraction_retry_count
-                    source.extraction_retry_count += 1
-                    source.extraction_status = ExtractionStatus.PENDING.value
-                    source.extraction_error = None
-
-                    logger.info(
-                        "Reset failed extraction for startup retry",
-                        source_id=str(source.id),
-                        source_type=source.source_type,
-                        user_id=str(source.user_id),
-                        previous_retry_count=previous_retry_count,
-                        new_retry_count=source.extraction_retry_count,
-                    )
-
-                await session.commit()
-                logger.info(
-                    "Reset failed extractions for retry",
-                    count=len(failed_sources),
-                )
-
-                # Trigger background sync for each affected user
-                import asyncio
-                from collections import defaultdict
-                from backend.services.background_sync import trigger_background_sync
-
-                user_sources: dict = defaultdict(list)
-                for source in failed_sources:
-                    user_sources[source.user_id].append(source.source_type)
-
-                for uid, source_types in user_sources.items():
-                    asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
-                    logger.info(
-                        "Triggered background sync for startup recovery",
-                        user_id=str(uid),
-                        source_types=source_types,
-                    )
-            else:
-                logger.debug("No failed extractions eligible for startup retry")
+        await reset_failed_extractions(
+            trigger_sync=True,
+            log_prefix="startup_recovery",
+        )
     except Exception as e:
         logger.error("Failed to recover failed extractions", error=str(e))
 

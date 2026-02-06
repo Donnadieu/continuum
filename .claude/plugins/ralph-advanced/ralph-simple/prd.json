@@ -14,7 +14,7 @@
         "Typecheck passes"
       ],
       "priority": 1,
-      "passes": false,
+      "passes": true,
       "notes": "Lines 145-151 in calendar_sync.py. Removing singleEvents=True means Google will return master recurring events instead of expanding them, which enables nextSyncToken."
     },
     {
@@ -31,7 +31,7 @@
         "Typecheck passes"
       ],
       "priority": 2,
-      "passes": false,
+      "passes": true,
       "notes": "CalendarEvent model currently lacks recurrence fields. _process_events needs both the skip logic and field passthrough."
     },
     {
@@ -44,7 +44,7 @@
         "Typecheck passes"
       ],
       "priority": 3,
-      "passes": false,
+      "passes": true,
       "notes": "After line 195 in contacts_sync.py. Simple diagnostic improvement."
     },
     {
@@ -58,7 +58,7 @@
         "Typecheck passes"
       ],
       "priority": 4,
-      "passes": false,
+      "passes": true,
       "notes": "Some exceptions have empty str() representations. The fallback chain ensures we always get a meaningful error string."
     },
     {
@@ -71,7 +71,7 @@
         "Typecheck passes"
       ],
       "priority": 5,
-      "passes": false,
+      "passes": true,
       "notes": "Lines 97-105 in sync_extraction.py. Check if this was already done in the US-004 commit on the branch."
     },
     {
@@ -85,7 +85,7 @@
         "Typecheck passes"
       ],
       "priority": 6,
-      "passes": false,
+      "passes": true,
       "notes": "Currently the retry endpoint only resets status. Sync is idempotent (deterministic UUIDs) so re-syncing is safe."
     },
     {
@@ -99,7 +99,7 @@
         "Typecheck passes"
       ],
       "priority": 7,
-      "passes": false,
+      "passes": true,
       "notes": "The cleanup task already resets statuses. Need to add the sync trigger and update test mocks."
     },
     {
@@ -113,7 +113,7 @@
         "Typecheck passes"
       ],
       "priority": 8,
-      "passes": false,
+      "passes": true,
       "notes": "Currently only resets status to pending. Need to also trigger sync. Import inside function body per plan."
     },
     {
@@ -127,7 +127,7 @@
         "Typecheck passes"
       ],
       "priority": 9,
-      "passes": false,
+      "passes": true,
       "notes": "Final verification step. Run specific test files first, then full suite."
     }
   ]

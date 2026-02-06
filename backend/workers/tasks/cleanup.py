@@ -7,8 +7,9 @@ Handles:
 - Retrying failed extractions
 """
 
+import asyncio
 import structlog
-from datetime import datetime, timedelta, timezone
+from collections import defaultdict
 from typing import Optional
 from uuid import UUID
 
@@ -18,6 +19,80 @@ logger = structlog.get_logger(__name__)
 
 # Maximum number of retry attempts for failed extractions
 MAX_EXTRACTION_RETRIES = 3
+
+
+async def reset_failed_extractions(
+    max_retries: int = MAX_EXTRACTION_RETRIES,
+    trigger_sync: bool = True,
+    log_prefix: str = "extraction_retry",
+) -> list[str]:
+    """Reset failed extractions to pending and optionally trigger background sync.
+
+    Shared logic used by both the scheduled cleanup task and startup recovery.
+    Finds data sources with extraction_status='error' that have not exceeded
+    the retry limit, increments their retry count, and resets to 'pending'.
+
+    Args:
+        max_retries: Maximum number of retry attempts allowed.
+        trigger_sync: Whether to trigger background sync for affected users.
+        log_prefix: Prefix for log messages to distinguish caller context.
+
+    Returns:
+        List of source IDs that were reset for retry.
+    """
+    from sqlalchemy import select
+
+    from backend.core.enums import ExtractionStatus
+    from backend.db.models.data_source import DataSource
+    from backend.db.session import get_session_factory
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        result = await session.execute(
+            select(DataSource).where(
+                DataSource.extraction_status == ExtractionStatus.ERROR.value,
+                DataSource.extraction_retry_count < max_retries,
+            )
+        )
+        failed_sources = result.scalars().all()
+
+        if not failed_sources:
+            logger.info(f"{log_prefix}: no failed extractions to retry")
+            return []
+
+        source_ids = [str(s.id) for s in failed_sources]
+
+        for source in failed_sources:
+            source.extraction_retry_count += 1
+            source.extraction_status = ExtractionStatus.PENDING.value
+            source.extraction_error = None
+            logger.info(
+                f"{log_prefix}: queued extraction retry",
+                source_id=str(source.id),
+                source_type=source.source_type,
+                user_id=str(source.user_id),
+                retry_count=source.extraction_retry_count,
+            )
+
+        await session.commit()
+
+        if trigger_sync:
+            from backend.services.background_sync import trigger_background_sync
+
+            user_sources: defaultdict[UUID, list[str]] = defaultdict(list)
+            for source in failed_sources:
+                user_sources[source.user_id].append(source.source_type)
+
+            for uid, source_types in user_sources.items():
+                asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
+                logger.info(
+                    f"{log_prefix}: triggered background sync",
+                    user_id=str(uid),
+                    source_types=source_types,
+                )
+
+        logger.info(f"{log_prefix}: reset failed extractions", count=len(source_ids))
+        return source_ids
 
 
 def register_cleanup_tasks() -> None:
@@ -118,9 +193,7 @@ def register_cleanup_tasks() -> None:
     ) -> dict[str, int | list[str]]:
         """Retry extractions that failed but haven't exceeded retry limit.
 
-        Finds data sources with extraction_status='error' and
-        extraction_retry_count < max_retries, resets them to 'pending'
-        status, and increments the retry count.
+        Delegates to the shared reset_failed_extractions helper.
 
         Args:
             max_retries: Maximum number of retry attempts allowed
@@ -128,58 +201,11 @@ def register_cleanup_tasks() -> None:
         Returns:
             Dict with 'retried' count and list of 'source_ids' retried
         """
-        from backend.db.session import async_session_maker
-        from backend.db.models.data_source import DataSource
-        from backend.core.enums import ExtractionStatus
-        from sqlalchemy import select, update
-
-        async with async_session_maker() as session:
-            # Find sources that failed but can still be retried
-            query = select(DataSource).where(
-                DataSource.extraction_status == ExtractionStatus.ERROR.value,
-                DataSource.extraction_retry_count < max_retries,
-            )
-            result = await session.execute(query)
-            sources_to_retry = result.scalars().all()
-
-            if not sources_to_retry:
-                logger.info("No failed extractions to retry")
-                return {"retried": 0, "source_ids": []}
-
-            source_ids = [str(s.id) for s in sources_to_retry]
-
-            # Update each source: reset status and increment retry count
-            for source in sources_to_retry:
-                source.extraction_status = ExtractionStatus.PENDING.value
-                source.extraction_retry_count += 1
-                source.extraction_error = None  # Clear previous error
-                logger.info(
-                    "Queued extraction retry",
-                    source_id=str(source.id),
-                    source_type=source.source_type,
-                    retry_count=source.extraction_retry_count,
-                )
-
-            await session.commit()
-
-            # Group sources by user and trigger background sync for each
-            from collections import defaultdict
-            import asyncio
-            from backend.services.background_sync import trigger_background_sync
-
-            user_sources: dict[UUID, list[str]] = defaultdict(list)
-            for source in sources_to_retry:
-                user_sources[source.user_id].append(source.source_type)
-
-            for uid, source_types in user_sources.items():
-                asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
-                logger.info(
-                    "Triggered background sync for retry",
-                    user_id=str(uid),
-                    source_types=source_types,
-                )
-
-            logger.info("Retried failed extractions", count=len(source_ids))
-            return {"retried": len(source_ids), "source_ids": source_ids}
+        source_ids = await reset_failed_extractions(
+            max_retries=max_retries,
+            trigger_sync=True,
+            log_prefix="cleanup.retry_failed_extractions",
+        )
+        return {"retried": len(source_ids), "source_ids": source_ids}
 
     logger.debug("Cleanup tasks registered")
