@@ -194,6 +194,13 @@ async def sync_contacts(
         # The nextSyncToken is only present on the final page
         new_cursor = results.get("nextSyncToken")
 
+        if new_cursor is None and items_synced > 0:
+            logger.warning(
+                "contacts_sync_no_sync_token",
+                user_id=str(user_id),
+                items_synced=items_synced,
+            )
+
         logger.info(
             "contacts_sync_complete",
             user_id=str(user_id),
