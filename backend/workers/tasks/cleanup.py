@@ -161,6 +161,24 @@ def register_cleanup_tasks() -> None:
                 )
 
             await session.commit()
+
+            # Group sources by user and trigger background sync for each
+            from collections import defaultdict
+            import asyncio
+            from backend.services.background_sync import trigger_background_sync
+
+            user_sources: dict[UUID, list[str]] = defaultdict(list)
+            for source in sources_to_retry:
+                user_sources[source.user_id].append(source.source_type)
+
+            for uid, source_types in user_sources.items():
+                asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
+                logger.info(
+                    "Triggered background sync for retry",
+                    user_id=str(uid),
+                    source_types=source_types,
+                )
+
             logger.info("Retried failed extractions", count=len(source_ids))
             return {"retried": len(source_ids), "source_ids": source_ids}
 

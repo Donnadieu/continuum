@@ -70,7 +70,10 @@ class TestRetryFailedExtractions:
 
         with patch(
             "backend.db.session.async_session_maker", mock_session_factory
-        ):
+        ), patch(
+            "backend.services.background_sync.trigger_background_sync",
+            new_callable=AsyncMock,
+        ) as mock_trigger:
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
 
@@ -152,6 +155,9 @@ class TestRetryFailedExtractions:
 
         with patch(
             "backend.db.session.async_session_maker", mock_session_factory
+        ), patch(
+            "backend.services.background_sync.trigger_background_sync",
+            new_callable=AsyncMock,
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
@@ -219,6 +225,9 @@ class TestRetryFailedExtractions:
 
         with patch(
             "backend.db.session.async_session_maker", mock_session_factory
+        ), patch(
+            "backend.services.background_sync.trigger_background_sync",
+            new_callable=AsyncMock,
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
@@ -248,6 +257,9 @@ class TestRetryFailedExtractions:
 
         with patch(
             "backend.db.session.async_session_maker", mock_session_factory
+        ), patch(
+            "backend.services.background_sync.trigger_background_sync",
+            new_callable=AsyncMock,
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
