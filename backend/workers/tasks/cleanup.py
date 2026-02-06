@@ -7,7 +7,6 @@ Handles:
 - Retrying failed extractions
 """
 
-import asyncio
 import structlog
 from collections import defaultdict
 from typing import Optional
@@ -29,8 +28,8 @@ async def reset_failed_extractions(
     """Reset failed extractions to pending and optionally trigger background sync.
 
     Shared logic used by both the scheduled cleanup task and startup recovery.
-    Finds data sources with extraction_status='error' that have not exceeded
-    the retry limit, increments their retry count, and resets to 'pending'.
+    Uses an atomic UPDATE with optimistic locking to prevent race conditions
+    between concurrent callers (manual retry, scheduled task, startup recovery).
 
     Args:
         max_retries: Maximum number of retry attempts allowed.
@@ -40,7 +39,7 @@ async def reset_failed_extractions(
     Returns:
         List of source IDs that were reset for retry.
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, update
 
     from backend.core.enums import ExtractionStatus
     from backend.db.models.data_source import DataSource
@@ -48,50 +47,80 @@ async def reset_failed_extractions(
 
     session_factory = get_session_factory()
     async with session_factory() as session:
+        # Atomic UPDATE with optimistic locking: only rows still in 'error'
+        # status are updated, preventing races with manual retry endpoint.
         result = await session.execute(
-            select(DataSource).where(
+            update(DataSource)
+            .where(
                 DataSource.extraction_status == ExtractionStatus.ERROR.value,
                 DataSource.extraction_retry_count < max_retries,
             )
-        )
-        failed_sources = result.scalars().all()
-
-        if not failed_sources:
-            logger.info(f"{log_prefix}: no failed extractions to retry")
-            return []
-
-        source_ids = [str(s.id) for s in failed_sources]
-
-        for source in failed_sources:
-            source.extraction_retry_count += 1
-            source.extraction_status = ExtractionStatus.PENDING.value
-            source.extraction_error = None
-            logger.info(
-                f"{log_prefix}: queued extraction retry",
-                source_id=str(source.id),
-                source_type=source.source_type,
-                user_id=str(source.user_id),
-                retry_count=source.extraction_retry_count,
+            .values(
+                extraction_status=ExtractionStatus.PENDING.value,
+                extraction_error=None,
+                extraction_retry_count=DataSource.extraction_retry_count + 1,
             )
+            .returning(
+                DataSource.id,
+                DataSource.user_id,
+                DataSource.source_type,
+                DataSource.extraction_retry_count,
+            )
+        )
+        updated_rows = result.fetchall()
+
+        if not updated_rows:
+            logger.info(
+                "no failed extractions to retry",
+                context=log_prefix,
+            )
+            return []
 
         await session.commit()
 
+        source_ids = [str(row.id) for row in updated_rows]
+
+        for row in updated_rows:
+            logger.info(
+                "queued extraction retry",
+                context=log_prefix,
+                source_id=str(row.id),
+                source_type=row.source_type,
+                user_id=str(row.user_id),
+                retry_count=row.extraction_retry_count,
+            )
+
         if trigger_sync:
-            from backend.services.background_sync import trigger_background_sync
+            from backend.services.background_sync import (
+                is_sync_running_for_user,
+                trigger_background_sync,
+            )
 
             user_sources: defaultdict[UUID, list[str]] = defaultdict(list)
-            for source in failed_sources:
-                user_sources[source.user_id].append(source.source_type)
+            for row in updated_rows:
+                user_sources[row.user_id].append(row.source_type)
 
             for uid, source_types in user_sources.items():
-                asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
+                if is_sync_running_for_user(uid):
+                    logger.info(
+                        "skipping sync trigger, already running",
+                        context=log_prefix,
+                        user_id=str(uid),
+                    )
+                    continue
+                await trigger_background_sync(uid, source_types=source_types)
                 logger.info(
-                    f"{log_prefix}: triggered background sync",
+                    "triggered background sync",
+                    context=log_prefix,
                     user_id=str(uid),
                     source_types=source_types,
                 )
 
-        logger.info(f"{log_prefix}: reset failed extractions", count=len(source_ids))
+        logger.info(
+            "reset failed extractions",
+            context=log_prefix,
+            count=len(source_ids),
+        )
         return source_ids
 
 

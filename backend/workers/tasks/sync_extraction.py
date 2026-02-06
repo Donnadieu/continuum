@@ -35,7 +35,7 @@ async def _try_connect_neo4j() -> tuple[Any, Optional[str]]:
             return graph, None
 
         skip_reason = (
-            getattr(graph._connection, 'connection_error', None)
+            graph.connection_error
             or "Neo4j connection not established"
         )
         return None, skip_reason

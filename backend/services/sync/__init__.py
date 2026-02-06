@@ -7,7 +7,10 @@ fetching data from Google APIs and storing it in canonical storage.
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 from uuid import UUID
 
 import structlog
@@ -40,7 +43,7 @@ def _format_error(e: Exception, max_length: int = 1000) -> str:
 
 
 async def _update_extraction_status(
-    session_factory: Any,
+    session_factory: "async_sessionmaker[AsyncSession]",
     data_source_id: UUID,
     **values: Any,
 ) -> None:
@@ -101,7 +104,7 @@ async def _run_extraction_background(
             raw_items=raw_items,
         )
 
-        # Update status to completed with count and clear task_id
+        # Update status to completed with count, clear task_id, and reset retry count
         await _update_extraction_status(
             session_factory, data_source_id,
             extraction_status=ExtractionStatus.COMPLETED.value,
@@ -109,6 +112,7 @@ async def _run_extraction_background(
             items_extracted=extraction_count,
             extraction_error=None,
             extraction_task_id=None,
+            extraction_retry_count=0,
         )
 
         logger.info(

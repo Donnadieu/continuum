@@ -64,12 +64,12 @@ class Neo4jConnection:
         """Establish connection to Neo4j database."""
         if not self._uri:
             self._connection_error = "Neo4j URI not configured"
-            logger.error("Neo4j URI not configured, graph features disabled")
+            logger.warning("Neo4j URI not configured, graph features disabled")
             return
 
         if not self._password:
             self._connection_error = "Neo4j password not configured"
-            logger.error("Neo4j password not configured, graph features disabled")
+            logger.warning("Neo4j password not configured, graph features disabled")
             return
 
         try:

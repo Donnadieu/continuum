@@ -4,7 +4,7 @@ Tests the cleanup task handlers including:
 - retry_failed_extractions: Retry extractions that failed but haven't exceeded retry limit
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch, call
 from uuid import uuid4
 
 import pytest
@@ -12,24 +12,14 @@ import pytest
 from backend.core.enums import ExtractionStatus
 
 
-class MockDataSource:
-    """Mock DataSource for testing."""
+class _Row:
+    """Simulates a SQLAlchemy Row returned from UPDATE...RETURNING."""
 
-    def __init__(
-        self,
-        id=None,
-        user_id=None,
-        source_type="google_gmail",
-        extraction_status=ExtractionStatus.PENDING.value,
-        extraction_retry_count=0,
-        extraction_error=None,
-    ):
+    def __init__(self, id=None, user_id=None, source_type="google_gmail", extraction_retry_count=1):
         self.id = id or uuid4()
         self.user_id = user_id or uuid4()
         self.source_type = source_type
-        self.extraction_status = extraction_status
         self.extraction_retry_count = extraction_retry_count
-        self.extraction_error = extraction_error
 
 
 class TestRetryFailedExtractions:
@@ -56,49 +46,49 @@ class TestRetryFailedExtractions:
         self, mock_session, mock_session_factory
     ):
         """Test that failed extractions with retry_count < max are retried."""
-        failed_source = MockDataSource(
+        user_id = uuid4()
+        source_id = uuid4()
+        returned_row = _Row(
+            id=source_id,
+            user_id=user_id,
             source_type="google_gmail",
-            extraction_status=ExtractionStatus.ERROR.value,
-            extraction_retry_count=1,  # Under default max of 3
-            extraction_error="OpenAI API error",
+            extraction_retry_count=2,  # Was 1, incremented to 2 by the UPDATE
         )
 
-        # Mock the query result
+        # Mock the UPDATE...RETURNING result
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [failed_source]
+        mock_result.fetchall.return_value = [returned_row]
         mock_session.execute.return_value = mock_result
 
         with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
         ), patch(
             "backend.services.background_sync.trigger_background_sync",
             new_callable=AsyncMock,
-        ) as mock_trigger:
+        ) as mock_trigger, patch(
+            "backend.services.background_sync.is_sync_running_for_user",
+            return_value=False,
+        ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
 
-            # Register tasks
             register_cleanup_tasks()
 
-            # Get the registered task
             retry_task = task_registry.get("cleanup.retry_failed_extractions")
             assert retry_task is not None
 
-            # Execute the task
             result = await retry_task()
 
         # Verify the task returned the correct count
         assert result["retried"] == 1
         assert len(result["source_ids"]) == 1
-        assert str(failed_source.id) in result["source_ids"]
-
-        # Verify the source was updated
-        assert failed_source.extraction_status == ExtractionStatus.PENDING.value
-        assert failed_source.extraction_retry_count == 2
-        assert failed_source.extraction_error is None
+        assert str(source_id) in result["source_ids"]
 
         # Verify commit was called
         mock_session.commit.assert_called_once()
+
+        # Verify background sync was triggered
+        mock_trigger.assert_called_once_with(user_id, source_types=["google_gmail"])
 
     @pytest.mark.asyncio
     async def test_does_not_retry_at_max_retries(
@@ -107,16 +97,15 @@ class TestRetryFailedExtractions:
         """Test that failed extractions at max retry count are not retried."""
         # Mock no results (query filters out sources at max retries)
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
+        mock_result.fetchall.return_value = []
         mock_session.execute.return_value = mock_result
 
         with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
 
-            # Clear and re-register tasks
             register_cleanup_tasks()
 
             retry_task = task_registry.get("cleanup.retry_failed_extractions")
@@ -134,30 +123,32 @@ class TestRetryFailedExtractions:
         self, mock_session, mock_session_factory
     ):
         """Test that multiple failed extractions are all retried."""
-        failed_sources = [
-            MockDataSource(
+        user_id = uuid4()
+        returned_rows = [
+            _Row(
+                user_id=user_id,
                 source_type="google_gmail",
-                extraction_status=ExtractionStatus.ERROR.value,
-                extraction_retry_count=0,
-                extraction_error="Error 1",
+                extraction_retry_count=1,
             ),
-            MockDataSource(
+            _Row(
+                user_id=user_id,
                 source_type="google_calendar",
-                extraction_status=ExtractionStatus.ERROR.value,
-                extraction_retry_count=2,
-                extraction_error="Error 2",
+                extraction_retry_count=3,
             ),
         ]
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = failed_sources
+        mock_result.fetchall.return_value = returned_rows
         mock_session.execute.return_value = mock_result
 
         with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
         ), patch(
             "backend.services.background_sync.trigger_background_sync",
             new_callable=AsyncMock,
+        ) as mock_trigger, patch(
+            "backend.services.background_sync.is_sync_running_for_user",
+            return_value=False,
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
@@ -171,29 +162,24 @@ class TestRetryFailedExtractions:
         assert result["retried"] == 2
         assert len(result["source_ids"]) == 2
 
-        # Verify both sources were updated
-        assert failed_sources[0].extraction_status == ExtractionStatus.PENDING.value
-        assert failed_sources[0].extraction_retry_count == 1
-        assert failed_sources[0].extraction_error is None
-
-        assert failed_sources[1].extraction_status == ExtractionStatus.PENDING.value
-        assert failed_sources[1].extraction_retry_count == 3
-        assert failed_sources[1].extraction_error is None
-
         mock_session.commit.assert_called_once()
+
+        # Both sources belong to same user, so one trigger call with both types
+        mock_trigger.assert_called_once_with(
+            user_id, source_types=["google_gmail", "google_calendar"]
+        )
 
     @pytest.mark.asyncio
     async def test_custom_max_retries_parameter(
         self, mock_session, mock_session_factory
     ):
-        """Test that custom max_retries parameter is respected."""
-        # Source with retry_count=1, testing with max_retries=1 (at limit)
+        """Test that custom max_retries parameter is passed to the UPDATE query."""
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
+        mock_result.fetchall.return_value = []
         mock_session.execute.return_value = mock_result
 
         with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
@@ -201,90 +187,36 @@ class TestRetryFailedExtractions:
             register_cleanup_tasks()
 
             retry_task = task_registry.get("cleanup.retry_failed_extractions")
-            # Call with custom max_retries=1
             result = await retry_task(max_retries=1)
 
-        # The query should have used max_retries=1
         assert result["retried"] == 0
+        # Verify execute was called (the SQL contains the max_retries filter)
+        mock_session.execute.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_clears_extraction_error_on_retry(
+    async def test_skips_sync_trigger_when_already_running(
         self, mock_session, mock_session_factory
     ):
-        """Test that extraction_error is cleared when retrying."""
-        failed_source = MockDataSource(
-            source_type="google_contacts",
-            extraction_status=ExtractionStatus.ERROR.value,
-            extraction_retry_count=0,
-            extraction_error="Previous error message that should be cleared",
-        )
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [failed_source]
-        mock_session.execute.return_value = mock_result
-
-        with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
-        ), patch(
-            "backend.services.background_sync.trigger_background_sync",
-            new_callable=AsyncMock,
-        ):
-            from backend.workers.tasks.cleanup import register_cleanup_tasks
-            from backend.workers.base import task_registry
-
-            register_cleanup_tasks()
-
-            retry_task = task_registry.get("cleanup.retry_failed_extractions")
-            await retry_task()
-
-        # Verify error was cleared
-        assert failed_source.extraction_error is None
-
-    @pytest.mark.asyncio
-    async def test_increments_retry_count(
-        self, mock_session, mock_session_factory
-    ):
-        """Test that retry_count is incremented on each retry."""
-        failed_source = MockDataSource(
+        """Test that sync is not triggered when already running for a user."""
+        user_id = uuid4()
+        returned_row = _Row(
+            user_id=user_id,
             source_type="google_gmail",
-            extraction_status=ExtractionStatus.ERROR.value,
-            extraction_retry_count=1,  # Start at 1
+            extraction_retry_count=1,
         )
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [failed_source]
+        mock_result.fetchall.return_value = [returned_row]
         mock_session.execute.return_value = mock_result
 
         with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
         ), patch(
             "backend.services.background_sync.trigger_background_sync",
             new_callable=AsyncMock,
-        ):
-            from backend.workers.tasks.cleanup import register_cleanup_tasks
-            from backend.workers.base import task_registry
-
-            register_cleanup_tasks()
-
-            retry_task = task_registry.get("cleanup.retry_failed_extractions")
-            await retry_task()
-
-        # Verify retry count was incremented
-        assert failed_source.extraction_retry_count == 2
-
-    @pytest.mark.asyncio
-    async def test_only_retries_error_status(
-        self, mock_session, mock_session_factory
-    ):
-        """Test that only sources with 'error' status are retried."""
-        # This test verifies the query logic by checking that non-error sources
-        # are not in the results. The actual filtering happens in the query.
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        mock_session.execute.return_value = mock_result
-
-        with patch(
-            "backend.db.session.async_session_maker", mock_session_factory
+        ) as mock_trigger, patch(
+            "backend.services.background_sync.is_sync_running_for_user",
+            return_value=True,  # Sync already running
         ):
             from backend.workers.tasks.cleanup import register_cleanup_tasks
             from backend.workers.base import task_registry
@@ -294,11 +226,67 @@ class TestRetryFailedExtractions:
             retry_task = task_registry.get("cleanup.retry_failed_extractions")
             result = await retry_task()
 
-        # Verify the query was executed (checking that it was called)
-        mock_session.execute.assert_called_once()
+        # Row was reset but sync was not triggered
+        assert result["retried"] == 1
+        mock_trigger.assert_not_called()
 
-        # The result should be empty since we mocked an empty result
-        assert result["retried"] == 0
+    @pytest.mark.asyncio
+    async def test_triggers_sync_per_user(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that sync is triggered once per user, grouping source types."""
+        user_a = uuid4()
+        user_b = uuid4()
+        returned_rows = [
+            _Row(user_id=user_a, source_type="google_gmail", extraction_retry_count=1),
+            _Row(user_id=user_a, source_type="google_calendar", extraction_retry_count=1),
+            _Row(user_id=user_b, source_type="google_contacts", extraction_retry_count=2),
+        ]
+
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = returned_rows
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ), patch(
+            "backend.services.background_sync.trigger_background_sync",
+            new_callable=AsyncMock,
+        ) as mock_trigger, patch(
+            "backend.services.background_sync.is_sync_running_for_user",
+            return_value=False,
+        ):
+            from backend.workers.tasks.cleanup import register_cleanup_tasks
+            from backend.workers.base import task_registry
+
+            register_cleanup_tasks()
+
+            retry_task = task_registry.get("cleanup.retry_failed_extractions")
+            result = await retry_task()
+
+        assert result["retried"] == 3
+        assert mock_trigger.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_no_sync_when_trigger_disabled(
+        self, mock_session, mock_session_factory
+    ):
+        """Test that trigger_sync=False skips sync triggering."""
+        returned_row = _Row(extraction_retry_count=1)
+
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = [returned_row]
+        mock_session.execute.return_value = mock_result
+
+        with patch(
+            "backend.db.session.get_session_factory", return_value=mock_session_factory
+        ):
+            from backend.workers.tasks.cleanup import reset_failed_extractions
+
+            result = await reset_failed_extractions(trigger_sync=False)
+
+        assert len(result) == 1
+        mock_session.commit.assert_called_once()
 
 
 class TestCleanupTaskRegistration:

@@ -1,10 +1,12 @@
 """Sync management endpoints."""
 
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.sync import (
@@ -16,10 +18,12 @@ from backend.api.v1.schemas.sync import (
     SyncTriggerRequest,
     SyncTriggerResponse,
 )
+from backend.db.models.data_source import DataSource
 from backend.db.models.user import User
 from backend.db.session import get_db_session
 from backend.dependencies import get_current_user
 from backend.middleware.rate_limit import limiter, RateLimitConfig
+from backend.services.background_sync import trigger_background_sync
 from backend.services.sync import get_sync_worker
 
 logger = structlog.get_logger()
@@ -318,32 +322,46 @@ async def retry_extraction(
     if data_source.extraction_status != "error":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Extraction is not in error state. Current status: {data_source.extraction_status}",
+            detail="Extraction is not in error state and cannot be retried",
         )
 
-    # Reset extraction status to pending and clear error
-    data_source.extraction_status = "pending"
-    data_source.extraction_error = None
+    # Atomic update with optimistic locking: only resets if still in 'error' state.
+    # This prevents race conditions with the scheduled cleanup task.
+    # Manual retry resets extraction_retry_count to 0 (fresh start).
+    result = await db.execute(
+        update(DataSource)
+        .where(
+            DataSource.id == source_id,
+            DataSource.extraction_status == "error",
+        )
+        .values(
+            extraction_status="pending",
+            extraction_error=None,
+            extraction_retry_count=0,
+        )
+    )
+    if result.rowcount == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Extraction status was already changed by another process",
+        )
     await db.commit()
 
-    # Trigger background sync to re-extract data
-    import asyncio
-    from backend.services.background_sync import trigger_background_sync
+    source_type = data_source.source_type
 
-    asyncio.create_task(
-        trigger_background_sync(current_user.id, source_types=[data_source.source_type])
-    )
+    # Trigger background sync to re-extract data (await directly, it creates its own task)
+    await trigger_background_sync(current_user.id, source_types=[source_type])
 
     logger.info(
         "Manual extraction retry triggered",
         user_id=str(current_user.id),
         source_id=str(source_id),
-        source_type=data_source.source_type,
+        source_type=source_type,
     )
 
     return RetryExtractionResponse(
         status="queued_for_retry",
         source_id=str(source_id),
-        source_type=data_source.source_type,
+        source_type=source_type,
         message="Re-extraction has been triggered via background sync",
     )

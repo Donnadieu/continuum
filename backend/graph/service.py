@@ -64,6 +64,11 @@ class Neo4jService:
         """Check if connected to Neo4j."""
         return self._connection.is_connected
 
+    @property
+    def connection_error(self) -> Optional[str]:
+        """Get the connection error if any."""
+        return self._connection.connection_error
+
     async def _get_session(self):
         """Get a Neo4j session."""
         return await self._connection.get_session()

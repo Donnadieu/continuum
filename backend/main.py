@@ -329,6 +329,9 @@ async def recover_failed_extractions() -> None:
     data sources with extraction_status='error' that haven't exceeded the
     maximum retry count, resets them to 'pending', and triggers background sync.
 
+    Uses is_sync_running_for_user checks (via reset_failed_extractions) to
+    avoid triggering duplicate syncs during startup recovery.
+
     This allows the system to self-heal from transient failures that may have
     occurred before a server restart.
     """
