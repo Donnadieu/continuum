@@ -201,9 +201,8 @@ class TestPeopleListEndpoint:
             data = response.json()
 
             assert "items" in data
-            assert "total" in data
-            assert "limit" in data
-            assert "offset" in data
+            assert "pagination" in data
+            assert "total" in data["pagination"]
 
             assert len(data["items"]) == 1
             person = data["items"][0]
@@ -222,14 +221,14 @@ class TestPeopleListEndpoint:
         try:
             response = client.get(
                 "/api/v1/memory/people",
-                params={"limit": 10, "offset": 20},
+                params={"page": 2, "page_size": 10},
                 headers={"Authorization": "Bearer test-token"},
             )
 
             assert response.status_code == 200
             data = response.json()
-            assert data["limit"] == 10
-            assert data["offset"] == 20
+            assert data["pagination"]["pageSize"] == 10
+            assert data["pagination"]["page"] == 2
         finally:
             app.dependency_overrides.clear()
 
@@ -261,7 +260,7 @@ class TestPeopleListEndpoint:
         try:
             response = client.get(
                 "/api/v1/memory/people",
-                params={"limit": 300},  # Exceeds max of 200
+                params={"page_size": 300},  # Exceeds max of 200
                 headers={"Authorization": "Bearer test-token"},
             )
 
@@ -471,9 +470,8 @@ class TestEpisodesListEndpoint:
             data = response.json()
 
             assert "items" in data
-            assert "total" in data
-            assert "limit" in data
-            assert "offset" in data
+            assert "pagination" in data
+            assert "total" in data["pagination"]
 
             assert len(data["items"]) == 1
             episode = data["items"][0]
@@ -511,14 +509,14 @@ class TestEpisodesListEndpoint:
         try:
             response = client.get(
                 "/api/v1/memory/episodes",
-                params={"limit": 25, "offset": 50},
+                params={"page": 3, "page_size": 25},
                 headers={"Authorization": "Bearer test-token"},
             )
 
             assert response.status_code == 200
             data = response.json()
-            assert data["limit"] == 25
-            assert data["offset"] == 50
+            assert data["pagination"]["pageSize"] == 25
+            assert data["pagination"]["page"] == 3
         finally:
             app.dependency_overrides.clear()
 
@@ -821,15 +819,20 @@ class TestMemorySchemas:
         """Test PersonListResponse schema structure."""
         from backend.api.v1.schemas.memory import PersonListResponse, PersonSummary
 
+        from backend.api.v1.schemas.common import PaginationMetadata
         response = PersonListResponse(
             items=[
                 PersonSummary(id="1", name="John", confidence=0.9),
                 PersonSummary(id="2", name="Jane", confidence=0.8),
             ],
-            total=2,
-            limit=50,
-            offset=0,
+            pagination=PaginationMetadata(
+                total=2,
+                page=1,
+                page_size=50,
+                total_pages=1,
+                has_more=False,
+            ),
         )
 
         assert len(response.items) == 2
-        assert response.total == 2
+        assert response.pagination.total == 2

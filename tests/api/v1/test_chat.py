@@ -34,7 +34,7 @@ def create_auth_error():
 
 
 class TestSendMessageEndpoint:
-    """Tests for POST /api/v1/chat endpoint."""
+    """Tests for POST /api/v1/chat/stream endpoint."""
 
     @pytest.fixture
     def client(self) -> TestClient:
@@ -51,7 +51,7 @@ class TestSendMessageEndpoint:
         app.dependency_overrides[get_current_user] = create_auth_error
         try:
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={"message": "Who is John?"},
             )
             assert response.status_code == 401
@@ -63,7 +63,7 @@ class TestSendMessageEndpoint:
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={"message": ""},
                 headers={"Authorization": "Bearer test-token"},
             )
@@ -78,7 +78,7 @@ class TestSendMessageEndpoint:
         try:
             long_message = "x" * 10001  # Exceeds 10000 char limit
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={"message": long_message},
                 headers={"Authorization": "Bearer test-token"},
             )
@@ -92,7 +92,7 @@ class TestSendMessageEndpoint:
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={"message": "Hello", "conversation_id": "not-a-uuid"},
                 headers={"Authorization": "Bearer test-token"},
             )
@@ -174,8 +174,8 @@ class TestListConversationsEndpoint:
         assert response.status_code == 200
         data = response.json()
         assert "items" in data
-        assert "total" in data
-        assert data["total"] == 0
+        assert "pagination" in data
+        assert data["pagination"]["total"] == 0
         assert data["items"] == []
 
     def test_list_conversations_invalid_page(self, client, mock_user):

@@ -91,7 +91,7 @@ class TestNeo4jServiceInit:
 
     def test_init_with_explicit_params(self):
         """Test initialization with explicit parameters."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = MagicMock(
                 neo4j_uri=None,
                 neo4j_username=None,
@@ -104,25 +104,25 @@ class TestNeo4jServiceInit:
                 password="custom_pass",
             )
 
-            assert service._uri == "bolt://custom:7687"
-            assert service._username == "custom_user"
-            assert service._password == "custom_pass"
-            assert service._driver is None
+            assert service._connection._uri == "bolt://custom:7687"
+            assert service._connection._username == "custom_user"
+            assert service._connection._password == "custom_pass"
+            assert service._connection._driver is None
 
     def test_init_from_settings(self, mock_settings):
         """Test initialization from settings."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
 
-            assert service._uri == "bolt://localhost:7687"
-            assert service._username == "neo4j"
-            assert service._password == "password"
+            assert service._connection._uri == "bolt://localhost:7687"
+            assert service._connection._username == "neo4j"
+            assert service._connection._password == "password"
 
     def test_is_connected_initially_false(self, mock_settings):
         """Test that service is not connected initially."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -140,10 +140,10 @@ class TestNeo4jServiceConnection:
     @pytest.mark.asyncio
     async def test_connect_success(self, mock_settings, mock_driver):
         """Test successful connection to Neo4j."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -155,7 +155,7 @@ class TestNeo4jServiceConnection:
     @pytest.mark.asyncio
     async def test_connect_without_uri_skips(self, mock_settings_no_neo4j):
         """Test that connect skips when URI not configured."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings_no_neo4j
 
             service = Neo4jService()
@@ -166,7 +166,7 @@ class TestNeo4jServiceConnection:
     @pytest.mark.asyncio
     async def test_connect_without_password_skips(self):
         """Test that connect skips when password not configured."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             settings = MagicMock()
             settings.neo4j_uri = "bolt://localhost:7687"
             settings.neo4j_username = "neo4j"
@@ -183,10 +183,10 @@ class TestNeo4jServiceConnection:
         """Test that ServiceUnavailable exception is raised on connection failure."""
         from neo4j.exceptions import ServiceUnavailable
 
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_driver.verify_connectivity = AsyncMock(
                     side_effect=ServiceUnavailable("Connection refused")
                 )
@@ -204,10 +204,10 @@ class TestNeo4jServiceConnection:
         """Test that AuthError exception is raised on authentication failure."""
         from neo4j.exceptions import AuthError
 
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_driver.verify_connectivity = AsyncMock(
                     side_effect=AuthError("Invalid credentials")
                 )
@@ -223,10 +223,10 @@ class TestNeo4jServiceConnection:
     @pytest.mark.asyncio
     async def test_close_connection(self, mock_settings, mock_driver):
         """Test closing Neo4j connection."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -239,7 +239,7 @@ class TestNeo4jServiceConnection:
     @pytest.mark.asyncio
     async def test_close_when_not_connected(self, mock_settings):
         """Test closing when not connected is a no-op."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -260,10 +260,10 @@ class TestNeo4jServiceIndexSetup:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test that setup_indexes creates all expected indexes."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -276,7 +276,7 @@ class TestNeo4jServiceIndexSetup:
     @pytest.mark.asyncio
     async def test_setup_indexes_not_connected_skips(self, mock_settings):
         """Test that setup_indexes skips when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -289,10 +289,10 @@ class TestNeo4jServiceIndexSetup:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test that setup_indexes handles existing indexes gracefully."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 # Simulate some indexes already existing
                 mock_session.run = AsyncMock(
@@ -309,10 +309,10 @@ class TestNeo4jServiceIndexSetup:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test vector index creation."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -333,7 +333,7 @@ class TestNeo4jServiceIndexSetup:
     @pytest.mark.asyncio
     async def test_setup_vector_index_not_connected_skips(self, mock_settings):
         """Test that vector index setup skips when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -354,10 +354,10 @@ class TestNeo4jServiceIndexRecord:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test successful record indexing."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -379,10 +379,10 @@ class TestNeo4jServiceIndexRecord:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test indexing record with embedding vector."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -406,10 +406,10 @@ class TestNeo4jServiceIndexRecord:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test that UUIDs are converted to strings."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -431,10 +431,10 @@ class TestNeo4jServiceIndexRecord:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test that dicts and lists are JSON serialized."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -460,10 +460,10 @@ class TestNeo4jServiceIndexRecord:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test that None values are filtered out."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -482,7 +482,7 @@ class TestNeo4jServiceIndexRecord:
     @pytest.mark.asyncio
     async def test_index_record_not_connected_skips(self, mock_settings, user_id):
         """Test that index_record skips when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -507,10 +507,10 @@ class TestNeo4jServiceCreateRelationship:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test successful relationship creation."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -534,10 +534,10 @@ class TestNeo4jServiceCreateRelationship:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test relationship creation with properties."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -560,10 +560,10 @@ class TestNeo4jServiceCreateRelationship:
         self, mock_settings, mock_driver, mock_session
     ):
         """Test that UUID properties are converted to strings."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -585,7 +585,7 @@ class TestNeo4jServiceCreateRelationship:
     @pytest.mark.asyncio
     async def test_create_relationship_not_connected_skips(self, mock_settings):
         """Test that create_relationship skips when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -611,10 +611,10 @@ class TestNeo4jServiceQuery:
         self, mock_settings, mock_driver, mock_session, mock_result
     ):
         """Test successful query execution."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
@@ -634,10 +634,10 @@ class TestNeo4jServiceQuery:
         self, mock_settings, mock_driver, mock_session, mock_result
     ):
         """Test query with parameters."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
@@ -657,7 +657,7 @@ class TestNeo4jServiceQuery:
     @pytest.mark.asyncio
     async def test_query_not_connected_returns_empty(self, mock_settings):
         """Test that query returns empty list when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -678,10 +678,10 @@ class TestNeo4jServiceSemanticSearch:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test successful semantic search."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
@@ -708,10 +708,10 @@ class TestNeo4jServiceSemanticSearch:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test semantic search with custom parameters."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
@@ -739,7 +739,7 @@ class TestNeo4jServiceSemanticSearch:
         self, mock_settings, user_id
     ):
         """Test that semantic_search returns empty list when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -763,10 +763,10 @@ class TestNeo4jServiceRebuildFromStorage:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test successful rebuild from storage."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -803,10 +803,10 @@ class TestNeo4jServiceRebuildFromStorage:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test that rebuild clears existing user data."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -824,10 +824,10 @@ class TestNeo4jServiceRebuildFromStorage:
         self, mock_settings, mock_driver, mock_session, user_id
     ):
         """Test rebuild includes embeddings."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
 
                 service = Neo4jService()
@@ -852,7 +852,7 @@ class TestNeo4jServiceRebuildFromStorage:
         self, mock_settings, user_id
     ):
         """Test that rebuild returns 0 when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()
@@ -876,10 +876,10 @@ class TestNeo4jServiceGetEntityWithEpisodes:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test successful entity retrieval with episodes."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
@@ -913,10 +913,10 @@ class TestNeo4jServiceGetEntityWithEpisodes:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test entity retrieval when not found."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
@@ -944,10 +944,10 @@ class TestNeo4jServiceFindPath:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test successful path finding between entities."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = [
@@ -979,10 +979,10 @@ class TestNeo4jServiceFindPath:
         self, mock_settings, mock_driver, mock_session, mock_result, user_id
     ):
         """Test path finding when no path exists."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
-            with patch("backend.graph.service.AsyncGraphDatabase") as mock_adb:
+            with patch("backend.graph.setup.AsyncGraphDatabase") as mock_adb:
                 mock_adb.driver.return_value = mock_driver
                 mock_session.run.return_value = mock_result
                 mock_result.data.return_value = []
@@ -1009,7 +1009,7 @@ class TestNeo4jServiceGracefulDegradation:
     @pytest.mark.asyncio
     async def test_all_methods_handle_no_connection(self, mock_settings_no_neo4j):
         """Test that all methods handle missing Neo4j gracefully."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings_no_neo4j
 
             service = Neo4jService()
@@ -1053,7 +1053,7 @@ class TestNeo4jServiceGracefulDegradation:
     @pytest.mark.asyncio
     async def test_get_session_raises_when_not_connected(self, mock_settings):
         """Test that _get_session raises RuntimeError when not connected."""
-        with patch("backend.graph.service.get_settings") as mock_get_settings:
+        with patch("backend.graph.setup.get_settings") as mock_get_settings:
             mock_get_settings.return_value = mock_settings
 
             service = Neo4jService()

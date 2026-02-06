@@ -228,7 +228,7 @@ class TestChatEndpoints:
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={},
                 headers={"Authorization": "Bearer test-token"},
             )
@@ -241,7 +241,7 @@ class TestChatEndpoints:
         app.dependency_overrides[get_current_user] = create_auth_error
         try:
             response = client.post(
-                "/api/v1/chat",
+                "/api/v1/chat/stream",
                 json={"message": "Hello"},
             )
             assert response.status_code == 401
@@ -259,8 +259,8 @@ class TestChatEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert "items" in data
-        assert "total" in data
-        assert data["total"] == 0
+        assert "pagination" in data
+        assert data["pagination"]["total"] == 0
         assert data["items"] == []
 
     def test_list_conversations_unauthorized(self, client):
@@ -470,15 +470,21 @@ class TestIntegrationEndpoints:
             app.dependency_overrides.clear()
 
     # DELETE /api/v1/integrations/{source_id}
-    def test_delete_integration_not_implemented(self, client, mock_user, source_id):
-        """Test deleting integration returns not implemented."""
+    def test_delete_integration_requires_auth(self, client, mock_user, source_id):
+        """Test deleting integration requires valid source."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
-            response = client.delete(
-                f"/api/v1/integrations/{source_id}",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 501
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id = AsyncMock(return_value=None)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.delete(
+                    f"/api/v1/integrations/{source_id}",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+            # Endpoint is now implemented - returns 404 for non-existent source
+            assert response.status_code == 404
         finally:
             app.dependency_overrides.clear()
 
@@ -492,28 +498,40 @@ class TestIntegrationEndpoints:
             app.dependency_overrides.clear()
 
     # GET /api/v1/integrations/{source_id}/status
-    def test_get_integration_status_not_implemented(self, client, mock_user, source_id):
-        """Test getting status returns not implemented."""
+    def test_get_integration_status_not_found(self, client, mock_user, source_id):
+        """Test getting status for non-existent source returns 404."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
-            response = client.get(
-                f"/api/v1/integrations/{source_id}/status",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 501
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=None)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.get(
+                    f"/api/v1/integrations/{source_id}/status",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+            # Endpoint is now implemented - returns 404 for non-existent source
+            assert response.status_code == 404
         finally:
             app.dependency_overrides.clear()
 
     # POST /api/v1/integrations/{source_id}/sync
-    def test_trigger_sync_not_implemented(self, client, mock_user, source_id):
-        """Test triggering sync returns not implemented."""
+    def test_trigger_sync_not_found(self, client, mock_user, source_id):
+        """Test triggering sync for non-existent source returns 404."""
         app.dependency_overrides[get_current_user] = lambda: mock_user
         try:
-            response = client.post(
-                f"/api/v1/integrations/{source_id}/sync",
-                headers={"Authorization": "Bearer test-token"},
-            )
-            assert response.status_code == 501
+            with patch("backend.db.repositories.DataSourceRepository") as mock_repo:
+                mock_repo_instance = MagicMock()
+                mock_repo_instance.get_by_id_for_user = AsyncMock(return_value=None)
+                mock_repo.return_value = mock_repo_instance
+
+                response = client.post(
+                    f"/api/v1/integrations/{source_id}/sync",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+            # Endpoint is now implemented - returns 404 for non-existent source
+            assert response.status_code == 404
         finally:
             app.dependency_overrides.clear()
 
@@ -532,6 +550,10 @@ class TestIntegrationEndpoints:
                         last_sync_at=None,
                         sync_status="completed",
                         created_at=datetime.now(timezone.utc),
+                        extraction_status=None,
+                        extraction_error=None,
+                        last_extraction_at=None,
+                        items_extracted=None,
                     )
                 )
                 mock_repo.return_value = mock_repo_instance
@@ -564,6 +586,10 @@ class TestIntegrationEndpoints:
                         last_sync_at=None,
                         sync_status="completed",
                         created_at=datetime.now(timezone.utc),
+                        extraction_status=None,
+                        extraction_error=None,
+                        last_extraction_at=None,
+                        items_extracted=None,
                     )
                 )
                 mock_repo.return_value = mock_repo_instance

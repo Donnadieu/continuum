@@ -42,5 +42,8 @@
       "Bash(npm run lint:*)",
       "WebFetch(domain:www.justice.gov)"
     ]
+  },
+  "env": {
+    "CLAUDE_CODE_AGENT_TEAMS_ENABLED": "1"
   }
 }

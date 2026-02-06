@@ -156,7 +156,6 @@ async def sync_calendar(
                 calendarId="primary",
                 timeMin=time_min.isoformat(),
                 maxResults=MAX_RESULTS,
-                singleEvents=True,
             )
 
         # Pagination loop - fetch all pages
