@@ -1,0 +1,134 @@
+{
+  "project": "Fix Sync & Extraction Pipeline End-to-End",
+  "branchName": "ralph/fix-sync-extraction-retry",
+  "description": "Fix the sync pipeline for all three Google sources (Gmail, Calendar, Contacts) so extraction works reliably end-to-end. Calendar sync needs singleEvents removed for proper sync tokens, extraction errors need graceful handling, and retry mechanisms must actually re-trigger extraction via background sync.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Fix calendar sync token by removing singleEvents parameter",
+      "description": "As a user syncing Google Calendar, I want initial sync to return a nextSyncToken so that incremental sync works on subsequent calls.",
+      "acceptanceCriteria": [
+        "In calendar_sync.py full sync, singleEvents=True and orderBy='startTime' are removed from the events().list() call",
+        "timeMin and maxResults parameters are preserved in the full sync call",
+        "Existing test test_full_sync_uses_time_min is updated to assert singleEvents and orderBy are NOT present",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Lines 145-151 in calendar_sync.py. Removing singleEvents=True means Google will return master recurring events instead of expanding them, which enables nextSyncToken."
+    },
+    {
+      "id": "US-002",
+      "title": "Handle cancelled and recurring events in calendar sync",
+      "description": "As a user syncing Google Calendar, I want cancelled events to be skipped and recurring event metadata to be preserved so that my calendar data is accurate.",
+      "acceptanceCriteria": [
+        "_process_events() in calendar_sync.py skips events where status == 'cancelled'",
+        "_process_events() passes through recurrence and recurringEventId fields in the raw item dict",
+        "CalendarEvent model in models.py has recurrence: Optional[List[str]] = None field",
+        "CalendarEvent model in models.py has recurring_event_id: Optional[str] = None field",
+        "New test test_process_events_skips_cancelled_events verifies cancelled events are skipped",
+        "New test test_process_events_handles_recurring_events verifies recurrence fields pass through",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "CalendarEvent model currently lacks recurrence fields. _process_events needs both the skip logic and field passthrough."
+    },
+    {
+      "id": "US-003",
+      "title": "Add warning log for null contacts sync token",
+      "description": "As a developer debugging sync issues, I want a warning logged when contacts sync returns no nextSyncToken so that I can diagnose sync token problems.",
+      "acceptanceCriteria": [
+        "In contacts_sync.py, after new_cursor = results.get('nextSyncToken'), a warning is logged when new_cursor is None and items_synced > 0",
+        "Warning message includes the number of items synced for diagnostic context",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "After line 195 in contacts_sync.py. Simple diagnostic improvement."
+    },
+    {
+      "id": "US-004",
+      "title": "Fix empty error strings in sync error handling",
+      "description": "As a developer debugging extraction failures, I want error messages to always contain meaningful text so that I can diagnose issues from logs and database records.",
+      "acceptanceCriteria": [
+        "In sync/__init__.py line 107 (_run_extraction_background), error_msg uses pattern: (str(e) or repr(e) or type(e).__name__)[:1000]",
+        "In sync/__init__.py line 442 (_sync_source), error_msg uses the same fallback pattern",
+        "Empty exception strings are never stored in the database",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Some exceptions have empty str() representations. The fallback chain ensures we always get a meaningful error string."
+    },
+    {
+      "id": "US-005",
+      "title": "Improve Neo4j error type logging in extraction",
+      "description": "As a developer debugging Neo4j issues, I want the exception type name included in neo4j_skip_reason so that I can distinguish between different failure modes.",
+      "acceptanceCriteria": [
+        "In sync_extraction.py, the neo4j_skip_reason string includes type(e).__name__ for better diagnostics",
+        "Existing Neo4j error handling behavior is preserved",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "Lines 97-105 in sync_extraction.py. Check if this was already done in the US-004 commit on the branch."
+    },
+    {
+      "id": "US-006",
+      "title": "Manual retry endpoint triggers background sync",
+      "description": "As a user retrying a failed extraction, I want the retry to immediately trigger a re-sync and re-extraction so that I don't have to wait for the next scheduled sync.",
+      "acceptanceCriteria": [
+        "In sync.py retry_extraction(), after resetting extraction_status to 'pending', trigger_background_sync(user_id, source_types=[source_type]) is called",
+        "trigger_background_sync is imported from backend.services.background_sync",
+        "The response indicates that re-extraction has been triggered",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "Currently the retry endpoint only resets status. Sync is idempotent (deterministic UUIDs) so re-syncing is safe."
+    },
+    {
+      "id": "US-007",
+      "title": "Hourly cleanup task triggers background sync after retry",
+      "description": "As a system operator, I want the hourly cleanup task to trigger background sync for failed extractions so that retries actually re-process the data.",
+      "acceptanceCriteria": [
+        "In cleanup.py retry_failed_extractions(), after resetting statuses, sources are grouped by user_id",
+        "trigger_background_sync() is called for each user with their failed source types",
+        "Existing cleanup task tests are updated to mock trigger_background_sync",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "The cleanup task already resets statuses. Need to add the sync trigger and update test mocks."
+    },
+    {
+      "id": "US-008",
+      "title": "Startup recovery triggers background sync",
+      "description": "As a system operator, I want startup extraction recovery to trigger background sync so that extractions stuck in error/pending state are actually re-processed on restart.",
+      "acceptanceCriteria": [
+        "In main.py recover_failed_extractions(), after resetting statuses, trigger_background_sync() is called for each affected user",
+        "Import of trigger_background_sync is done inside the function to avoid circular imports",
+        "Existing startup recovery behavior (status reset) is preserved",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "Currently only resets status to pending. Need to also trigger sync. Import inside function body per plan."
+    },
+    {
+      "id": "US-009",
+      "title": "Run full test suite and verify no regressions",
+      "description": "As a developer, I want the full test suite to pass so that all changes are verified to not break existing functionality.",
+      "acceptanceCriteria": [
+        "uv run pytest tests/test_services/test_calendar_sync.py -v passes",
+        "uv run pytest tests/test_workers/test_cleanup.py -v passes",
+        "uv run pytest (full suite) passes with no new failures",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "Final verification step. Run specific test files first, then full suite."
+    }
+  ]
+}
