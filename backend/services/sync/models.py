@@ -51,6 +51,8 @@ class CalendarEvent(BaseModel):
     end: Optional[str] = None
     attendees: List[str] = []
     status: str = "confirmed"
+    recurrence: Optional[List[str]] = None
+    recurring_event_id: Optional[str] = None
 
 
 class Contact(BaseModel):

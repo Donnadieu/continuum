@@ -40,6 +40,10 @@ async def _process_events(
     raw_items: list[dict[str, Any]] = []
 
     for event in events:
+        # Skip cancelled events
+        if event.get("status") == "cancelled":
+            continue
+
         # Extract start/end times
         start = event.get("start", {})
         end = event.get("end", {})
@@ -57,6 +61,8 @@ async def _process_events(
             end=end.get("dateTime") or end.get("date"),
             attendees=attendee_emails,
             status=event.get("status", "confirmed"),
+            recurrence=event.get("recurrence"),
+            recurring_event_id=event.get("recurringEventId"),
         )
 
         # Use deterministic UUID based on event ID for idempotent writes
@@ -70,7 +76,7 @@ async def _process_events(
         items_synced += 1
 
         # Build raw item for extraction
-        raw_items.append({
+        raw_item: dict[str, Any] = {
             "id": event["id"],
             "summary": event.get("summary"),
             "description": event.get("description"),
@@ -87,7 +93,12 @@ async def _process_events(
             "location": event.get("location"),
             "source_type": "google_calendar",
             "source_integration": "calendar",
-        })
+        }
+        if event.get("recurrence"):
+            raw_item["recurrence"] = event["recurrence"]
+        if event.get("recurringEventId"):
+            raw_item["recurringEventId"] = event["recurringEventId"]
+        raw_items.append(raw_item)
 
     return items_synced, raw_items
 

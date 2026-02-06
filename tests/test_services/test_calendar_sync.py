@@ -474,6 +474,73 @@ class TestProcessEvents:
         assert raw_items[0]["end"] == "2024-01-16"
 
     @pytest.mark.asyncio
+    async def test_process_events_skips_cancelled_events(self, mock_storage):
+        """Test that cancelled events are skipped during processing."""
+        user_id = uuid4()
+
+        events = [
+            {
+                "id": "event_active",
+                "summary": "Active Event",
+                "start": {"dateTime": "2024-01-15T10:00:00-08:00"},
+                "end": {"dateTime": "2024-01-15T11:00:00-08:00"},
+                "status": "confirmed",
+            },
+            {
+                "id": "event_cancelled",
+                "summary": "Cancelled Event",
+                "start": {"dateTime": "2024-01-15T12:00:00-08:00"},
+                "end": {"dateTime": "2024-01-15T13:00:00-08:00"},
+                "status": "cancelled",
+            },
+        ]
+
+        items_synced, raw_items = await _process_events(events, user_id, mock_storage)
+
+        assert items_synced == 1
+        assert len(raw_items) == 1
+        assert raw_items[0]["id"] == "event_active"
+
+    @pytest.mark.asyncio
+    async def test_process_events_handles_recurring_events(self, mock_storage):
+        """Test that recurrence fields are passed through in event processing."""
+        user_id = uuid4()
+
+        events = [
+            {
+                "id": "recurring_master",
+                "summary": "Weekly Standup",
+                "start": {"dateTime": "2024-01-15T09:00:00-08:00"},
+                "end": {"dateTime": "2024-01-15T09:30:00-08:00"},
+                "status": "confirmed",
+                "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
+            },
+            {
+                "id": "recurring_instance",
+                "summary": "Weekly Standup",
+                "start": {"dateTime": "2024-01-22T09:00:00-08:00"},
+                "end": {"dateTime": "2024-01-22T09:30:00-08:00"},
+                "status": "confirmed",
+                "recurringEventId": "recurring_master",
+            },
+        ]
+
+        items_synced, raw_items = await _process_events(events, user_id, mock_storage)
+
+        assert items_synced == 2
+        assert len(raw_items) == 2
+
+        # Master event should have recurrence field
+        master = raw_items[0]
+        assert master["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+        assert "recurringEventId" not in master
+
+        # Instance should have recurringEventId field
+        instance = raw_items[1]
+        assert instance["recurringEventId"] == "recurring_master"
+        assert "recurrence" not in instance
+
+    @pytest.mark.asyncio
     async def test_process_events_empty_list(self, mock_storage):
         """Test that empty event list is handled."""
         user_id = uuid4()
