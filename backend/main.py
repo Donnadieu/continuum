@@ -383,6 +383,23 @@ async def recover_failed_extractions() -> None:
                     "Reset failed extractions for retry",
                     count=len(failed_sources),
                 )
+
+                # Trigger background sync for each affected user
+                import asyncio
+                from collections import defaultdict
+                from backend.services.background_sync import trigger_background_sync
+
+                user_sources: dict = defaultdict(list)
+                for source in failed_sources:
+                    user_sources[source.user_id].append(source.source_type)
+
+                for uid, source_types in user_sources.items():
+                    asyncio.create_task(trigger_background_sync(uid, source_types=source_types))
+                    logger.info(
+                        "Triggered background sync for startup recovery",
+                        user_id=str(uid),
+                        source_types=source_types,
+                    )
             else:
                 logger.debug("No failed extractions eligible for startup retry")
     except Exception as e:
