@@ -104,7 +104,7 @@ async def _run_extraction_background(
         )
     except Exception as e:
         # Update status to error and clear task_id
-        error_msg = str(e)[:1000]  # Truncate long errors
+        error_msg = (str(e) or repr(e) or type(e).__name__)[:1000]
         try:
             async with session_factory() as session:
                 await session.execute(
@@ -439,7 +439,7 @@ class SyncWorker:
             )
 
         except Exception as e:
-            error_msg = str(e)
+            error_msg = (str(e) or repr(e) or type(e).__name__)[:1000]
             logger.error(
                 "Sync failed",
                 user_id=str(user_id),
@@ -453,7 +453,7 @@ class SyncWorker:
                 .where(DataSource.id == data_source.id)
                 .values(
                     sync_status=SyncStatus.ERROR.value,
-                    sync_error=error_msg[:1000],  # Truncate long errors
+                    sync_error=error_msg,
                 )
             )
             await session.commit()
