@@ -95,7 +95,7 @@ def register_extraction_tasks() -> None:
                 )
                 graph = None
         except Exception as e:
-            neo4j_skip_reason = f"Neo4j connection failed: {str(e)}"
+            neo4j_skip_reason = f"Neo4j connection failed ({type(e).__name__}): {str(e)}"
             logger.warning(
                 "Neo4j indexing skipped during extraction",
                 artifact_id=artifact_id,
