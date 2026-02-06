@@ -166,3 +166,4 @@ class RetryExtractionResponse(BaseModel):
     status: str = Field(..., description="Status of the retry operation")
     source_id: str = Field(..., description="ID of the data source")
     source_type: str = Field(..., description="Type of the data source")
+    message: Optional[str] = Field(None, description="Additional details about the retry")

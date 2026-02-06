@@ -334,6 +334,11 @@ async def retry_extraction(
     data_source.extraction_error = None
     await db.commit()
 
+    # Trigger background sync to re-extract data
+    import asyncio
+    from backend.services.background_sync import trigger_background_sync
+    asyncio.create_task(trigger_background_sync(current_user.id, source_types=[source_type]))
+
     logger.info(
         "Manual extraction retry triggered",
         user_id=str(current_user.id),
@@ -345,4 +350,5 @@ async def retry_extraction(
         status="queued_for_retry",
         source_id=str(source_id),
         source_type=source_type,
+        message="Re-extraction has been triggered via background sync",
     )
