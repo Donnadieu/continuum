@@ -1,6 +1,5 @@
 """Google Calendar synchronization logic."""
 
-from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -146,15 +145,9 @@ async def sync_calendar(
                 maxResults=MAX_RESULTS,
             )
         else:
-            # Initial sync - get events from last 30 days
-            time_min = (
-                datetime.now(timezone.utc).replace(hour=0, minute=0, second=0)
-                - timedelta(days=30)
-            )
-
+            # Initial full sync - fetch all events to get a complete sync token
             request = service.events().list(
                 calendarId="primary",
-                timeMin=time_min.isoformat(),
                 maxResults=MAX_RESULTS,
             )
 

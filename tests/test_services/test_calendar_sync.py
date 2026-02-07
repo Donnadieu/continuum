@@ -269,10 +269,10 @@ class TestSyncCalendarIncrementalSync:
         assert cursor == "new_sync_token_xyz"
 
     @pytest.mark.asyncio
-    async def test_full_sync_uses_time_min(
+    async def test_full_sync_fetches_all_events(
         self, mock_storage, mock_credentials, sample_event
     ):
-        """Test that full sync (no cursor) uses timeMin parameter."""
+        """Test that full sync (no cursor) fetches all events without timeMin filter."""
         user_id = uuid4()
 
         mock_events_list = MagicMock()
@@ -296,10 +296,10 @@ class TestSyncCalendarIncrementalSync:
                 cursor=None,  # No cursor - full sync
             )
 
-        # Verify events.list was called with timeMin (not syncToken)
+        # Verify events.list was called without timeMin or syncToken
         mock_events.list.assert_called_once()
         call_kwargs = mock_events.list.call_args[1]
-        assert "timeMin" in call_kwargs
+        assert "timeMin" not in call_kwargs
         assert "syncToken" not in call_kwargs
         # singleEvents and orderBy must NOT be present (breaks nextSyncToken)
         assert "singleEvents" not in call_kwargs
@@ -333,7 +333,7 @@ class TestSyncCalendar410Error:
             else:
                 # Second call without syncToken - should succeed
                 assert "syncToken" not in kwargs
-                assert "timeMin" in kwargs  # Full sync uses timeMin
+                assert "timeMin" not in kwargs  # Full sync fetches all events
                 result.execute.return_value = {
                     "items": [sample_event],
                     "nextSyncToken": "new_token_after_410",
