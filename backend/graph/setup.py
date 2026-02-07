@@ -149,15 +149,15 @@ class Neo4jIndexSetup:
             # Episode constraints and indexes
             """
             CREATE CONSTRAINT episode_id_unique IF NOT EXISTS
-            FOR (ep:Episode) REQUIRE ep.id IS UNIQUE
+            FOR (ep:EpisodeRecord) REQUIRE ep.id IS UNIQUE
             """,
             """
             CREATE INDEX episode_timestamp_index IF NOT EXISTS
-            FOR (ep:Episode) ON (ep.timestamp)
+            FOR (ep:EpisodeRecord) ON (ep.timestamp)
             """,
             """
             CREATE INDEX episode_user_index IF NOT EXISTS
-            FOR (ep:Episode) ON (ep.user_id)
+            FOR (ep:EpisodeRecord) ON (ep.user_id)
             """,
             # Relationship type index
             """

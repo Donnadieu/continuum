@@ -213,6 +213,30 @@ class TestQueryEpisodes:
         assert "alice" in params["names"]
 
     @pytest.mark.asyncio
+    async def test_cypher_uses_episode_record_label_with_entities(self, mock_graph, user_id):
+        """Cypher query uses :EpisodeRecord label (not :Episode) when entities present."""
+        mock_graph.query.return_value = []
+
+        await query_episodes(mock_graph, user_id, ["Alice"])
+
+        cypher = mock_graph.query.call_args[0][0]
+        assert ":EpisodeRecord" in cypher
+        assert ":Episode " not in cypher
+        assert ":Episode)" not in cypher
+
+    @pytest.mark.asyncio
+    async def test_cypher_uses_episode_record_label_without_entities(self, mock_graph, user_id):
+        """Cypher query uses :EpisodeRecord label (not :Episode) when no entities."""
+        mock_graph.query.return_value = []
+
+        await query_episodes(mock_graph, user_id, [])
+
+        cypher = mock_graph.query.call_args[0][0]
+        assert ":EpisodeRecord" in cypher
+        assert ":Episode " not in cypher
+        assert ":Episode)" not in cypher
+
+    @pytest.mark.asyncio
     async def test_query_with_time_context_today(self, mock_graph, user_id):
         """Query with 'today' time context adds date filter."""
         mock_graph.query.return_value = []
