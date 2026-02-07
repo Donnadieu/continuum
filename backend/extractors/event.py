@@ -99,7 +99,7 @@ class EventExtractor:
             participant_names = self._extract_participants(event)
             episode = EpisodeRecord.create(
                 user_id=user_id,
-                summary=event.get("summary", "Untitled Event"),
+                summary=event.get("summary") or "Untitled Event",
                 event_type=EventType.MEETING,
                 occurred_at=self._parse_calendar_time(event.get("start", {})),
                 ended_at=self._parse_calendar_time(event.get("end", {})),
@@ -234,7 +234,7 @@ class EventExtractor:
 
         await self.graph.index_record(
             record_id=episode.id,
-            record_type="Episode",
+            record_type="EpisodeRecord",
             user_id=episode.user_id,
             properties=episode_properties,
         )
@@ -258,7 +258,7 @@ class EventExtractor:
 
     def _determine_location_type(self, event: Dict[str, Any]) -> LocationType:
         """Determine if event location is physical or virtual."""
-        location = event.get("location", "").lower()
+        location = (event.get("location") or "").lower()
         if event.get("conferenceData"):
             return LocationType.VIRTUAL
 
@@ -273,8 +273,8 @@ class EventExtractor:
 
     def _determine_calendar_significance(self, event: Dict[str, Any]) -> Significance:
         """Determine significance of a calendar event."""
-        summary = event.get("summary", "").lower()
-        description = event.get("description", "").lower()
+        summary = (event.get("summary") or "").lower()
+        description = (event.get("description") or "").lower()
         text = summary + " " + description
 
         major_indicators = [
