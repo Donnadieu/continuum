@@ -1599,6 +1599,62 @@ class TestIntentBasedQueryStrategy:
         # Should query relationships
         assert mock_graph.query.called
 
+    @pytest.mark.asyncio
+    async def test_time_context_triggers_episode_query_for_general_intent(
+        self, retriever, mock_graph, user_id
+    ):
+        """Test that time_context triggers episode queries even for general query type."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "general",
+            "entities": ["Acme"],
+            "relationships": [],
+            "time_context": "last week",
+            "needs_semantic_search": False,
+        }
+
+        await retriever._retrieve_by_strategy(
+            user_id, query_analysis, "What happened with Acme last week?"
+        )
+
+        # Collect all Cypher queries executed
+        cypher_queries = [
+            call.args[0] for call in mock_graph.query.call_args_list
+        ]
+        cypher_all = " ".join(cypher_queries)
+
+        # Should have queried episodes due to time_context
+        assert "EpisodeRecord" in cypher_all or "episode" in cypher_all.lower()
+
+    @pytest.mark.asyncio
+    async def test_no_time_context_skips_episode_query_for_general_intent(
+        self, retriever, mock_graph, user_id
+    ):
+        """Test that without time_context, general queries skip episode queries."""
+        mock_graph.query.return_value = []
+
+        query_analysis = {
+            "query_type": "general",
+            "entities": ["Acme"],
+            "relationships": [],
+            "time_context": None,
+            "needs_semantic_search": False,
+        }
+
+        await retriever._retrieve_by_strategy(
+            user_id, query_analysis, "Tell me about Acme"
+        )
+
+        # Collect all Cypher queries
+        cypher_queries = [
+            call.args[0] for call in mock_graph.query.call_args_list
+        ]
+        cypher_all = " ".join(cypher_queries)
+
+        # Should NOT have queried episodes (general intent, no time_context)
+        assert "EpisodeRecord" not in cypher_all
+
 
 # ==============================================================================
 # Anonymized Response Generator Tests

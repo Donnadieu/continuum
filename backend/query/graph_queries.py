@@ -231,7 +231,7 @@ async def query_episodes(
     # Query for episodes involving named entities
     if entities:
         cypher = f"""
-        MATCH (e {{user_id: $user_id}})-[:PARTICIPATED_IN]->(ep:Episode)
+        MATCH (e {{user_id: $user_id}})-[:PARTICIPATED_IN]->(ep:EpisodeRecord)
         WHERE (e:Entity OR e:PersonRecord)
           AND (toLower(e.canonical_name) IN $names
                OR toLower(e.name) IN $names)
@@ -245,7 +245,7 @@ async def query_episodes(
     else:
         # Get episodes without entity filter (use time filter if present)
         cypher = f"""
-        MATCH (ep:Episode {{user_id: $user_id}})
+        MATCH (ep:EpisodeRecord {{user_id: $user_id}})
         WHERE true {time_filter}
         RETURN ep {{.*}} as episode
         ORDER BY ep.occurred_at DESC
