@@ -766,3 +766,134 @@ class TestDetermineLocationType:
 
         result = extractor._determine_location_type(event)
         assert result == LocationType.UNKNOWN
+
+    def test_none_location_does_not_crash(self):
+        """Test that None location value doesn't raise AttributeError."""
+        extractor = EventExtractor()
+        event = {"location": None}
+
+        result = extractor._determine_location_type(event)
+        assert result == LocationType.UNKNOWN
+
+    def test_none_location_with_conference_data(self):
+        """Test None location with conferenceData still detects virtual."""
+        extractor = EventExtractor()
+        event = {
+            "location": None,
+            "conferenceData": {"entryPoints": [{"uri": "https://meet.google.com"}]},
+        }
+
+        result = extractor._determine_location_type(event)
+        assert result == LocationType.VIRTUAL
+
+
+class TestDetermineCalendarSignificanceNoneSafety:
+    """Tests for None-safe handling in _determine_calendar_significance."""
+
+    def test_none_summary_does_not_crash(self):
+        """Test that None summary doesn't raise AttributeError."""
+        extractor = EventExtractor()
+        event = {"summary": None, "start": {"dateTime": "2024-12-15T09:00:00Z"}, "end": {"dateTime": "2024-12-15T09:30:00Z"}}
+
+        result = extractor._determine_calendar_significance(event)
+        assert result == Significance.MINOR
+
+    def test_none_description_does_not_crash(self):
+        """Test that None description doesn't raise AttributeError."""
+        extractor = EventExtractor()
+        event = {"summary": "Test", "description": None}
+
+        result = extractor._determine_calendar_significance(event)
+        assert result == Significance.MINOR
+
+    def test_both_none_does_not_crash(self):
+        """Test that both summary and description None doesn't crash."""
+        extractor = EventExtractor()
+        event = {"summary": None, "description": None}
+
+        result = extractor._determine_calendar_significance(event)
+        assert result == Significance.MINOR
+
+    def test_none_fields_with_many_attendees_still_detects_major(self):
+        """Test that significance detection works even with None text fields."""
+        extractor = EventExtractor()
+        event = {
+            "summary": None,
+            "description": None,
+            "attendees": [{"email": f"user{i}@example.com"} for i in range(15)],
+        }
+
+        result = extractor._determine_calendar_significance(event)
+        assert result == Significance.MAJOR
+
+
+class TestExtractFromCalendarNoneSafety:
+    """Tests for None-safe extraction from calendar events."""
+
+    @pytest.mark.asyncio
+    async def test_extract_event_with_none_location(self):
+        """Test extraction of event where location is explicitly None."""
+        extractor = EventExtractor()
+        user_id = str(uuid4())
+
+        calendar_data = {
+            "id": "event_none_loc",
+            "summary": "Meeting",
+            "start": {"dateTime": "2024-12-15T09:00:00Z"},
+            "end": {"dateTime": "2024-12-15T10:00:00Z"},
+            "location": None,
+        }
+
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
+
+        assert len(episodes) == 1
+        assert episodes[0].location is None
+        assert episodes[0].location_type == LocationType.UNKNOWN
+
+    @pytest.mark.asyncio
+    async def test_extract_event_with_none_summary_and_description(self):
+        """Test extraction of event with None summary and description."""
+        extractor = EventExtractor()
+        user_id = str(uuid4())
+
+        calendar_data = {
+            "id": "event_none_text",
+            "summary": None,
+            "description": None,
+            "location": None,
+            "start": {"dateTime": "2024-12-15T09:00:00Z"},
+            "end": {"dateTime": "2024-12-15T10:00:00Z"},
+        }
+
+        episodes = await extractor._extract_from_calendar(calendar_data, user_id)
+
+        assert len(episodes) == 1
+        assert episodes[0].significance == Significance.MINOR
+
+
+class TestCreateParticipantEdgesRecordType:
+    """Tests for correct record_type in create_participant_edges."""
+
+    @pytest.mark.asyncio
+    async def test_indexes_episode_with_correct_record_type(self):
+        """Test that create_participant_edges uses 'EpisodeRecord' record_type."""
+        mock_graph = AsyncMock()
+        mock_graph.is_connected = True
+
+        extractor = EventExtractor(graph_service=mock_graph)
+        user_id = str(uuid4())
+
+        episode = EpisodeRecord.create(
+            user_id=user_id,
+            summary="Team Meeting",
+            event_type=EventType.MEETING,
+            participant_names=["Alice"],
+        )
+
+        person_ids = {"Alice": f"urn:continuum:person:{user_id}:alice123"}
+
+        await extractor.create_participant_edges(episode, person_ids)
+
+        mock_graph.index_record.assert_called_once()
+        call_kwargs = mock_graph.index_record.call_args[1]
+        assert call_kwargs["record_type"] == "EpisodeRecord"

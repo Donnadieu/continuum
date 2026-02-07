@@ -178,8 +178,8 @@ class EvidenceRetriever:
                 )
                 evidence.extend(rel_results)
 
-        # Strategy 3: Episode/event queries based on intent
-        if query_type in ["who_is", "how_do_i_know", "when", "event"]:
+        # Strategy 3: Episode/event queries based on intent or time context
+        if query_type in ["who_is", "how_do_i_know", "when", "event"] or query_analysis.get("time_context"):
             episode_results = await self.query_episodes(
                 user_id, entities, query_analysis.get("time_context")
             )
