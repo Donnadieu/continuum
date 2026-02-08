@@ -46,7 +46,7 @@ async def get_memory_stats(
         WHERE n.user_id = $user_id
         WITH labels(n) as node_labels, n
         RETURN
-            sum(CASE WHEN 'Entity' IN node_labels AND n.entity_type = 'person' THEN 1 ELSE 0 END) as people_count,
+            sum(CASE WHEN 'PersonRecord' IN node_labels THEN 1 ELSE 0 END) as people_count,
             sum(CASE WHEN 'Episode' IN node_labels THEN 1 ELSE 0 END) as episode_count,
             sum(CASE WHEN 'SemanticKnowledge' IN node_labels THEN 1 ELSE 0 END) as knowledge_count,
             sum(CASE WHEN 'Preference' IN node_labels THEN 1 ELSE 0 END) as preference_count

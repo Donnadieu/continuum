@@ -73,7 +73,7 @@ class RelationshipGraphOps:
 
         # Search for person by canonical_name (case-insensitive)
         query = """
-        MATCH (p:Entity {entity_type: 'person', user_id: $user_id})
+        MATCH (p:PersonRecord {user_id: $user_id})
         WHERE toLower(p.canonical_name) = toLower($name)
         RETURN p {.*} as person
         LIMIT 1
@@ -116,9 +116,9 @@ class RelationshipGraphOps:
         try:
             await self._graph.create_relationship(
                 from_id=user_entity_id,
-                from_type="Entity",
+                from_type="PersonRecord",
                 to_id=person_entity_id,
-                to_type="Entity",
+                to_type="PersonRecord",
                 relationship_type="KNOWS",
                 properties={
                     "relationship_type": relationship["relationship_type"],
@@ -154,7 +154,7 @@ class RelationshipGraphOps:
             return []
 
         query = """
-        MATCH (p:Entity {entity_type: 'person', user_id: $user_id})
+        MATCH (p:PersonRecord {user_id: $user_id})
         RETURN p.id as id, p.canonical_name as name
         ORDER BY p.canonical_name
         """

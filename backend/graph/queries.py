@@ -14,19 +14,15 @@ These query templates support the core cognitive memory use cases:
 WHO_IS_QUERY = """
 // Find a person by name and return their profile with episodes
 // Parameters: $name (string), $user_id (string)
-MATCH (e:Entity {user_id: $user_id})
-WHERE e.entity_type = 'person' AND
-      (toLower(e.canonical_name) CONTAINS toLower($name) OR
-       EXISTS {
-         MATCH (e)-[:HAS_ALIAS]->(a:Alias)
-         WHERE toLower(a.value) CONTAINS toLower($name)
-       })
+MATCH (e:PersonRecord {user_id: $user_id})
+WHERE toLower(e.canonical_name) CONTAINS toLower($name)
+   OR ANY(alias IN e.aliases WHERE toLower(alias) CONTAINS toLower($name))
 OPTIONAL MATCH (e)-[:PARTICIPATED_IN]->(ep:Episode)
 WITH e, ep
 ORDER BY ep.timestamp DESC
 LIMIT 10
 WITH e, collect(ep {.*}) as recent_episodes
-OPTIONAL MATCH (e)-[r:RELATES_TO]->(other:Entity)
+OPTIONAL MATCH (e)-[r:RELATES_TO]->(other)
 WITH e, recent_episodes,
      collect({
        entity: other {.canonical_name, .entity_type},
@@ -43,17 +39,15 @@ RETURN e {
 HOW_DO_I_KNOW_QUERY = """
 // Find how the user knows a person, with interaction history
 // Parameters: $name (string), $user_id (string)
-MATCH (e:Entity {user_id: $user_id})
-WHERE e.entity_type = 'person' AND
-      toLower(e.canonical_name) CONTAINS toLower($name)
+MATCH (e:PersonRecord {user_id: $user_id})
+WHERE toLower(e.canonical_name) CONTAINS toLower($name)
 OPTIONAL MATCH (e)-[:PARTICIPATED_IN]->(ep:Episode)
 WHERE ep.user_id = $user_id
 WITH e, ep
 ORDER BY ep.timestamp ASC
 WITH e, collect(ep {.*}) as all_episodes,
      head(collect(ep)) as first_encounter
-OPTIONAL MATCH (e)-[r:RELATES_TO]->(other:Entity)
-WHERE other.entity_type = 'organization'
+OPTIONAL MATCH (e)-[r:RELATES_TO]->(other)
 WITH e, all_episodes, first_encounter,
      collect({
        org: other.canonical_name,
@@ -96,12 +90,11 @@ LIMIT 5
 MUTUAL_CONNECTIONS_QUERY = """
 // Find mutual connections between two people
 // Parameters: $person1_name (string), $person2_name (string), $user_id (string)
-MATCH (p1:Entity {user_id: $user_id, entity_type: 'person'})
+MATCH (p1:PersonRecord {user_id: $user_id})
 WHERE toLower(p1.canonical_name) CONTAINS toLower($person1_name)
-MATCH (p2:Entity {user_id: $user_id, entity_type: 'person'})
+MATCH (p2:PersonRecord {user_id: $user_id})
 WHERE toLower(p2.canonical_name) CONTAINS toLower($person2_name)
-MATCH (p1)-[:RELATES_TO]-(mutual:Entity)-[:RELATES_TO]-(p2)
-WHERE mutual.entity_type = 'person'
+MATCH (p1)-[:RELATES_TO]-(mutual:PersonRecord)-[:RELATES_TO]-(p2)
 RETURN mutual {
   .canonical_name,
   .attributes
