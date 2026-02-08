@@ -180,6 +180,7 @@ interface RawMessage {
   evidence_ids?: string[] | null;
   entity_ids?: string[] | null;
   feedback?: string | null;
+  evidence?: RawEvidenceItem[] | null;
   created_at: string;
 }
 
@@ -215,6 +216,17 @@ function transformMessage(raw: RawMessage): import("@/types").Message {
     evidenceIds: raw.evidence_ids,
     entityIds: raw.entity_ids,
     feedback: raw.feedback as "up" | "down" | null | undefined,
+    evidence: raw.evidence
+      ? raw.evidence.map((e) => ({
+          id: e.id,
+          claim: e.claim,
+          sourceType: e.source_type,
+          sourceDate: e.source_date,
+          sourceSnippet: e.source_snippet,
+          confidence: e.confidence,
+          extractionMethod: e.extraction_method,
+        }))
+      : undefined,
     createdAt: raw.created_at,
   };
 }

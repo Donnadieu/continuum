@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, String, Text
-from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
@@ -96,6 +96,12 @@ class Message(Base, UUIDMixin, TimestampMixin):
     # Entities mentioned in this message
     entity_ids: Mapped[Optional[List[UUID]]] = mapped_column(
         ARRAY(PGUUID(as_uuid=True)),
+        nullable=True,
+    )
+
+    # Full evidence payload for assistant messages (persisted for conversation reload)
+    evidence_data: Mapped[Optional[list]] = mapped_column(
+        JSONB,
         nullable=True,
     )
 

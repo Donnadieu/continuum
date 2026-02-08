@@ -174,6 +174,7 @@ export interface Message {
   evidenceIds?: string[] | null;
   entityIds?: string[] | null;
   feedback?: 'up' | 'down' | null;
+  evidence?: EvidenceItem[];
   createdAt: string;
 }
 

@@ -42,6 +42,7 @@ class MessageRepository(BaseRepository[Message]):
         content: str,
         evidence_ids: list[UUID] | None = None,
         entity_ids: list[UUID] | None = None,
+        evidence_data: list | None = None,
     ) -> Message:
         """Create a new message in a conversation.
 
@@ -51,6 +52,7 @@ class MessageRepository(BaseRepository[Message]):
             content: Message content
             evidence_ids: Optional list of evidence UUIDs
             entity_ids: Optional list of entity UUIDs
+            evidence_data: Optional full evidence payload (JSONB)
 
         Returns:
             The created Message instance
@@ -61,6 +63,7 @@ class MessageRepository(BaseRepository[Message]):
             content=content,
             evidence_ids=evidence_ids,
             entity_ids=entity_ids,
+            evidence_data=evidence_data,
         )
         self.session.add(message)
         await self.session.flush()
@@ -93,6 +96,7 @@ class MessageRepository(BaseRepository[Message]):
         content: str,
         evidence_ids: list[UUID] | None = None,
         entity_ids: list[UUID] | None = None,
+        evidence_data: list | None = None,
     ) -> Message:
         """Create an assistant message.
 
@@ -101,6 +105,7 @@ class MessageRepository(BaseRepository[Message]):
             content: Message content
             evidence_ids: Optional list of evidence UUIDs
             entity_ids: Optional list of entity UUIDs
+            evidence_data: Optional full evidence payload (JSONB)
 
         Returns:
             The created Message instance
@@ -111,6 +116,7 @@ class MessageRepository(BaseRepository[Message]):
             content=content,
             evidence_ids=evidence_ids,
             entity_ids=entity_ids,
+            evidence_data=evidence_data,
         )
 
     async def get_by_id_for_user(
