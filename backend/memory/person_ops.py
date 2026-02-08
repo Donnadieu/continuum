@@ -140,10 +140,10 @@ class PersonOperations:
         name: str,
         get_person_fn: "callable",
     ) -> list[PersonRecord]:
-        """Query persons by name using Neo4j.
+        """Query persons by name using Neo4j with Storage fallback.
 
         Uses Neo4j for efficient name-based search. Falls back
-        to empty results with warning if Neo4j unavailable.
+        to Storage-based search if Neo4j is unavailable.
 
         Args:
             user_id: Owner user ID
@@ -154,10 +154,8 @@ class PersonOperations:
             List of matching PersonRecord objects
         """
         if not self.graph_available:
-            logger.warning(
-                "Neo4j not available for name query, returning empty results"
-            )
-            return []
+            logger.info("neo4j_unavailable_for_name_query_using_storage_fallback")
+            return await self._query_persons_by_name_storage(user_id, name)
 
         query = """
         MATCH (p:PersonRecord {user_id: $user_id})
@@ -260,6 +258,24 @@ class PersonOperations:
             logger.info("Deleted person", person_id=person_id)
 
         return deleted
+
+    async def _query_persons_by_name_storage(
+        self,
+        user_id: UUID,
+        name: str,
+    ) -> list[PersonRecord]:
+        """Fallback: Query persons by name from Storage.
+
+        Reads all persons and filters by name. Less efficient than Neo4j
+        but works when Neo4j is unavailable.
+        """
+        all_persons = await self.list_persons(user_id)
+        name_lower = name.lower()
+        return [
+            p for p in all_persons
+            if name_lower in (p.canonical_name or "").lower()
+            or any(name_lower in (alias or "").lower() for alias in (p.aliases or []))
+        ]
 
     async def _remove_person_from_graph(self, person_id: str) -> None:
         """Remove a person record from Neo4j."""

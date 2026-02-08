@@ -219,7 +219,11 @@ class EvidenceRetriever:
         user_id: str,
         entity_name: str,
     ) -> List[Dict[str, Any]]:
-        """Look up an entity by name and enrich with evidence content."""
+        """Look up an entity by name and enrich with evidence content.
+
+        Uses Neo4j for graph lookup with Storage fallback when Neo4j
+        returns empty results.
+        """
         entities = await graph_queries.lookup_entity_by_name(
             self._graph, user_id, entity_name
         )
@@ -227,6 +231,10 @@ class EvidenceRetriever:
         # Enrich entities with actual evidence content from Storage
         for entity in entities:
             await self._enrich_entity_with_evidence(user_id, entity)
+
+        # Storage fallback: if Neo4j returned nothing, check Storage
+        if not entities:
+            entities = await self._storage_fallback_entity_lookup(user_id, entity_name)
 
         return entities
 
@@ -328,10 +336,20 @@ class EvidenceRetriever:
         entities: List[str],
         relationship_types: List[str],
     ) -> List[Dict[str, Any]]:
-        """Query relationships between entities."""
-        return await graph_queries.query_relationships(
+        """Query relationships between entities.
+
+        Uses Neo4j for graph queries with Storage fallback when Neo4j
+        returns empty results.
+        """
+        results = await graph_queries.query_relationships(
             self._graph, user_id, entities, relationship_types
         )
+
+        # Storage fallback: if Neo4j returned nothing, check Storage
+        if not results and entities:
+            results = await self._storage_fallback_relationships(user_id, entities)
+
+        return results
 
     async def query_episodes(
         self,
@@ -353,6 +371,111 @@ class EvidenceRetriever:
         return await graph_queries.query_semantic_knowledge(
             self._graph, user_id, entities
         )
+
+    async def _storage_fallback_entity_lookup(
+        self,
+        user_id: str,
+        entity_name: str,
+    ) -> List[Dict[str, Any]]:
+        """Fallback: Look up entities from Storage when Neo4j returns empty."""
+        try:
+            user_uuid = UUID(user_id)
+            all_persons = await self._memory_service.list_persons(user_uuid)
+            name_lower = entity_name.lower()
+
+            entities = []
+            for person in all_persons:
+                if name_lower in (person.canonical_name or "").lower():
+                    entity_data: Dict[str, Any] = {
+                        "id": person.id,
+                        "canonical_name": person.canonical_name,
+                        "current_company": person.current_company,
+                        "current_title": person.current_title,
+                        "confidence": person.confidence,
+                    }
+
+                    # Include relationship data from Storage
+                    rels = await self._memory_service.get_relationships_for_person(
+                        user_uuid, person.id
+                    )
+                    if rels:
+                        rel = rels[0]
+                        entity_data["relationship_type"] = rel.relationship_type.value
+                        entity_data["relationship_verified"] = rel.is_verified
+
+                    entity: Dict[str, Any] = {
+                        "type": "entity",
+                        "source_type": "entity",
+                        "source_id": person.id,
+                        "name": person.canonical_name,
+                        "entity_type": "person",
+                        "entity_id": person.id,
+                        "data": entity_data,
+                        "confidence": person.confidence or 0.9,
+                    }
+
+                    await self._enrich_entity_with_evidence(user_id, entity)
+                    entities.append(entity)
+
+            if entities:
+                logger.info(
+                    "storage_fallback_found_entities",
+                    count=len(entities),
+                    entity_name=entity_name,
+                )
+            return entities
+        except Exception as e:
+            logger.warning("storage_fallback_entity_lookup_failed", error=str(e))
+            return []
+
+    async def _storage_fallback_relationships(
+        self,
+        user_id: str,
+        entities: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Fallback: Read relationships from Storage when Neo4j returns empty."""
+        try:
+            user_uuid = UUID(user_id)
+            all_persons = await self._memory_service.list_persons(user_uuid)
+            evidence: List[Dict[str, Any]] = []
+
+            for entity_name in entities:
+                name_lower = entity_name.lower()
+                matching = [
+                    p for p in all_persons
+                    if name_lower in (p.canonical_name or "").lower()
+                ]
+
+                for person in matching:
+                    rels = await self._memory_service.get_relationships_for_person(
+                        user_uuid, person.id
+                    )
+                    for rel in rels:
+                        evidence.append({
+                            "type": "relationship",
+                            "source_type": "relationship",
+                            "source_id": f"{rel.id}-{rel.relationship_type.value}-{person.id}",
+                            "from_name": "User",
+                            "to_name": person.canonical_name,
+                            "relationship_type": rel.relationship_type.value,
+                            "data": {
+                                "relationship_type": rel.relationship_type.value,
+                                "notes": rel.notes,
+                            },
+                            "confidence": 1.0 if rel.is_verified else 0.8,
+                            "is_verified": rel.is_verified,
+                            "user_provided": False,
+                        })
+
+            if evidence:
+                logger.info(
+                    "storage_fallback_found_relationships",
+                    count=len(evidence),
+                )
+            return evidence
+        except Exception as e:
+            logger.warning("storage_fallback_relationships_failed", error=str(e))
+            return []
 
     async def semantic_search(
         self,
