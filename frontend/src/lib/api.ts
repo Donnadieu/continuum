@@ -160,10 +160,63 @@ export const ingestApi = {
     }),
 };
 
+// Chat API - Raw conversation from backend (snake_case)
+interface RawConversation {
+  id: string;
+  user_id: string;
+  title?: string | null;
+  message_count?: number;
+  last_message_snippet?: string | null;
+  created_at: string;
+  updated_at: string;
+  messages?: RawMessage[];
+}
+
+interface RawMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  evidence_ids?: string[] | null;
+  entity_ids?: string[] | null;
+  feedback?: string | null;
+  created_at: string;
+}
+
+interface RawConversationListResponse {
+  items: RawConversation[];
+  pagination: import("@/types").PaginationMetadata;
+}
+
 // Chat API - Conversation list response type
 interface ConversationListResponse {
   items: import("@/types").Conversation[];
   pagination: import("@/types").PaginationMetadata;
+}
+
+function transformConversation(raw: RawConversation): import("@/types").Conversation {
+  return {
+    id: raw.id,
+    userId: raw.user_id,
+    title: raw.title,
+    messageCount: raw.message_count,
+    lastMessageSnippet: raw.last_message_snippet,
+    createdAt: raw.created_at,
+    updatedAt: raw.updated_at,
+  };
+}
+
+function transformMessage(raw: RawMessage): import("@/types").Message {
+  return {
+    id: raw.id,
+    conversationId: raw.conversation_id,
+    role: raw.role,
+    content: raw.content,
+    evidenceIds: raw.evidence_ids,
+    entityIds: raw.entity_ids,
+    feedback: raw.feedback as "up" | "down" | null | undefined,
+    createdAt: raw.created_at,
+  };
 }
 
 // Raw API types for suggested prompts (snake_case from backend)
@@ -307,14 +360,22 @@ export const chatApi = {
       }),
     }),
   stream: streamChatResponse,
-  listConversations: (page = 1, pageSize = 20) =>
-    apiRequest<ConversationListResponse>(
+  listConversations: async (page = 1, pageSize = 20): Promise<ConversationListResponse> => {
+    const raw = await apiRequest<RawConversationListResponse>(
       `/chat/conversations?page=${page}&page_size=${pageSize}`,
-    ),
-  getConversation: (id: string) =>
-    apiRequest<
-      import("@/types").Conversation & { messages: import("@/types").Message[] }
-    >(`/chat/conversations/${id}`),
+    );
+    return {
+      items: raw.items.map(transformConversation),
+      pagination: raw.pagination,
+    };
+  },
+  getConversation: async (id: string): Promise<import("@/types").Conversation & { messages: import("@/types").Message[] }> => {
+    const raw = await apiRequest<RawConversation>(`/chat/conversations/${id}`);
+    return {
+      ...transformConversation(raw),
+      messages: (raw.messages ?? []).map(transformMessage),
+    };
+  },
   deleteConversation: (id: string) =>
     apiRequest<{ success: boolean }>(`/chat/conversations/${id}`, {
       method: "DELETE",
@@ -331,11 +392,13 @@ export const chatApi = {
     apiRequest<{ success: boolean }>(`/chat/messages/${messageId}/feedback`, {
       method: "DELETE",
     }),
-  editMessage: (messageId: string, content: string) =>
-    apiRequest<import("@/types").Message>(`/chat/messages/${messageId}`, {
+  editMessage: async (messageId: string, content: string): Promise<import("@/types").Message> => {
+    const raw = await apiRequest<RawMessage>(`/chat/messages/${messageId}`, {
       method: "PATCH",
       body: JSON.stringify({ content }),
-    }),
+    });
+    return transformMessage(raw);
+  },
   deleteMessage: (messageId: string) =>
     apiRequest<{ success: boolean }>(`/chat/messages/${messageId}`, {
       method: "DELETE",

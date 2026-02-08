@@ -90,9 +90,12 @@ export function ConversationSidebar({
                         {truncateTitle(conversation.title)}
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {formatDistanceToNow(new Date(conversation.updatedAt), {
-                          addSuffix: true,
-                        })}
+                        {conversation.updatedAt &&
+                        !Number.isNaN(new Date(conversation.updatedAt).getTime())
+                          ? formatDistanceToNow(new Date(conversation.updatedAt), {
+                              addSuffix: true,
+                            })
+                          : "just now"}
                       </p>
                     </div>
                     <Button
