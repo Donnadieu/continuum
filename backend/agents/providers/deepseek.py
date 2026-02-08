@@ -4,7 +4,7 @@ DeepSeek uses an OpenAI-compatible API, so we use the AsyncOpenAI
 client with a custom base_url.
 """
 
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 from openai import AsyncOpenAI
 
@@ -151,6 +151,30 @@ class DeepSeekProvider(LLMProvider):
             if isinstance(e, LLMProviderError):
                 raise
             raise LLMProviderError(f"DeepSeek streaming error: {e}") from e
+
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+    ) -> AsyncIterator[str]:
+        try:
+            stream = await self._client.chat.completions.create(
+                model=self._model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+            )
+
+            async for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+
+        except Exception as e:
+            if isinstance(e, LLMProviderError):
+                raise
+            raise LLMProviderError(f"DeepSeek chat_stream error: {e}") from e
 
     async def embed(self, text: str) -> List[float]:
         """Generate embeddings using DeepSeek or fallback provider.

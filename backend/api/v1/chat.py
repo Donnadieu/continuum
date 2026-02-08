@@ -43,7 +43,6 @@ from backend.middleware.rate_limit import RateLimitConfig, limiter
 from backend.query.retriever import RetrievalOrchestrator, UserContext
 from backend.services.inline_prompts import generate_inline_prompts
 from backend.services.memory_extractor import extract_memories_async
-from backend.services.user_fact_extractor import extract_self_fact, extract_user_relationship_fact
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -208,390 +207,115 @@ async def stream_message(
             if att_context:
                 query_message = f"{chat_request.message}\n{att_context}"
 
-            # Step 1: Analyze the query to understand intent
+            # Analyze query for entity extraction and evidence retrieval
             query_analysis = await orchestrator.analyzer.analyze(query_message)
-            query_type = query_analysis.get("query_type", "general")
-            logger.debug("stream_query_analysis", query_type=query_type, entities=query_analysis.get("entities"))
+            logger.debug("stream_query_analysis", query_type=query_analysis.get("query_type"), entities=query_analysis.get("entities"))
 
-            # Step 2: Handle special query types that return complete responses
-            # (greetings, self-referential, who_is, how_do_i_know)
-            if query_type in ("greeting", "self_referential", "who_is", "how_do_i_know"):
-                # Use the unified query method for all intent types
-                result = await orchestrator.query(user_id, chat_request.message, user_context)
-
-                # Stream the response in word chunks
-                words = result.answer.split()
-                for i, word in enumerate(words):
-                    token = word if i == 0 else " " + word
-                    chunk = StreamChunk(token=token, done=False)
-                    yield json.dumps(chunk.model_dump(mode="json")) + "\n"
-
-                # Build entities from query analysis and result
-                entities = []
-                seen_names: set[str] = set()
-
-                # Add entities from query analysis
-                for entity_name in query_analysis.get("entities", []):
-                    if entity_name and entity_name.lower() not in seen_names:
-                        entities.append({
-                            "name": entity_name,
-                            "type": "person",
-                            "confidence": 0.5,
-                        })
-                        seen_names.add(entity_name.lower())
-
-                # Add entities from result
-                for entity in result.entities_mentioned:
-                    if isinstance(entity, dict):
-                        name = entity.get("name", "")
-                        if name and name.lower() not in seen_names:
-                            entities.append({
-                                "name": name,
-                                "type": entity.get("type", "person"),
-                                "confidence": entity.get("confidence", 0.5),
-                            })
-                            seen_names.add(name.lower())
-
-                # Build evidence items from citations
-                evidence_items: list[EvidenceItem] = []
-                for citation in result.citations:
-                    evidence_items.append(
-                        EvidenceItem(
-                            id=uuid4(),
-                            claim=citation.excerpt[:200] if citation.excerpt else "",
-                            source_type=citation.source_type,
-                            source_date=datetime.now(UTC),
-                            source_snippet=citation.excerpt or "",
-                            confidence=citation.confidence,
-                            extraction_method="retrieval",
-                        )
-                    )
-
-                # Check for already answered prompts to avoid re-showing
-                answered_names = []
-                async with get_session_factory()() as session:
-                    prompt_repo = PromptRepository(session)
-                    for entity in entities:
-                        entity_name = entity.get("name", "")
-                        if entity_name:
-                            has_answer = await prompt_repo.has_answered_prompt_for_entity(
-                                user_id=UUID(user_id),
-                                entity_name=entity_name,
-                                prompt_type="relationship",
-                            )
-                            logger.info(
-                                "Checked prompt status",
-                                entity_name=entity_name,
-                                has_answer=has_answer,
-                            )
-                            if has_answer:
-                                answered_names.append(entity_name)
-
-                logger.info(
-                    "Generating inline prompts",
-                    entities=entities,
-                    answered_names=answered_names,
-                )
-
-                # Generate inline prompts for low-confidence entities (excluding answered)
-                suggested_prompts = generate_inline_prompts(
-                    entities=entities,
-                    evidence=[],
-                    answered_entity_names=answered_names,
-                )
-
-                logger.info(
-                    "Generated prompts",
-                    prompt_count=len(suggested_prompts),
-                    prompts=[p.model_dump() for p in suggested_prompts] if suggested_prompts else [],
-                )
-
-                # Store the assistant response and get its ID
-                assistant_msg_id = await store_assistant_response(result.answer)
-
-                # Final chunk with metadata and evidence
-                final_chunk = StreamChunk(
-                    token="",
-                    done=True,
-                    conversation_id=conversation_id,
-                    entities=entities,
-                    confidence=result.confidence,
-                    suggested_prompts=suggested_prompts,
-                    evidence=evidence_items if evidence_items else None,
-                    user_message_id=user_message_id,
-                    assistant_message_id=assistant_msg_id,
-                )
-                yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                # Trigger async memory extraction (fire-and-forget)
-                asyncio.create_task(
-                    extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
-                )
-                return
-
-            # General query path - get evidence first
+            # Retrieve evidence (always, regardless of query type)
             evidence = await orchestrator.evidence_retriever.retrieve(
                 user_id, query_analysis, chat_request.message
             )
 
-            if not evidence:
-                # No evidence found - check for user-provided facts first
-
-                # Check for self-facts first (e.g., "I work at Anthropic")
-                self_fact = extract_self_fact(chat_request.message)
-                if self_fact:
-                    field = self_fact["field"]
-                    value = self_fact["value"]
-
-                    # Persist to user profile
-                    async with get_session_factory()() as session:
-                        from backend.db.repositories.user_repository import UserRepository
-                        user_repo = UserRepository(session)
-                        update_kwargs = {field: value}
-                        await user_repo.update_profile(UUID(user_id), **update_kwargs)
-                        await session.commit()
-
-                    # Generate acknowledgment response
-                    if field == "profession":
-                        ack_response = f"Got it! I'll remember that you work at {value}."
-                    elif field == "location":
-                        ack_response = f"Got it! I'll remember that you're based in {value}."
-                    else:
-                        ack_response = "Got it! I've updated your profile."
-
-                    for word in ack_response.split():
-                        chunk = StreamChunk(token=word + " ", done=False)
-                        yield json.dumps(chunk.model_dump(mode="json")) + "\n"
-
-                    assistant_msg_id = await store_assistant_response(ack_response)
-                    final_chunk = StreamChunk(
-                        token="",
-                        done=True,
-                        conversation_id=conversation_id,
-                        confidence=1.0,
-                        user_message_id=user_message_id,
-                        assistant_message_id=assistant_msg_id,
-                    )
-                    yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                    return
-
-                # Check for relationship facts (e.g., "She is my wife")
-                user_fact = extract_user_relationship_fact(
-                    chat_request.message,
-                    conv_history,
-                )
-
-                # If user provided a fact, store it and acknowledge
-                if user_fact and user_fact.get("person_name"):
-                    person_name = user_fact["person_name"]
-                    rel_type = user_fact["relationship_type"]
-                    raw_rel = user_fact["raw_relationship"]
-
-                    # Store as answered prompt to prevent re-prompting
-                    async with get_session_factory()() as session:
-                        from backend.services.prompt_queue import PromptQueueService
-                        prompt_queue = PromptQueueService(session)
-
-                        # Create and immediately answer the prompt
-                        prompt = await prompt_queue.create_prompt(
-                            user_id=UUID(user_id),
-                            prompt_type="relationship",
-                            question=f"How do you know {person_name}?",
-                            entity_name=person_name,
-                            entity_type="person",
-                        )
-                        await prompt_queue.respond_to_prompt(
-                            prompt_id=prompt.id,
-                            user_id=UUID(user_id),
-                            answer=rel_type,
-                            custom_input=raw_rel,
-                        )
-
-                        # Apply to graph if available
-                        logger.info(
-                            "Applying relationship to graph",
-                            graph_connected=graph.is_connected,
-                            person_name=person_name,
-                            rel_type=rel_type,
-                        )
-                        if graph.is_connected:
-                            from backend.services.confidence import ConfidenceScoringService
-                            conf_service = ConfidenceScoringService(session, graph)
-                            entity_id = f"urn:continuum:person:{user_id}:{person_name.lower().replace(' ', '-')}"
-                            logger.info(
-                                "Calling apply_answer_to_graph",
-                                entity_id=entity_id,
-                            )
-                            result = await conf_service.apply_answer_to_graph(
-                                user_id=UUID(user_id),
-                                entity_id=entity_id,
-                                prompt_type="relationship",
-                                answer=rel_type,
-                                custom_input=raw_rel,
-                            )
-                            logger.info(
-                                "apply_answer_to_graph result",
-                                success=result,
-                            )
-                        else:
-                            logger.warning("Graph not connected, skipping relationship storage")
-
-                        await session.commit()
-
-                    # Generate acknowledgment response
-                    ack_response = f"Got it! I'll remember that {person_name} is your {raw_rel}."
-                    for word in ack_response.split():
-                        chunk = StreamChunk(token=word + " ", done=False)
-                        yield json.dumps(chunk.model_dump(mode="json")) + "\n"
-
-                    assistant_msg_id = await store_assistant_response(ack_response)
-                    final_chunk = StreamChunk(
-                        token="",
-                        done=True,
-                        conversation_id=conversation_id,
-                        confidence=1.0,
-                        user_message_id=user_message_id,
-                        assistant_message_id=assistant_msg_id,
-                    )
-                    yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                    return
-
-                # No fact extracted - use conversational response
-                # Format conversation history for context
-                history_text = ""
-                if conv_history:
-                    history_text = "\n\nRecent conversation:\n"
-                    for msg in conv_history:
-                        role = "User" if msg["role"] == "user" else "Assistant"
-                        history_text += f"{role}: {msg['content']}\n"
-
-                # Get current date for context
-                today = datetime.now(UTC).strftime("%A, %B %d, %Y")
-
-                conversational_prompt = f"""You are Continuum, a personal AI assistant.
-
-Today's date: {today}
-
-PROVENANCE RULE (ABSOLUTE - NEVER VIOLATE):
-This message has NO user data attached. You have ZERO information about the user's:
-- Calendar, events, meetings, schedule
-- Contacts, people, relationships
-- Emails, notes, files
-- Any personal facts about their life
-
-For ANY question about personal data: say "I don't have that information stored"
-NEVER invent, guess, or fabricate ANY information. Say "I don't know" rather than guess.
-
-STYLE:
-- Brief and direct
-- No filler phrases
-- Use conversation history for context (like "her", "that", "it")
-{history_text}
-User: {chat_request.message}
-
-Reply honestly. Say "I don't have that information" for personal data questions:"""
-
-                full_response = ""
-                async for token in llm.generate_stream(
-                    prompt=conversational_prompt,
-                    temperature=0.7,
-                ):
-                    full_response += token
-                    chunk = StreamChunk(token=token, done=False)
-                    yield json.dumps(chunk.model_dump(mode="json")) + "\n"
-
-                # Final chunk
-                assistant_msg_id = await store_assistant_response(full_response)
-                final_chunk = StreamChunk(
-                    token="",
-                    done=True,
-                    conversation_id=conversation_id,
-                    confidence=0.0,  # No evidence backing this response
-                    user_message_id=user_message_id,
-                    assistant_message_id=assistant_msg_id,
-                )
-                yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                # Trigger async memory extraction (fire-and-forget)
-                asyncio.create_task(
-                    extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
-                )
-                return
-
-            # Format evidence for prompt
-            evidence_text = "\n\n".join(
-                [f"[{e['type'].upper()}] {json.dumps(e, default=str)}" for e in evidence]
-            )
-
-            # Include user context for personalization (matches non-streaming path)
-            context_text = user_context.format_context()
-            user_name = user_context.get_name()
-
-            # Format conversation history for context
-            history_text = ""
-            if conv_history:
-                history_text = "\nRecent conversation:\n"
-                for msg in conv_history:
-                    role = "User" if msg["role"] == "user" else "Assistant"
-                    history_text += f"{role}: {msg['content']}\n"
-                history_text += "\n"
-
-            # Get current date for context
+            # Build system prompt
             today = datetime.now(UTC).strftime("%A, %B %d, %Y")
+            user_name = user_context.get_name()
+            context_text = user_context.format_context()
 
-            prompt = f"""You are answering questions for {user_name}.
+            system_parts = [f"You are Continuum, {user_name}'s personal AI assistant."]
+            system_parts.append(f"Today's date: {today}")
 
-Today's date: {today}
+            if context_text:
+                system_parts.append(f"\nAbout {user_name}:\n{context_text}")
 
-{context_text}
-{history_text}Evidence from their data:
-{evidence_text}
+            if evidence:
+                evidence_lines = []
+                for e in evidence:
+                    e_type = e.get("type", "info").upper()
+                    e_name = e.get("name", "")
+                    e_content = e.get("content", "")
+                    evidence_content = e.get("evidence_content") or e.get("data", {}).get("evidence_content")
+                    if evidence_content:
+                        sources = "; ".join(
+                            ec.get("text", "")[:200] for ec in evidence_content if ec.get("text")
+                        )
+                        evidence_lines.append(f"- [{e_type}] {e_name}: {sources}")
+                    elif e_content:
+                        evidence_lines.append(f"- [{e_type}] {e_name}: {e_content[:300]}")
+                    elif e_name:
+                        evidence_lines.append(f"- [{e_type}] {e_name}")
+                system_parts.append(f"\nKnown information from {user_name}'s data:\n" + "\n".join(evidence_lines))
 
-Query: {chat_request.message}
+            if evidence:
+                system_parts.append("""
+RULES:
+1. PROVENANCE RULE: You can ONLY state facts that appear in the evidence above. Do not invent or assume personal facts.
+2. Be accurate and cite what you know from the evidence.
+3. If the user TELLS you something about themselves or others (like "She is my wife"), acknowledge it naturally and warmly.
+4. Be warm, concise, and direct. Like a helpful friend who knows them well.
+5. Use conversation history for pronoun resolution (e.g., "she" refers to the most recently discussed person).""")
+            else:
+                system_parts.append("""
+RULES:
+1. You do NOT have personal data about the user for this query. Do not fabricate names, dates, events, or relationships.
+2. If asked about personal data you don't have, say so honestly.
+3. If the user TELLS you something about themselves or others (like "She is my wife"), acknowledge it naturally and warmly.
+4. Be warm, concise, and direct. Like a helpful friend who knows them well.
+5. Use conversation history for pronoun resolution (e.g., "she" refers to the most recently discussed person).""")
 
-PROVENANCE RULE (ABSOLUTE - NEVER VIOLATE):
-You can ONLY state facts that appear in the "Evidence" section above.
-- If the evidence doesn't answer the question: say "I don't have that information"
-- NEVER invent, guess, or fabricate ANY information (names, dates, places, events, facts)
-- It is ALWAYS better to say "I don't know" than to make something up
-- Use conversation history for context (like "her", "that", "it")
+            system_prompt = "\n".join(system_parts)
 
-Respond based ONLY on the evidence. Say "I don't have that information" if evidence is missing:"""
+            # Build messages array: system + conversation history + current message
+            messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+            for msg in conv_history:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+            messages.append({"role": "user", "content": query_message})
 
-            # Stream response tokens
+            # Stream response via proper multi-turn chat
+            # Use lower temperature when evidence is present for factual accuracy
+            chat_temperature = 0.3 if evidence else 0.7
             full_response = ""
-            async for token in llm.generate_stream(
-                prompt=prompt,
-                system_prompt="You are a helpful personal assistant. ONLY use information from the provided evidence. If the evidence doesn't contain the answer, say you don't have that information. NEVER fabricate data.",
-                temperature=0.3,
+            async for token in llm.chat_stream(
+                messages=messages,
+                temperature=chat_temperature,
+                max_tokens=1000,
             ):
                 full_response += token
                 chunk = StreamChunk(token=token, done=False)
                 yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
-            # Calculate confidence (guard against empty evidence)
-            avg_confidence = (
-                sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
-                if evidence else 0.5
-            )
+            # Build entities from query analysis and evidence
+            entities = []
+            seen_names: set[str] = set()
 
-            # Build entities from evidence
-            entities = [
-                {"name": e.get("name", ""), "type": e.get("type", ""), "confidence": e.get("confidence", 0.5)}
-                for e in evidence
-                if e.get("type") in ("person", "entity")
-            ]
+            for entity_name in query_analysis.get("entities", []):
+                if entity_name and entity_name.lower() not in seen_names:
+                    entities.append({
+                        "name": entity_name,
+                        "type": "person",
+                        "confidence": 0.5,
+                    })
+                    seen_names.add(entity_name.lower())
 
-            # Build evidence items from retrieved evidence
-            # Evidence can have evidence_content array with actual source details
+            for e in (evidence or []):
+                if e.get("type") in ("person", "entity"):
+                    name = e.get("name", "")
+                    if name and name.lower() not in seen_names:
+                        entities.append({
+                            "name": name,
+                            "type": e.get("type", "person"),
+                            "confidence": e.get("confidence", 0.5),
+                        })
+                        seen_names.add(name.lower())
+
+            # Build evidence items for the final chunk
             evidence_items: list[EvidenceItem] = []
-            for e in evidence:
-                # Check if this entity has evidence_content with actual sources
+            for e in (evidence or []):
                 evidence_content = e.get("evidence_content") or e.get("data", {}).get("evidence_content")
                 if evidence_content:
-                    # Create evidence items from each source in evidence_content
                     for ec in evidence_content:
                         source_type = ec.get("source_type", "unknown")
-                        source_date_str = ec.get("source_date")
                         source_date = datetime.now(UTC)
+                        source_date_str = ec.get("source_date")
                         if source_date_str:
                             try:
                                 source_date = datetime.strptime(source_date_str, "%Y-%m-%d").replace(tzinfo=UTC)
@@ -609,7 +333,6 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                             )
                         )
                 else:
-                    # Fallback for evidence without evidence_content
                     evidence_items.append(
                         EvidenceItem(
                             id=uuid4(),
@@ -622,8 +345,14 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                         )
                     )
 
+            # Calculate confidence
+            avg_confidence = (
+                sum(e.get("confidence", 0.5) for e in evidence) / len(evidence)
+                if evidence else 0.5
+            )
+
             # Check for already answered prompts to avoid re-showing
-            answered_names = []
+            answered_names: list[str] = []
             async with get_session_factory()() as session:
                 prompt_repo = PromptRepository(session)
                 for entity in entities:
@@ -637,17 +366,17 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                         if has_answer:
                             answered_names.append(entity_name)
 
-            # Generate inline prompts for low-confidence entities (excluding answered)
+            # Generate inline prompts for low-confidence entities
             suggested_prompts = generate_inline_prompts(
                 entities=entities,
-                evidence=evidence,
+                evidence=evidence or [],
                 answered_entity_names=answered_names,
             )
 
-            # Store the assistant response and get its ID
+            # Store the assistant response
             assistant_msg_id = await store_assistant_response(full_response)
 
-            # Final message with metadata and evidence
+            # Final chunk with metadata and evidence
             final_chunk = StreamChunk(
                 token="",
                 done=True,
@@ -660,9 +389,15 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                 assistant_message_id=assistant_msg_id,
             )
             yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-            # Trigger async memory extraction (fire-and-forget)
+
+            # Extract memories async with conversation context for pronoun resolution
+            # Don't pass shared graph — it gets closed in the finally block below.
+            # extract_memories_async creates its own MemoryExtractor instance.
             asyncio.create_task(
-                extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
+                extract_memories_async(
+                    user_id, chat_request.message, llm=llm, graph=None,
+                    conversation_history=conv_history,
+                )
             )
 
         except Exception as e:

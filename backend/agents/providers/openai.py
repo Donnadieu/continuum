@@ -1,6 +1,6 @@
 """OpenAI LLM provider implementation."""
 
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 from openai import AsyncOpenAI
 
@@ -130,6 +130,30 @@ class OpenAIProvider(LLMProvider):
             if isinstance(e, LLMProviderError):
                 raise
             raise LLMProviderError(f"OpenAI streaming error: {e}") from e
+
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+    ) -> AsyncIterator[str]:
+        try:
+            stream = await self._client.chat.completions.create(
+                model=self._model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+            )
+
+            async for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+
+        except Exception as e:
+            if isinstance(e, LLMProviderError):
+                raise
+            raise LLMProviderError(f"OpenAI chat_stream error: {e}") from e
 
     async def embed(self, text: str) -> List[float]:
         """Generate embeddings using OpenAI API.
