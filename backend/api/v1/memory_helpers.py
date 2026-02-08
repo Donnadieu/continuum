@@ -42,9 +42,9 @@ def parse_datetime(value: Any) -> Optional[datetime]:
 
 
 # Cypher query templates for people endpoints
+# Persons are indexed as :PersonRecord nodes by person_ops.py
 PEOPLE_LIST_QUERY = """
-MATCH (p:Entity {user_id: $user_id})
-WHERE p.entity_type = 'person'
+MATCH (p:PersonRecord {user_id: $user_id})
 WITH p
 ORDER BY p.canonical_name
 SKIP $offset
@@ -54,18 +54,18 @@ WITH p, max(e.occurred_at) as last_interaction
 OPTIONAL MATCH (p)-[r:RELATES_TO]-()
 RETURN p.id as id,
        p.canonical_name as name,
-       p.email as email,
-       p.company as company,
-       p.title as title,
+       p.emails[0] as email,
+       p.current_company as company,
+       p.current_title as title,
        r.relationship_type as relationship_type,
        last_interaction,
        p.confidence as confidence
 """
 
 PEOPLE_LIST_SEARCH_QUERY = """
-MATCH (p:Entity {user_id: $user_id})
-WHERE p.entity_type = 'person'
-  AND (p.canonical_name =~ $search_pattern OR p.email =~ $search_pattern)
+MATCH (p:PersonRecord {user_id: $user_id})
+WHERE p.canonical_name =~ $search_pattern
+   OR ANY(email IN p.emails WHERE email =~ $search_pattern)
 WITH p
 ORDER BY p.canonical_name
 SKIP $offset
@@ -75,30 +75,28 @@ WITH p, max(e.occurred_at) as last_interaction
 OPTIONAL MATCH (p)-[r:RELATES_TO]-()
 RETURN p.id as id,
        p.canonical_name as name,
-       p.email as email,
-       p.company as company,
-       p.title as title,
+       p.emails[0] as email,
+       p.current_company as company,
+       p.current_title as title,
        r.relationship_type as relationship_type,
        last_interaction,
        p.confidence as confidence
 """
 
 PEOPLE_COUNT_QUERY = """
-MATCH (p:Entity {user_id: $user_id})
-WHERE p.entity_type = 'person'
+MATCH (p:PersonRecord {user_id: $user_id})
 RETURN count(p) as total
 """
 
 PEOPLE_COUNT_SEARCH_QUERY = """
-MATCH (p:Entity {user_id: $user_id})
-WHERE p.entity_type = 'person'
-  AND (p.canonical_name =~ $search_pattern OR p.email =~ $search_pattern)
+MATCH (p:PersonRecord {user_id: $user_id})
+WHERE p.canonical_name =~ $search_pattern
+   OR ANY(email IN p.emails WHERE email =~ $search_pattern)
 RETURN count(p) as total
 """
 
 PERSON_DETAILS_QUERY = """
-MATCH (p:Entity {id: $person_id, user_id: $user_id})
-WHERE p.entity_type = 'person'
+MATCH (p:PersonRecord {id: $person_id, user_id: $user_id})
 OPTIONAL MATCH (p)-[:PARTICIPATED_IN]->(e:Episode)
 WITH p, e
 ORDER BY e.occurred_at DESC
@@ -111,14 +109,12 @@ RETURN p {.*} as person,
 """
 
 PERSON_CHECK_QUERY = """
-MATCH (p:Entity {id: $person_id, user_id: $user_id})
-WHERE p.entity_type = 'person'
+MATCH (p:PersonRecord {id: $person_id, user_id: $user_id})
 RETURN p {.*} as person
 """
 
 PERSON_UPDATE_QUERY = """
-MATCH (p:Entity {id: $person_id, user_id: $user_id})
-WHERE p.entity_type = 'person'
+MATCH (p:PersonRecord {id: $person_id, user_id: $user_id})
 SET p += $update_props
 RETURN p {.*} as person
 """

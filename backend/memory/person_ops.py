@@ -202,9 +202,13 @@ class PersonOperations:
             "canonical_name": person.canonical_name,
             "aliases": person.aliases,
             "emails": person.emails,
+            "phones": person.phones,
+            "current_company": person.current_company,
+            "current_title": person.current_title,
             "interaction_count": person.interaction_count,
             "confidence": person.confidence,
             "is_verified": person.is_verified,
+            "entity_type": "person",
         }
 
         await self.graph.index_record(

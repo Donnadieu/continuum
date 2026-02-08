@@ -284,9 +284,16 @@ class Neo4jIndexOperations:
             if value is not None:
                 if isinstance(value, UUID):
                     clean_props[key] = str(value)
-                elif isinstance(value, (dict, list)):
-                    # Store complex types as JSON strings
+                elif isinstance(value, dict):
+                    # Store dicts as JSON strings
                     clean_props[key] = json.dumps(value)
+                elif isinstance(value, list):
+                    # Store lists of primitives natively in Neo4j
+                    # Neo4j supports lists of strings/numbers natively
+                    if all(isinstance(item, (str, int, float, bool)) for item in value):
+                        clean_props[key] = value
+                    else:
+                        clean_props[key] = json.dumps(value)
                 else:
                     clean_props[key] = value
 
