@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { useLocation } from "wouter";
 import { SidebarLayout } from "@/components/layout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Brain,
   Users,
@@ -12,63 +13,27 @@ import {
   Search,
   ArrowRight,
   Clock,
-  TrendingUp,
-  MessageSquare
+  MessageSquare,
 } from "lucide-react";
 import { Link } from "wouter";
 import { PromptQueue } from "@/components/prompts";
+import { DataHealthCard } from "@/components/dashboard/DataHealthCard";
+import { useMemoryStats, useRecentConversations } from "@/hooks/use-dashboard";
+import { useSources } from "@/hooks/use-continuum";
+import { formatDistanceToNow } from "date-fns";
 
-// TODO: Replace MEMORY_STATS with real API call to /api/v1/stats or /api/v1/memory/stats
-// Should fetch actual counts of entities, events, knowledge items, and connected sources
-const MEMORY_STATS = {
-  people: 47,
-  events: 128,
-  knowledge: 312,
-  sources: 5
-};
-
-// TODO: Replace RECENT_PROMPTS with real API call to /api/v1/conversations?limit=4
-// Should fetch recent conversation history with query and response previews
-const RECENT_PROMPTS = [
-  {
-    id: "1",
-    query: "What projects am I working on?",
-    timestamp: "2 hours ago",
-    responsePreview: "You're currently working on three main projects: Continuum AI Platform, Q4 Marketing..."
-  },
-  {
-    id: "2",
-    query: "Who is Sarah Chen?",
-    timestamp: "Yesterday",
-    responsePreview: "Sarah Chen is your colleague at Acme Corp. She works in the Engineering department and..."
-  },
-  {
-    id: "3",
-    query: "When is my next meeting with the design team?",
-    timestamp: "2 days ago",
-    responsePreview: "Your next meeting with the design team is scheduled for Thursday at 2:00 PM..."
-  },
-  {
-    id: "4",
-    query: "What did I discuss with Mike last week?",
-    timestamp: "3 days ago",
-    responsePreview: "Last week, you and Mike discussed the Q4 roadmap and the upcoming product launch timeline..."
-  }
-];
-
-// Memory stat card component
 function StatCard({
   title,
   value,
+  isLoading,
   icon: Icon,
   description,
-  trend
 }: {
   title: string;
   value: number;
+  isLoading?: boolean;
   icon: React.ElementType;
   description: string;
-  trend?: string;
 }) {
   return (
     <Card className="hover:border-primary/30 transition-colors">
@@ -79,16 +44,12 @@ function StatCard({
         <Icon className="h-4 w-4 text-muted-foreground" />
       </CardHeader>
       <CardContent>
-        <div className="text-2xl font-bold">{value.toLocaleString()}</div>
-        <div className="flex items-center justify-between mt-1">
-          <p className="text-xs text-muted-foreground">{description}</p>
-          {trend && (
-            <Badge variant="secondary" className="text-[10px] gap-1">
-              <TrendingUp className="w-3 h-3" />
-              {trend}
-            </Badge>
-          )}
-        </div>
+        {isLoading ? (
+          <Skeleton className="h-8 w-16 mb-1" />
+        ) : (
+          <div className="text-2xl font-bold">{value.toLocaleString()}</div>
+        )}
+        <p className="text-xs text-muted-foreground mt-1">{description}</p>
       </CardContent>
     </Card>
   );
@@ -96,14 +57,18 @@ function StatCard({
 
 export default function DashboardPage() {
   const [quickQuery, setQuickQuery] = useState("");
+  const [, setLocation] = useLocation();
 
-  const handleQuickQuery = (e: React.FormEvent) => {
+  const { data: stats, isLoading: statsLoading } = useMemoryStats();
+  const { data: sources, isLoading: sourcesLoading } = useSources();
+  const { data: conversations, isLoading: convsLoading } = useRecentConversations(4);
+
+  function handleQuickQuery(e: React.FormEvent) {
     e.preventDefault();
     if (!quickQuery.trim()) return;
-    // In production, this would navigate to chat with the query
-    console.log("Quick query:", quickQuery);
+    setLocation("/chat?q=" + encodeURIComponent(quickQuery.trim()));
     setQuickQuery("");
-  };
+  }
 
   return (
     <SidebarLayout>
@@ -149,41 +114,45 @@ export default function DashboardPage() {
         {/* Progressive Capture Prompts */}
         <PromptQueue maxDisplay={3} defaultCollapsed={false} />
 
+        {/* Data Health */}
+        <DataHealthCard />
+
         {/* Memory Stats Grid */}
         <div>
           <h2 className="text-lg font-semibold mb-4">Memory Overview</h2>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             <StatCard
               title="People"
-              value={MEMORY_STATS.people}
+              value={stats?.peopleCount ?? 0}
+              isLoading={statsLoading}
               icon={Users}
               description="Contacts & relationships"
-              trend="+5 this week"
             />
             <StatCard
               title="Events"
-              value={MEMORY_STATS.events}
+              value={stats?.episodeCount ?? 0}
+              isLoading={statsLoading}
               icon={Calendar}
               description="Meetings & activities"
-              trend="+12 this week"
             />
             <StatCard
               title="Knowledge"
-              value={MEMORY_STATS.knowledge}
+              value={stats?.knowledgeCount ?? 0}
+              isLoading={statsLoading}
               icon={Lightbulb}
               description="Facts & insights"
-              trend="+28 this week"
             />
             <StatCard
               title="Sources"
-              value={MEMORY_STATS.sources}
+              value={sources?.length ?? 0}
+              isLoading={sourcesLoading}
               icon={Brain}
               description="Connected integrations"
             />
           </div>
         </div>
 
-        {/* Recent Prompts */}
+        {/* Recent Queries */}
         <div>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold">Recent Queries</h2>
@@ -195,32 +164,52 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="space-y-3">
-            {RECENT_PROMPTS.map((prompt) => (
-              <Card
-                key={prompt.id}
-                className="hover:border-primary/30 transition-colors cursor-pointer group"
-              >
-                <CardContent className="p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
-                      <MessageSquare className="w-4 h-4 text-primary" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <p className="font-medium text-sm truncate">{prompt.query}</p>
-                        <span className="text-[10px] text-muted-foreground whitespace-nowrap flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          {prompt.timestamp}
-                        </span>
+            {convsLoading ? (
+              Array.from({ length: 3 }).map((_, i) => (
+                <Card key={i}>
+                  <CardContent className="p-4">
+                    <div className="flex items-start gap-3">
+                      <Skeleton className="w-8 h-8 rounded-lg shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-4 w-3/4" />
+                        <Skeleton className="h-3 w-1/3" />
                       </div>
-                      <p className="text-xs text-muted-foreground line-clamp-1">
-                        {prompt.responsePreview}
-                      </p>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+                  </CardContent>
+                </Card>
+              ))
+            ) : conversations && conversations.length > 0 ? (
+              conversations.map((conv) => (
+                <Link key={conv.id} href={`/chat?conversation=${conv.id}`}>
+                  <Card className="hover:border-primary/30 transition-colors cursor-pointer group">
+                    <CardContent className="p-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
+                          <MessageSquare className="w-4 h-4 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-medium text-sm truncate">
+                              {conv.title || "Untitled conversation"}
+                            </p>
+                            <span className="text-[10px] text-muted-foreground whitespace-nowrap flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {formatDistanceToNow(new Date(conv.createdAt), {
+                                addSuffix: true,
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </Link>
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground text-center py-4">
+                No conversations yet. Try asking a question above!
+              </p>
+            )}
           </div>
         </div>
 
@@ -258,7 +247,7 @@ export default function DashboardPage() {
               <Card className="hover:border-primary/30 transition-colors cursor-pointer h-full">
                 <CardContent className="p-4 flex items-center gap-3">
                   <div className="w-10 h-10 rounded-lg bg-green-500/10 flex items-center justify-center">
-                    <TrendingUp className="w-5 h-5 text-green-500" />
+                    <Search className="w-5 h-5 text-green-500" />
                   </div>
                   <div>
                     <p className="font-medium text-sm">Add Sources</p>

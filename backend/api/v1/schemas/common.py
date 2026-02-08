@@ -3,10 +3,26 @@
 from typing import Any, Dict, Generic, List, Optional, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Generic type variable for paginated responses
 T = TypeVar("T")
+
+
+def to_camel(string: str) -> str:
+    """Convert snake_case to camelCase."""
+    components = string.split("_")
+    return components[0] + "".join(x.title() for x in components[1:])
+
+
+class CamelCaseModel(BaseModel):
+    """Base model that converts snake_case to camelCase for JSON serialization."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        serialize_by_alias=True,
+    )
 
 
 class ErrorResponse(BaseModel):
@@ -42,19 +58,14 @@ class DeleteResponse(BaseModel):
     )
 
 
-class PaginationMetadata(BaseModel):
+class PaginationMetadata(CamelCaseModel):
     """Metadata for paginated responses."""
 
     total: int = Field(..., description="Total number of items")
     page: int = Field(..., description="Current page number (1-indexed)")
-    page_size: int = Field(..., description="Number of items per page", alias="pageSize")
-    total_pages: int = Field(..., description="Total number of pages", alias="totalPages")
-    has_more: bool = Field(..., description="Whether there are more pages", alias="hasMore")
-
-    class Config:
-        """Pydantic config to use camelCase in JSON."""
-
-        populate_by_name = True
+    page_size: int = Field(..., description="Number of items per page")
+    total_pages: int = Field(..., description="Total number of pages")
+    has_more: bool = Field(..., description="Whether there are more pages")
 
     @classmethod
     def from_pagination(
@@ -72,7 +83,7 @@ class PaginationMetadata(BaseModel):
         )
 
 
-class PaginatedResponse(BaseModel, Generic[T]):
+class PaginatedResponse(CamelCaseModel, Generic[T]):
     """
     Standard paginated response format.
 

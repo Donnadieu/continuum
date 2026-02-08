@@ -452,6 +452,44 @@ export const promptsApi = {
     }),
 };
 
+// Memory API (dashboard stats, people, episodes, health)
+export const memoryApi = {
+  getStats: () =>
+    apiRequest<import("@/types").MemoryStats>("/memory/stats"),
+  getHealth: () =>
+    apiRequest<import("@/types").DataHealth>("/memory/health"),
+  listPeople: (params?: { search?: string; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.search) query.set("search", params.search);
+    query.set("page", (params?.page ?? 1).toString());
+    query.set("page_size", (params?.pageSize ?? 50).toString());
+    return apiRequest<import("@/types").PersonListResponse>(
+      `/memory/people?${query.toString()}`,
+    );
+  },
+  getPerson: (id: string) =>
+    apiRequest<import("@/types").PersonDetail>(`/memory/people/${id}`),
+  verifyPerson: (id: string, data: import("@/types").PersonVerifyRequest) =>
+    apiRequest<import("@/types").PersonVerifyResponse>(
+      `/memory/people/${id}/verify`,
+      {
+        method: "PUT",
+        body: JSON.stringify(data),
+      },
+    ),
+  listEpisodes: (params?: { episodeType?: string; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.episodeType) query.set("episode_type", params.episodeType);
+    query.set("page", (params?.page ?? 1).toString());
+    query.set("page_size", (params?.pageSize ?? 50).toString());
+    return apiRequest<import("@/types").EpisodeListResponse>(
+      `/memory/episodes?${query.toString()}`,
+    );
+  },
+  getKnowledge: () =>
+    apiRequest<import("@/types").MemoryTypeExport>("/export/memories/knowledge"),
+};
+
 // Export all APIs
 export const api = {
   auth: authApi,
@@ -465,4 +503,5 @@ export const api = {
   integrations: integrationsApi,
   sync: syncApi,
   prompts: promptsApi,
+  memory: memoryApi,
 };

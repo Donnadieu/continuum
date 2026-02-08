@@ -4,23 +4,23 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from backend.api.v1.schemas.common import PaginationMetadata
+from backend.api.v1.schemas.common import CamelCaseModel, PaginationMetadata
 
 
-class MemoryStats(BaseModel):
+class MemoryStats(CamelCaseModel):
     """Dashboard statistics for memory overview."""
 
-    people_count: int = Field(default=0, description="Total number of people in memory")
-    episode_count: int = Field(default=0, description="Total number of episodes")
-    relationship_count: int = Field(default=0, description="Total number of relationships")
-    knowledge_count: int = Field(default=0, description="Total semantic knowledge items")
-    preference_count: int = Field(default=0, description="Total user preferences tracked")
+    people_count: int = Field(default=0, ge=0, description="Total number of people in memory")
+    episode_count: int = Field(default=0, ge=0, description="Total number of episodes")
+    relationship_count: int = Field(default=0, ge=0, description="Total number of relationships")
+    knowledge_count: int = Field(default=0, ge=0, description="Total semantic knowledge items")
+    preference_count: int = Field(default=0, ge=0, description="Total user preferences tracked")
     last_sync: Optional[datetime] = Field(default=None, description="Last sync timestamp")
 
 
-class PersonSummary(BaseModel):
+class PersonSummary(CamelCaseModel):
     """Summary of a person for list views."""
 
     id: str = Field(description="Person record URN or ID")
@@ -48,42 +48,49 @@ class PersonDetail(PersonSummary):
     aliases: List[str] = Field(default_factory=list, description="Alternative names or emails")
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
     is_verified: bool = Field(default=False, description="Whether this person info has been verified")
-    episode_count: int = Field(default=0, description="Number of episodes involving this person")
+    episode_count: int = Field(default=0, ge=0, description="Number of episodes involving this person")
     recent_episodes: List["EpisodeSummary"] = Field(
         default_factory=list, description="Recent episodes with this person"
     )
     created_at: Optional[datetime] = Field(default=None, description="Record creation timestamp")
     updated_at: Optional[datetime] = Field(default=None, description="Last update timestamp")
-    version: int = Field(default=1, description="Record version")
+    version: int = Field(default=1, ge=1, description="Record version")
 
 
-class EpisodeSummary(BaseModel):
+class EpisodeSummary(CamelCaseModel):
     """Summary of an episode for list views."""
 
     id: str = Field(description="Episode record URN or ID")
     summary: str = Field(description="Brief description of the episode")
     occurred_at: Optional[datetime] = Field(default=None, description="When the episode occurred")
     episode_type: str = Field(default="other", description="Type of episode (meeting, conversation, etc.)")
-    participant_count: int = Field(default=0, description="Number of participants")
+    participant_count: int = Field(default=0, ge=0, description="Number of participants")
     significance: str = Field(default="minor", description="Significance level (major, moderate, minor)")
 
 
-class PersonListResponse(BaseModel):
+class PersonListResponse(CamelCaseModel):
     """Paginated list of people."""
 
     items: List[PersonSummary]
     pagination: PaginationMetadata = Field(description="Pagination metadata")
 
 
-class EpisodeListResponse(BaseModel):
+class EpisodeListResponse(CamelCaseModel):
     """Paginated list of episodes."""
 
     items: List[EpisodeSummary]
     pagination: PaginationMetadata = Field(description="Pagination metadata")
 
 
-class PersonVerifyRequest(BaseModel):
-    """Request to verify/correct person information."""
+VALID_RELATIONSHIP_TYPES = {"family", "friend", "colleague", "professional", "acquaintance", "other"}
+
+
+class PersonVerifyRequest(CamelCaseModel):
+    """Request to verify/correct person information.
+
+    All fields are optional (PATCH semantics). Only non-null fields trigger updates.
+    Submitting this request always marks the person as verified.
+    """
 
     name: Optional[str] = Field(default=None, description="Corrected name")
     email: Optional[str] = Field(default=None, description="Corrected email")
@@ -92,15 +99,35 @@ class PersonVerifyRequest(BaseModel):
     phone: Optional[str] = Field(default=None, description="Corrected phone")
     location: Optional[str] = Field(default=None, description="Corrected location")
     notes: Optional[str] = Field(default=None, description="Additional notes")
-    relationship_type: Optional[str] = Field(default=None, description="Relationship type")
+    relationship_type: Optional[str] = Field(
+        default=None,
+        description="Relationship type: family, friend, colleague, professional, acquaintance, other",
+    )
+
+    @field_validator("relationship_type")
+    @classmethod
+    def validate_relationship_type(cls, v: str | None) -> str | None:
+        if v is not None and v.lower() not in VALID_RELATIONSHIP_TYPES:
+            raise ValueError(f"Must be one of: {sorted(VALID_RELATIONSHIP_TYPES)}")
+        return v.lower() if v else v
 
 
-class PersonVerifyResponse(BaseModel):
+class PersonVerifyResponse(CamelCaseModel):
     """Response from verifying person information."""
 
     success: bool = Field(description="Whether the verification was successful")
     person: PersonDetail = Field(description="Updated person details")
     message: str = Field(default="Person verified successfully", description="Status message")
+
+
+class DataHealth(CamelCaseModel):
+    """Data health metrics for the dashboard."""
+
+    overall_score: float = Field(default=0.0, ge=0.0, le=1.0, description="Overall data health score 0-1")
+    low_confidence_count: int = Field(default=0, ge=0, description="Entities below confidence threshold")
+    untyped_relationships_count: int = Field(default=0, ge=0, description="Relationships without type")
+    potential_duplicates_count: int = Field(default=0, ge=0, description="Potential duplicate entity pairs")
+    total_entities: int = Field(default=0, ge=0, description="Total entity count")
 
 
 # Update forward reference for PersonDetail.recent_episodes
