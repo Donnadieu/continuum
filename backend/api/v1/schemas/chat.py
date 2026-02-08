@@ -165,6 +165,9 @@ class MessageResponse(BaseModel):
     content: str
     evidence_ids: List[UUID] = Field(default_factory=list)
     entity_ids: List[UUID] = Field(default_factory=list)
+    evidence: List[EvidenceItem] = Field(
+        default_factory=list, description="Evidence items supporting the response"
+    )
     feedback: Optional[str] = Field(None, description="User's feedback rating: 'up', 'down', or null")
     created_at: datetime
 

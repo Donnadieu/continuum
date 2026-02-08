@@ -67,6 +67,7 @@ export default function ChatPage() {
             role: msg.role as "user" | "assistant",
             content: msg.content,
             feedback: msg.feedback,
+            evidence: msg.evidence,
           }));
           setMessages(restoredMessages);
           setConversationId(savedConversationId);
@@ -100,6 +101,7 @@ export default function ChatPage() {
           role: msg.role as "user" | "assistant",
           content: msg.content,
           feedback: msg.feedback,
+          evidence: msg.evidence,
         }));
         setMessages(loadedMessages.length > 0 ? loadedMessages : [INITIAL_GREETING]);
         setConversationId(id);
@@ -267,7 +269,8 @@ export default function ChatPage() {
     setSelectedEvidence(null);
     setError(null);
     setIsStreaming(false);
-  }, []);
+    refetchConversations();
+  }, [refetchConversations]);
 
   // Handle responding to suggested prompts
   const handlePromptRespond = useCallback(

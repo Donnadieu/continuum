@@ -188,13 +188,16 @@ async def stream_message(
             about=user_info.get("about") or "",
         )
 
-        async def store_assistant_response(content: str) -> UUID:
+        async def store_assistant_response(
+            content: str, evidence_items_json: list | None = None
+        ) -> UUID:
             """Store assistant message in a new session. Returns the message ID."""
             async with get_session_factory()() as session:
                 msg_repo = MessageRepository(session)
                 msg = await msg_repo.create_assistant_message(
                     conversation_id=conversation_id,
                     content=content,
+                    evidence_data=evidence_items_json,
                 )
                 await session.commit()
                 return msg.id
@@ -373,8 +376,15 @@ RULES:
                 answered_entity_names=answered_names,
             )
 
-            # Store the assistant response
-            assistant_msg_id = await store_assistant_response(full_response)
+            # Store the assistant response with serialized evidence
+            evidence_json = (
+                [e.model_dump(mode="json") for e in evidence_items]
+                if evidence_items
+                else None
+            )
+            assistant_msg_id = await store_assistant_response(
+                full_response, evidence_items_json=evidence_json
+            )
 
             # Final chunk with metadata and evidence
             final_chunk = StreamChunk(
@@ -483,19 +493,30 @@ async def get_conversation(
             detail="Conversation not found",
         )
 
-    # Build message responses with feedback
-    messages = [
-        MessageResponse(
-            id=msg.id,
-            role=msg.role,
-            content=msg.content,
-            evidence_ids=msg.evidence_ids or [],
-            entity_ids=msg.entity_ids or [],
-            feedback=msg.feedback.rating if msg.feedback else None,
-            created_at=msg.created_at,
+    # Build message responses with feedback and evidence
+    messages = []
+    for msg in conversation.messages:
+        # Reconstruct EvidenceItem objects from stored JSONB data
+        evidence = []
+        if msg.evidence_data:
+            for e in msg.evidence_data:
+                try:
+                    evidence.append(EvidenceItem(**e))
+                except Exception:
+                    pass  # Skip malformed evidence entries
+
+        messages.append(
+            MessageResponse(
+                id=msg.id,
+                role=msg.role,
+                content=msg.content,
+                evidence_ids=msg.evidence_ids or [],
+                entity_ids=msg.entity_ids or [],
+                evidence=evidence,
+                feedback=msg.feedback.rating if msg.feedback else None,
+                created_at=msg.created_at,
+            )
         )
-        for msg in conversation.messages
-    ]
 
     return ConversationResponse(
         id=conversation.id,
