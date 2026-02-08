@@ -1,10 +1,9 @@
 """MessageRepository for database operations on chat messages."""
 
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.models.conversation import Conversation, Message
@@ -20,7 +19,7 @@ class MessageRepository(BaseRepository[Message]):
     async def get_by_conversation(
         self,
         conversation_id: UUID,
-    ) -> List[Message]:
+    ) -> list[Message]:
         """Get all messages for a conversation.
 
         Args:
@@ -41,8 +40,8 @@ class MessageRepository(BaseRepository[Message]):
         conversation_id: UUID,
         role: str,
         content: str,
-        evidence_ids: Optional[List[UUID]] = None,
-        entity_ids: Optional[List[UUID]] = None,
+        evidence_ids: list[UUID] | None = None,
+        entity_ids: list[UUID] | None = None,
     ) -> Message:
         """Create a new message in a conversation.
 
@@ -92,8 +91,8 @@ class MessageRepository(BaseRepository[Message]):
         self,
         conversation_id: UUID,
         content: str,
-        evidence_ids: Optional[List[UUID]] = None,
-        entity_ids: Optional[List[UUID]] = None,
+        evidence_ids: list[UUID] | None = None,
+        entity_ids: list[UUID] | None = None,
     ) -> Message:
         """Create an assistant message.
 
@@ -114,6 +113,78 @@ class MessageRepository(BaseRepository[Message]):
             entity_ids=entity_ids,
         )
 
+    async def get_by_id_for_user(
+        self,
+        message_id: UUID,
+        user_id: UUID,
+    ) -> Message | None:
+        """Get a message by ID, verifying user ownership via conversation."""
+        result = await self.session.execute(
+            select(Message)
+            .join(Conversation, Message.conversation_id == Conversation.id)
+            .where(
+                Message.id == message_id,
+                Conversation.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def update_content(
+        self,
+        message_id: UUID,
+        new_content: str,
+    ) -> Message | None:
+        """Update a message's content."""
+        result = await self.session.execute(
+            select(Message).where(Message.id == message_id)
+        )
+        message = result.scalar_one_or_none()
+        if message:
+            message.content = new_content
+            message.updated_at = datetime.now(UTC)
+            await self.session.flush()
+        return message
+
+    async def delete_message(self, message_id: UUID) -> bool:
+        """Delete a single message. Returns True if deleted."""
+        result = await self.session.execute(
+            delete(Message).where(Message.id == message_id)
+        )
+        await self.session.flush()
+        return result.rowcount > 0
+
+    async def delete_next_assistant_message(
+        self,
+        conversation_id: UUID,
+        after_created_at: datetime,
+    ) -> bool:
+        """Delete the next assistant message after a given timestamp.
+
+        Only deletes a single assistant response, not all subsequent messages.
+        Uses >= to handle same-transaction timestamps.
+
+        Returns True if a message was deleted.
+        """
+        # Find the next assistant message
+        result = await self.session.execute(
+            select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.created_at >= after_created_at,
+                Message.role == "assistant",
+            )
+            .order_by(Message.created_at)
+            .limit(1)
+        )
+        next_assistant = result.scalar_one_or_none()
+        if next_assistant:
+            await self.session.execute(
+                delete(Message).where(Message.id == next_assistant.id)
+            )
+            await self.session.flush()
+            return True
+        return False
+
     async def update_conversation_timestamp(
         self,
         conversation_id: UUID,
@@ -128,5 +199,5 @@ class MessageRepository(BaseRepository[Message]):
         )
         conversation = result.scalar_one_or_none()
         if conversation:
-            conversation.updated_at = datetime.now(timezone.utc)
+            conversation.updated_at = datetime.now(UTC)
             await self.session.flush()

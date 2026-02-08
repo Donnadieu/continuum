@@ -6,6 +6,32 @@ import "@testing-library/jest-dom";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+
+// Mock speech recognition hook (used by ChatInput for voice input)
+vi.mock("@/hooks/useSpeechRecognition", () => ({
+  useSpeechRecognition: () => ({
+    isListening: false,
+    isSupported: false,
+    transcript: "",
+    startListening: vi.fn(),
+    stopListening: vi.fn(),
+    resetTranscript: vi.fn(),
+    error: null,
+  }),
+}));
+
+// Mock API module (used by ChatInput for attachment upload)
+vi.mock("@/lib/api", () => ({
+  chatApi: { uploadAttachment: vi.fn() },
+}));
+
+// Mock tooltip components (require TooltipProvider ancestor in real app)
+vi.mock("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => <span {...props}>{children}</span>,
+  TooltipContent: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+}));
+
 import { ChatInput } from "./ChatInput";
 
 describe("ChatInput", () => {
@@ -86,7 +112,7 @@ describe("ChatInput", () => {
       const form = textarea.closest("form");
       fireEvent.submit(form!);
 
-      expect(onSend).toHaveBeenCalledWith("Hello world");
+      expect(onSend).toHaveBeenCalledWith("Hello world", undefined);
     });
 
     it("should call onSend when Enter is pressed (without Shift)", async () => {
@@ -98,7 +124,7 @@ describe("ChatInput", () => {
       await user.type(textarea, "Test message");
       await user.keyboard("{Enter}");
 
-      expect(onSend).toHaveBeenCalledWith("Test message");
+      expect(onSend).toHaveBeenCalledWith("Test message", undefined);
     });
 
     it("should NOT call onSend when Shift+Enter is pressed", async () => {

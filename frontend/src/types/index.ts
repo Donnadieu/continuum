@@ -112,6 +112,7 @@ export interface ChatRequest {
   message: string;
   conversationId?: string | null;
   includeEvidence?: boolean;
+  attachmentIds?: string[];
 }
 
 export interface ChatResponse {
@@ -159,6 +160,8 @@ export interface Conversation {
   id: string;
   userId: string;
   title?: string | null;
+  messageCount?: number;
+  lastMessageSnippet?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -170,7 +173,16 @@ export interface Message {
   content: string;
   evidenceIds?: string[] | null;
   entityIds?: string[] | null;
+  feedback?: 'up' | 'down' | null;
   createdAt: string;
+}
+
+// Chat attachment types
+export interface AttachmentResponse {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
 }
 
 // Ingest types

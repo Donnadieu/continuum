@@ -1,7 +1,6 @@
 """Application configuration using Pydantic Settings."""
 
 from functools import lru_cache
-from typing import List, Optional
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -113,16 +112,26 @@ class Settings(BaseSettings):
     # For Replit development, add wildcard patterns via environment variable:
     #   CORS_ORIGINS='["http://localhost:5000", "http://localhost:8000", "https://*.replit.dev", "https://*.repl.co"]'
     # For production, set CORS_ORIGINS_PRODUCTION to your specific frontend domain(s).
-    cors_origins: List[str] = [
+    cors_origins: list[str] = [
         "http://localhost:5000",
         "http://localhost:8000",
     ]
     # Production CORS origins (REQUIRED for production deployment)
     # Takes precedence when app_env == "production"
     # Example: CORS_ORIGINS_PRODUCTION='["https://your-domain.com"]'
-    cors_origins_production: List[str] = Field(
+    cors_origins_production: list[str] = Field(
         default=[],
         description="Explicit CORS origins for production. REQUIRED for production deployment. Set via CORS_ORIGINS_PRODUCTION env var."
+    )
+
+    # Chat
+    chat_history_limit: int = Field(
+        default=20,
+        description="Max recent messages included as context in chat"
+    )
+    max_attachment_size_mb: int = Field(
+        default=10,
+        description="Maximum file attachment size in MB"
     )
 
     # Storage
@@ -136,7 +145,7 @@ class Settings(BaseSettings):
     )
 
     # Neo4j Graph Database
-    neo4j_uri: Optional[str] = Field(
+    neo4j_uri: str | None = Field(
         default=None,
         description="Neo4j connection URI (bolt:// or neo4j://)"
     )
@@ -144,14 +153,14 @@ class Settings(BaseSettings):
         default="neo4j",
         description="Neo4j database username"
     )
-    neo4j_password: Optional[str] = Field(
+    neo4j_password: str | None = Field(
         default=None,
         description="Neo4j database password"
     )
 
     @field_validator("cors_origins", mode="before")
     @classmethod
-    def parse_cors_origins(cls, v: str | List[str]) -> List[str]:
+    def parse_cors_origins(cls, v: str | list[str]) -> list[str]:
         """Parse CORS origins from string or list."""
         if isinstance(v, str):
             import json
@@ -168,7 +177,7 @@ class Settings(BaseSettings):
         return self.app_env == "production"
 
     @property
-    def effective_cors_origins(self) -> List[str]:
+    def effective_cors_origins(self) -> list[str]:
         """
         Get the effective CORS origins based on environment.
 

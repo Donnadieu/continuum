@@ -53,6 +53,9 @@ class ChatRequest(BaseModel):
         None, description="Continue existing conversation, or None for new"
     )
     include_evidence: bool = Field(True, description="Include evidence in response")
+    attachment_ids: Optional[List[UUID]] = Field(
+        None, description="IDs of uploaded attachments to include"
+    )
 
 
 class ChatResponse(BaseModel):
@@ -96,7 +99,61 @@ class StreamChunk(BaseModel):
         None,
         description="Evidence supporting the response (only in final chunk)"
     )
+    user_message_id: Optional[UUID] = Field(
+        None, description="Backend ID of the user message (only in final chunk)"
+    )
+    assistant_message_id: Optional[UUID] = Field(
+        None, description="Backend ID of the assistant message (only in final chunk)"
+    )
 
+
+# ============================================
+# Feedback schemas
+# ============================================
+
+class FeedbackRequest(BaseModel):
+    """Request to submit feedback on a message."""
+
+    rating: str = Field(..., description="Feedback rating: 'up' or 'down'", pattern="^(up|down)$")
+    comment: Optional[str] = Field(None, max_length=2000, description="Optional comment (for thumbs down)")
+
+
+class FeedbackResponse(BaseModel):
+    """Response after submitting feedback."""
+
+    id: UUID
+    message_id: UUID
+    rating: str
+    comment: Optional[str] = None
+    created_at: datetime
+
+
+# ============================================
+# Message management schemas
+# ============================================
+
+class MessageUpdateRequest(BaseModel):
+    """Request to edit a message's content."""
+
+    content: str = Field(..., min_length=1, max_length=10000, description="New message content")
+
+
+# ============================================
+# Attachment schemas
+# ============================================
+
+class AttachmentResponse(BaseModel):
+    """Response after uploading an attachment."""
+
+    id: UUID
+    filename: str
+    mime_type: str
+    size_bytes: int
+
+
+# ============================================
+# Message and conversation responses
+# ============================================
 
 class MessageResponse(BaseModel):
     """A single message in a conversation."""
@@ -108,6 +165,7 @@ class MessageResponse(BaseModel):
     content: str
     evidence_ids: List[UUID] = Field(default_factory=list)
     entity_ids: List[UUID] = Field(default_factory=list)
+    feedback: Optional[str] = Field(None, description="User's feedback rating: 'up', 'down', or null")
     created_at: datetime
 
 
@@ -119,6 +177,8 @@ class ConversationResponse(BaseModel):
     id: UUID
     title: Optional[str] = None
     messages: List[MessageResponse] = Field(default_factory=list)
+    message_count: int = Field(0, description="Total number of messages")
+    last_message_snippet: Optional[str] = Field(None, description="Preview of last message")
     created_at: datetime
     updated_at: datetime
 

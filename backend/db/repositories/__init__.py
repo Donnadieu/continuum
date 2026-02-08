@@ -19,6 +19,8 @@ from backend.db.repositories.data_source_repository import DataSourceRepository
 from backend.db.repositories.prompts import PromptRepository
 from backend.db.repositories.conversation import ConversationRepository
 from backend.db.repositories.message import MessageRepository
+from backend.db.repositories.message_feedback import MessageFeedbackRepository
+from backend.db.repositories.attachment import AttachmentRepository
 
 __all__ = [
     "BaseRepository",
@@ -27,4 +29,6 @@ __all__ = [
     "PromptRepository",
     "ConversationRepository",
     "MessageRepository",
+    "MessageFeedbackRepository",
+    "AttachmentRepository",
 ]

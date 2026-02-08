@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.db.models.conversation import Conversation
+from backend.db.models.conversation import Conversation, Message
 from backend.db.repositories.base import BaseRepository
 
 
@@ -55,7 +55,9 @@ class ConversationRepository(BaseRepository[Conversation]):
         """
         result = await self.session.execute(
             select(Conversation)
-            .options(selectinload(Conversation.messages))
+            .options(
+                selectinload(Conversation.messages).selectinload(Message.feedback)
+            )
             .where(
                 Conversation.id == conversation_id,
                 Conversation.user_id == user_id,
@@ -88,6 +90,78 @@ class ConversationRepository(BaseRepository[Conversation]):
             .limit(page_size)
         )
         return list(result.scalars().all())
+
+    async def list_by_user_with_preview(
+        self,
+        user_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> list[dict]:
+        """List conversations with message count and last message snippet.
+
+        Returns lightweight dicts instead of full ORM objects to avoid
+        loading all messages into memory.
+        """
+        from sqlalchemy import case, literal_column
+
+        # Subquery for message count per conversation
+        msg_count_sq = (
+            select(
+                Message.conversation_id,
+                func.count(Message.id).label("message_count"),
+            )
+            .group_by(Message.conversation_id)
+            .subquery()
+        )
+
+        # Subquery for last message per conversation
+        last_msg_sq = (
+            select(
+                Message.conversation_id,
+                Message.content.label("last_content"),
+                func.row_number().over(
+                    partition_by=Message.conversation_id,
+                    order_by=Message.created_at.desc(),
+                ).label("rn"),
+            )
+            .subquery()
+        )
+
+        offset = (page - 1) * page_size
+        result = await self.session.execute(
+            select(
+                Conversation.id,
+                Conversation.title,
+                Conversation.created_at,
+                Conversation.updated_at,
+                func.coalesce(msg_count_sq.c.message_count, 0).label("message_count"),
+                last_msg_sq.c.last_content.label("last_message_snippet"),
+            )
+            .outerjoin(msg_count_sq, Conversation.id == msg_count_sq.c.conversation_id)
+            .outerjoin(
+                last_msg_sq,
+                (Conversation.id == last_msg_sq.c.conversation_id) & (last_msg_sq.c.rn == 1),
+            )
+            .where(Conversation.user_id == user_id)
+            .order_by(Conversation.updated_at.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+
+        rows = result.all()
+        return [
+            {
+                "id": row.id,
+                "title": row.title,
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
+                "message_count": row.message_count,
+                "last_message_snippet": (
+                    row.last_message_snippet[:100] if row.last_message_snippet else None
+                ),
+            }
+            for row in rows
+        ]
 
     async def count_by_user(self, user_id: UUID) -> int:
         """Count total conversations for a user.
