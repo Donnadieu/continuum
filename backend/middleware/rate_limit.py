@@ -80,6 +80,9 @@ class RateLimitConfig:
     SYNC_ENDPOINTS = "10/minute"  # Expensive sync operations
     CHAT_ENDPOINTS = "30/minute"  # LLM API calls
 
+    # File upload — storage I/O + DB write
+    UPLOAD_ENDPOINTS = "10/minute"
+
     # Very restrictive for auth-related endpoints
     AUTH_ENDPOINTS = "10/minute"
 

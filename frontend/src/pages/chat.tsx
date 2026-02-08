@@ -1,10 +1,13 @@
 import { ChatInput, ChatMessage, EvidenceCard } from "@/components/chat";
+import { ConversationSidebar } from "@/components/chat/ConversationSidebar";
+import { MobileConversationSheet } from "@/components/chat/MobileConversationSheet";
 import { SidebarLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { chatApi, promptsApi, streamChatResponse } from "@/lib/api";
-import type { EvidenceItem, SuggestedPrompt } from "@/types";
+import { useConversations, useDeleteConversation } from "@/hooks/use-continuum";
+import type { Conversation, EvidenceItem, SuggestedPrompt } from "@/types";
 import { AnimatePresence } from "framer-motion";
-import { RotateCcw } from "lucide-react";
+import { PanelLeftClose, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // localStorage key for conversation persistence
@@ -12,8 +15,10 @@ const CONVERSATION_ID_KEY = "continuum_conversation_id";
 
 interface ChatMessageData {
   id: string; // Stable key for React rendering
+  backendId?: string; // ID from the database (for feedback/edit/delete)
   role: "user" | "assistant";
   content: string;
+  feedback?: "up" | "down" | null;
   evidence?: EvidenceItem[];
   suggestedPrompts?: SuggestedPrompt[];
 }
@@ -32,14 +37,17 @@ const INITIAL_GREETING: ChatMessageData = {
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessageData[]>([INITIAL_GREETING]);
-  const [selectedEvidence, setSelectedEvidence] = useState<EvidenceItem | null>(
-    null,
-  );
+  const [selectedEvidence, setSelectedEvidence] = useState<EvidenceItem | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(true);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Conversation sidebar data
+  const { data: conversations = [], isLoading: conversationsLoading, refetch: refetchConversations } = useConversations();
+  const deleteConversationMutation = useDeleteConversation();
 
   // Restore conversation from localStorage on mount
   useEffect(() => {
@@ -53,17 +61,17 @@ export default function ChatPage() {
       try {
         const conversation = await chatApi.getConversation(savedConversationId);
         if (conversation && conversation.messages && conversation.messages.length > 0) {
-          // Convert backend messages to frontend format
           const restoredMessages: ChatMessageData[] = conversation.messages.map((msg) => ({
             id: msg.id,
+            backendId: msg.id,
             role: msg.role as "user" | "assistant",
             content: msg.content,
+            feedback: msg.feedback,
           }));
           setMessages(restoredMessages);
           setConversationId(savedConversationId);
         }
       } catch (err) {
-        // Conversation not found or expired - clear and start fresh
         console.warn("Could not restore conversation:", err);
         localStorage.removeItem(CONVERSATION_ID_KEY);
       } finally {
@@ -74,73 +82,118 @@ export default function ChatPage() {
     restoreConversation();
   }, []);
 
+  // Select an existing conversation from the sidebar
+  const handleSelectConversation = useCallback(async (id: string) => {
+    // Abort any ongoing stream
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsStreaming(false);
+    setError(null);
+    setSelectedEvidence(null);
+
+    try {
+      const conversation = await chatApi.getConversation(id);
+      if (conversation && conversation.messages) {
+        const loadedMessages: ChatMessageData[] = conversation.messages.map((msg) => ({
+          id: msg.id,
+          backendId: msg.id,
+          role: msg.role as "user" | "assistant",
+          content: msg.content,
+          feedback: msg.feedback,
+        }));
+        setMessages(loadedMessages.length > 0 ? loadedMessages : [INITIAL_GREETING]);
+        setConversationId(id);
+        localStorage.setItem(CONVERSATION_ID_KEY, id);
+      }
+    } catch (err) {
+      console.error("Failed to load conversation:", err);
+    }
+  }, []);
+
+  // Delete a conversation from the sidebar
+  const handleDeleteConversation = useCallback(async (id: string) => {
+    try {
+      await deleteConversationMutation.mutateAsync(id);
+      // If we deleted the active conversation, reset to new chat
+      if (id === conversationId) {
+        localStorage.removeItem(CONVERSATION_ID_KEY);
+        setConversationId(null);
+        setMessages([INITIAL_GREETING]);
+        setSelectedEvidence(null);
+        setError(null);
+      }
+    } catch (err) {
+      console.error("Failed to delete conversation:", err);
+    }
+  }, [conversationId, deleteConversationMutation]);
+
   const handleSendMessage = useCallback(
-    async (message: string) => {
-      // Clear any previous error
+    async (message: string, attachmentIds?: string[]) => {
       setError(null);
 
-      // Generate stable IDs for this message pair
       const userMsgId = generateMessageId();
       const assistantMsgId = generateMessageId();
 
-      // Add user message immediately
       setMessages((prev) => [
         ...prev,
         { id: userMsgId, role: "user", content: message },
       ]);
 
-      // Start streaming state
       setIsStreaming(true);
-
-      // Abort any existing request before starting a new one (prevents race conditions)
       abortControllerRef.current?.abort();
       abortControllerRef.current = new AbortController();
 
       try {
         let fullResponse = "";
 
-        // Add placeholder for assistant message
         setMessages((prev) => [
           ...prev,
           { id: assistantMsgId, role: "assistant", content: "" },
         ]);
 
-        // Stream the response
         for await (const chunk of streamChatResponse(
-          { message, conversationId: conversationId || undefined },
+          {
+            message,
+            conversationId: conversationId || undefined,
+            attachmentIds,
+          },
           abortControllerRef.current.signal,
         )) {
           if (chunk.token) {
             fullResponse += chunk.token;
-            // Update the assistant message by ID (not assuming it's the last one)
-            setMessages((prev) => {
-              return prev.map((msg) =>
+            setMessages((prev) =>
+              prev.map((msg) =>
                 msg.id === assistantMsgId
                   ? { ...msg, content: fullResponse }
                   : msg,
-              );
-            });
+              ),
+            );
           }
 
-          // Handle final chunk
           if (chunk.done) {
-            // Update conversation ID for continuity (even on error, so user can retry)
             if (chunk.conversation_id) {
               setConversationId(chunk.conversation_id);
-              // Persist to localStorage for conversation restoration
               localStorage.setItem(CONVERSATION_ID_KEY, chunk.conversation_id);
             }
 
-            // Check if this is an error response
-            if (chunk.error) {
-              // The token contains the error message, message is already updated
-              // Don't process suggested prompts for error responses
-              break;
+            if (chunk.error) break;
+
+            // Store backend message IDs for feedback/edit/delete
+            if (chunk.user_message_id || chunk.assistant_message_id) {
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id === userMsgId && chunk.user_message_id) {
+                    return { ...msg, backendId: chunk.user_message_id };
+                  }
+                  if (msg.id === assistantMsgId && chunk.assistant_message_id) {
+                    return { ...msg, backendId: chunk.assistant_message_id };
+                  }
+                  return msg;
+                }),
+              );
             }
 
-            // Process evidence from final chunk
             if (chunk.evidence && chunk.evidence.length > 0) {
-              // Convert snake_case from API to camelCase for frontend
               const evidenceItems: EvidenceItem[] = chunk.evidence.map((e) => ({
                 id: e.id,
                 claim: e.claim,
@@ -151,19 +204,16 @@ export default function ChatPage() {
                 extractionMethod: e.extraction_method,
               }));
 
-              // Update the assistant message with evidence by ID
-              setMessages((prev) => {
-                return prev.map((msg) =>
+              setMessages((prev) =>
+                prev.map((msg) =>
                   msg.id === assistantMsgId
                     ? { ...msg, evidence: evidenceItems }
                     : msg,
-                );
-              });
+                ),
+              );
             }
 
-            // Process suggested_prompts for progressive capture
             if (chunk.suggested_prompts && chunk.suggested_prompts.length > 0) {
-              // Convert snake_case from API to camelCase for frontend
               const prompts: SuggestedPrompt[] = chunk.suggested_prompts.map(
                 (p) => ({
                   promptType: p.prompt_type,
@@ -177,51 +227,41 @@ export default function ChatPage() {
                 }),
               );
 
-              // Update the assistant message with suggested prompts by ID
-              setMessages((prev) => {
-                return prev.map((msg) =>
+              setMessages((prev) =>
+                prev.map((msg) =>
                   msg.id === assistantMsgId
                     ? { ...msg, suggestedPrompts: prompts }
                     : msg,
-                );
-              });
+                ),
+              );
             }
+
+            // Refresh sidebar after new message
+            refetchConversations();
           }
         }
-
-        // Final message is already updated with full content
       } catch (err) {
-        // Handle abort (user cancelled)
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
+        if (err instanceof Error && err.name === "AbortError") return;
 
         setError(err instanceof Error ? err.message : "Failed to send message");
-
-        // Remove the empty assistant message on error (use ID to avoid race conditions)
         setMessages((prev) =>
           prev.filter((msg) => msg.id !== assistantMsgId || msg.content),
         );
-
         console.error("Chat error:", err);
       } finally {
         setIsStreaming(false);
         abortControllerRef.current = null;
       }
     },
-    [conversationId],
+    [conversationId, refetchConversations],
   );
 
   // Clear conversation and start fresh
   const handleClearChat = useCallback(() => {
-    // Abort any ongoing request
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
 
-    // Clear localStorage
     localStorage.removeItem(CONVERSATION_ID_KEY);
-
-    // Reset state
     setConversationId(null);
     setMessages([INITIAL_GREETING]);
     setSelectedEvidence(null);
@@ -230,29 +270,24 @@ export default function ChatPage() {
   }, []);
 
   // Handle responding to suggested prompts
-  // Inline prompts are not persisted, so we create the prompt first, then respond to apply the answer to Neo4j
   const handlePromptRespond = useCallback(
     async (prompt: SuggestedPrompt, answer: string) => {
       let createdPromptId: string | null = null;
 
       try {
-        // Step 1: Create the prompt in the database
         const createdPrompt = await promptsApi.create({
           promptType: prompt.promptType,
           question: prompt.question,
           entityId: prompt.entityId,
-          entityType: "person", // Inline prompts are always for person entities
+          entityType: "person",
           entityName: prompt.entityName,
           options: prompt.options,
           allowCustom: true,
           priority: 0,
         });
         createdPromptId = createdPrompt.id;
-
-        // Step 2: Respond to the prompt (this applies the answer to Neo4j)
         await promptsApi.respond(createdPrompt.id, { answer });
       } catch (err) {
-        // If respond failed but create succeeded, clean up the orphaned prompt
         if (createdPromptId) {
           try {
             await promptsApi.dismiss(createdPromptId);
@@ -261,7 +296,84 @@ export default function ChatPage() {
           }
         }
         console.warn("Could not persist prompt response:", err);
-        throw err; // Re-throw so ChatMessage can handle the error state
+        throw err;
+      }
+    },
+    [],
+  );
+
+  // Handle feedback on assistant messages
+  const handleFeedback = useCallback(
+    async (messageId: string, backendId: string, rating: "up" | "down") => {
+      try {
+        // Read current feedback from state via functional updater to avoid stale closure
+        let currentFeedback: "up" | "down" | null | undefined;
+        setMessages((prev) => {
+          currentFeedback = prev.find((m) => m.id === messageId)?.feedback;
+          return prev; // no-op, just reading
+        });
+
+        if (currentFeedback === rating) {
+          // Toggle off - remove feedback
+          await chatApi.removeFeedback(backendId);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId ? { ...m, feedback: null } : m,
+            ),
+          );
+        } else {
+          // Set new feedback
+          await chatApi.submitFeedback(backendId, { rating });
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId ? { ...m, feedback: rating } : m,
+            ),
+          );
+        }
+      } catch (err) {
+        console.error("Failed to submit feedback:", err);
+      }
+    },
+    [],
+  );
+
+  // Handle editing a user message
+  const handleEditMessage = useCallback(
+    async (messageId: string, backendId: string, newContent: string) => {
+      try {
+        await chatApi.editMessage(backendId, newContent);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId ? { ...m, content: newContent } : m,
+          ),
+        );
+      } catch (err) {
+        console.error("Failed to edit message:", err);
+      }
+    },
+    [],
+  );
+
+  // Handle deleting a user message (and its paired assistant response)
+  const handleDeleteMessage = useCallback(
+    async (messageId: string, backendId: string) => {
+      try {
+        await chatApi.deleteMessage(backendId);
+        // Use functional updater to find index from current state (avoids stale closure)
+        setMessages((prev) => {
+          const idx = prev.findIndex((m) => m.id === messageId);
+          if (idx < 0) return prev;
+          const next = [...prev];
+          // Remove the user message
+          next.splice(idx, 1);
+          // If the next message was an assistant response, remove it too
+          if (next[idx] && next[idx].role === "assistant") {
+            next.splice(idx, 1);
+          }
+          return next.length > 0 ? next : [INITIAL_GREETING];
+        });
+      } catch (err) {
+        console.error("Failed to delete message:", err);
       }
     },
     [],
@@ -282,28 +394,62 @@ export default function ChatPage() {
     );
   }
 
-  // Check if there's an actual conversation (more than just the greeting)
   const hasConversation = messages.length > 1 || conversationId !== null;
 
   return (
     <SidebarLayout>
       <div className="relative flex-1 h-full flex overflow-hidden">
+        {/* Desktop Conversation Sidebar */}
+        <div className="hidden md:block w-72 border-r border-border shrink-0">
+          <ConversationSidebar
+            conversations={conversations}
+            isLoading={conversationsLoading}
+            activeConversationId={conversationId}
+            onSelectConversation={handleSelectConversation}
+            onNewChat={handleClearChat}
+            onDeleteConversation={handleDeleteConversation}
+          />
+        </div>
+
+        {/* Mobile Conversation Sheet */}
+        <MobileConversationSheet
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
+          conversations={conversations}
+          isLoading={conversationsLoading}
+          activeConversationId={conversationId}
+          onSelectConversation={handleSelectConversation}
+          onNewChat={handleClearChat}
+          onDeleteConversation={handleDeleteConversation}
+        />
+
         {/* Main Chat Area */}
         <div className="flex-1 flex flex-col h-full bg-background transition-all duration-300">
-          {/* Chat Header with New Chat button */}
-          {hasConversation && (
-            <div className="flex justify-end px-4 py-2 border-b border-border/50">
+          {/* Chat Header */}
+          <div className="flex items-center justify-between px-4 py-2 border-b border-border/50">
+            {/* Mobile sidebar toggle */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="md:hidden text-muted-foreground hover:text-foreground"
+              onClick={() => setMobileSheetOpen(true)}
+              aria-label="Open conversations"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </Button>
+
+            {hasConversation && (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={handleClearChat}
-                className="text-muted-foreground hover:text-foreground"
+                className="text-muted-foreground hover:text-foreground ml-auto"
               >
                 <RotateCcw className="h-4 w-4 mr-2" />
                 New Chat
               </Button>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Messages Container */}
           <div className="flex-1 overflow-y-auto">
@@ -314,6 +460,8 @@ export default function ChatPage() {
                     key={msg.id}
                     role={msg.role}
                     content={msg.content}
+                    backendId={msg.backendId}
+                    feedback={msg.feedback}
                     evidence={msg.evidence}
                     onEvidenceClick={setSelectedEvidence}
                     isStreaming={
@@ -324,11 +472,25 @@ export default function ChatPage() {
                     }
                     suggestedPrompts={msg.suggestedPrompts}
                     onPromptRespond={handlePromptRespond}
+                    onFeedback={
+                      msg.backendId
+                        ? (rating) => handleFeedback(msg.id, msg.backendId!, rating)
+                        : undefined
+                    }
+                    onEdit={
+                      msg.backendId && msg.role === "user"
+                        ? (newContent) => handleEditMessage(msg.id, msg.backendId!, newContent)
+                        : undefined
+                    }
+                    onDelete={
+                      msg.backendId && msg.role === "user"
+                        ? () => handleDeleteMessage(msg.id, msg.backendId!)
+                        : undefined
+                    }
                   />
                 ))}
               </AnimatePresence>
 
-              {/* Error message */}
               {error && (
                 <div className="p-4 rounded-lg bg-destructive/10 text-destructive text-sm">
                   {error}

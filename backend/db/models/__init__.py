@@ -12,6 +12,8 @@ from backend.db.models.user import User
 from backend.db.models.data_source import DataSource
 from backend.db.models.conversation import Conversation, Message
 from backend.db.models.user_prompt import UserPrompt
+from backend.db.models.message_feedback import MessageFeedback
+from backend.db.models.chat_attachment import ChatAttachment
 
 __all__ = [
     "Base",
@@ -20,4 +22,6 @@ __all__ = [
     "Conversation",
     "Message",
     "UserPrompt",
+    "MessageFeedback",
+    "ChatAttachment",
 ]

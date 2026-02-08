@@ -201,6 +201,8 @@ export interface StreamChunk {
   confidence?: number;
   suggested_prompts?: RawSuggestedPrompt[];
   evidence?: RawEvidenceItem[];  // Evidence supporting the response (final chunk only)
+  user_message_id?: string;
+  assistant_message_id?: string;
 }
 
 /**
@@ -222,11 +224,14 @@ export async function* streamChatResponse(
   }
 
   // Convert camelCase to snake_case for backend API
-  const requestBody = {
+  const requestBody: Record<string, unknown> = {
     message: data.message,
     conversation_id: data.conversationId || null,
     include_evidence: data.includeEvidence ?? true,
   };
+  if (data.attachmentIds?.length) {
+    requestBody.attachment_ids = data.attachmentIds;
+  }
 
   const response = await fetch(`${API_BASE}/chat/stream`, {
     method: "POST",
@@ -310,6 +315,62 @@ export const chatApi = {
     apiRequest<
       import("@/types").Conversation & { messages: import("@/types").Message[] }
     >(`/chat/conversations/${id}`),
+  deleteConversation: (id: string) =>
+    apiRequest<{ success: boolean }>(`/chat/conversations/${id}`, {
+      method: "DELETE",
+    }),
+  submitFeedback: (messageId: string, data: { rating: string; comment?: string }) =>
+    apiRequest<{ id: string; message_id: string; rating: string }>(
+      `/chat/messages/${messageId}/feedback`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    ),
+  removeFeedback: (messageId: string) =>
+    apiRequest<{ success: boolean }>(`/chat/messages/${messageId}/feedback`, {
+      method: "DELETE",
+    }),
+  editMessage: (messageId: string, content: string) =>
+    apiRequest<import("@/types").Message>(`/chat/messages/${messageId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    }),
+  deleteMessage: (messageId: string) =>
+    apiRequest<{ success: boolean }>(`/chat/messages/${messageId}`, {
+      method: "DELETE",
+    }),
+  uploadAttachment: async (file: File): Promise<import("@/types").AttachmentResponse> => {
+    const token = await getAuthToken();
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    // Do NOT set Content-Type - browser sets it with boundary for multipart
+
+    const response = await fetch(`${API_BASE}/chat/attachments`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: "Upload failed" }));
+      throw new Error(error.detail || `Upload failed: ${response.status}`);
+    }
+
+    const data = await response.json();
+    // Transform snake_case backend response to camelCase frontend types
+    return {
+      id: data.id,
+      filename: data.filename,
+      mimeType: data.mime_type,
+      sizeBytes: data.size_bytes,
+    };
+  },
 };
 
 // Onboarding API

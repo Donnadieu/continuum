@@ -133,3 +133,15 @@ export function useConversation(id: string) {
     enabled: !!id,
   });
 }
+
+export function useDeleteConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      return api.chat.deleteConversation(id);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    },
+  });
+}

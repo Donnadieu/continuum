@@ -1,9 +1,11 @@
 import { cn } from "@/lib/utils";
 import type { EvidenceItem, SuggestedPrompt } from "@/types";
 import { motion } from "framer-motion";
-import { Calendar, Check, FileText, Mail, Sparkles, User, X } from "lucide-react";
+import { Calendar, Check, FileText, Mail, Pencil, Sparkles, ThumbsDown, ThumbsUp, Trash2, User, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
 // Map source types to icons and display names
 const sourceTypeConfig: Record<string, { icon: LucideIcon; label: string }> = {
@@ -55,21 +57,31 @@ function getSourceConfig(sourceType: string, claim?: string): { icon: LucideIcon
 export interface ChatMessageProps {
   role: "user" | "assistant";
   content: string;
+  backendId?: string;
+  feedback?: "up" | "down" | null;
   evidence?: EvidenceItem[];
   onEvidenceClick?: (evidence: EvidenceItem) => void;
   isStreaming?: boolean;
   suggestedPrompts?: SuggestedPrompt[];
   onPromptRespond?: (prompt: SuggestedPrompt, answer: string) => Promise<void>;
+  onFeedback?: (rating: "up" | "down") => void;
+  onEdit?: (newContent: string) => void;
+  onDelete?: () => void;
 }
 
 export function ChatMessage({
   role,
   content,
+  backendId,
+  feedback,
   evidence,
   onEvidenceClick,
   isStreaming = false,
   suggestedPrompts,
   onPromptRespond,
+  onFeedback,
+  onEdit,
+  onDelete,
 }: ChatMessageProps) {
   // Track which prompts have been answered/dismissed
   const [answeredPrompts, setAnsweredPrompts] = useState<Set<string>>(
@@ -79,6 +91,8 @@ export function ChatMessage({
   const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
     null,
   );
+  const [isEditing, setIsEditing] = useState(false);
+  const [editContent, setEditContent] = useState(content);
 
   const handlePromptAnswer = async (
     prompt: SuggestedPrompt,
@@ -195,33 +209,68 @@ export function ChatMessage({
           role === "user" ? "text-right" : "text-left",
         )}
       >
-        <div
-          className={cn(
-            "inline-block rounded-2xl p-4 text-sm leading-relaxed shadow-sm",
-            role === "user"
-              ? "bg-primary text-primary-foreground"
-              : "bg-card border border-border",
-          )}
-        >
-          {isStreaming ? (
-            <div className="flex items-center gap-1">
-              <span
-                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
-                style={{ animationDelay: "0ms" }}
-              />
-              <span
-                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
-                style={{ animationDelay: "150ms" }}
-              />
-              <span
-                className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
-                style={{ animationDelay: "300ms" }}
-              />
+        {/* Edit mode for user messages */}
+        {isEditing ? (
+          <div className="space-y-2">
+            <Textarea
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              className="min-h-[60px] text-sm"
+              autoFocus
+            />
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (editContent.trim() && onEdit) {
+                    onEdit(editContent.trim());
+                  }
+                  setIsEditing(false);
+                }}
+              >
+                Save
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setEditContent(content);
+                  setIsEditing(false);
+                }}
+              >
+                Cancel
+              </Button>
             </div>
-          ) : (
-            renderContent()
-          )}
-        </div>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "inline-block rounded-2xl p-4 text-sm leading-relaxed shadow-sm",
+              role === "user"
+                ? "bg-primary text-primary-foreground"
+                : "bg-card border border-border",
+            )}
+          >
+            {isStreaming ? (
+              <div className="flex items-center gap-1">
+                <span
+                  className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                  style={{ animationDelay: "0ms" }}
+                />
+                <span
+                  className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                  style={{ animationDelay: "150ms" }}
+                />
+                <span
+                  className="w-1.5 h-1.5 bg-foreground/40 rounded-full animate-bounce"
+                  style={{ animationDelay: "300ms" }}
+                />
+              </div>
+            ) : (
+              renderContent()
+            )}
+          </div>
+        )}
 
         {/* Evidence Footer */}
         {evidence && evidence.length > 0 && !isStreaming && (
@@ -321,6 +370,67 @@ export function ChatMessage({
                 })}
             </div>
           )}
+
+        {/* Feedback buttons for assistant messages */}
+        {role === "assistant" && backendId && !isStreaming && content && (
+          <div className="mt-1.5 flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "h-7 w-7",
+                feedback === "up"
+                  ? "text-green-600 dark:text-green-400"
+                  : "text-muted-foreground/50 opacity-0 group-hover:opacity-100",
+              )}
+              onClick={() => onFeedback?.("up")}
+              aria-label="Thumbs up"
+            >
+              <ThumbsUp className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "h-7 w-7",
+                feedback === "down"
+                  ? "text-red-500 dark:text-red-400"
+                  : "text-muted-foreground/50 opacity-0 group-hover:opacity-100",
+              )}
+              onClick={() => onFeedback?.("down")}
+              aria-label="Thumbs down"
+            >
+              <ThumbsDown className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        )}
+
+        {/* Edit/Delete toolbar for user messages */}
+        {role === "user" && backendId && !isStreaming && !isEditing && (
+          <div className="mt-1 flex items-center gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground/50 hover:text-foreground"
+              onClick={() => {
+                setEditContent(content);
+                setIsEditing(true);
+              }}
+              aria-label="Edit message"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground/50 hover:text-destructive"
+              onClick={onDelete}
+              aria-label="Delete message"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        )}
       </div>
     </motion.div>
   );

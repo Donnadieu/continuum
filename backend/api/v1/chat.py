@@ -2,37 +2,48 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
-from typing import Annotated, AsyncGenerator, List, Optional
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID, uuid4
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
+from fastapi import File as FastAPIFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.agents.llm_provider import get_llm_provider
 from backend.api.v1.schemas.chat import (
+    AttachmentResponse,
     ChatRequest,
     ConversationListResponse,
     ConversationResponse,
     EvidenceItem,
+    FeedbackRequest,
+    FeedbackResponse,
     MessageResponse,
+    MessageUpdateRequest,
     StreamChunk,
 )
 from backend.api.v1.schemas.common import DeleteResponse
 from backend.config import get_settings
 from backend.db.models.user import User
-from backend.db.repositories import ConversationRepository, MessageRepository
+from backend.db.repositories import (
+    AttachmentRepository,
+    ConversationRepository,
+    MessageFeedbackRepository,
+    MessageRepository,
+)
 from backend.db.repositories.prompts import PromptRepository
 from backend.db.session import get_db_session, get_session_factory
 from backend.dependencies import get_current_user
 from backend.graph.service import Neo4jService
-from backend.middleware.rate_limit import limiter, RateLimitConfig
+from backend.middleware.rate_limit import RateLimitConfig, limiter
 from backend.query.retriever import RetrievalOrchestrator, UserContext
-from backend.agents.llm_provider import get_llm_provider
 from backend.services.inline_prompts import generate_inline_prompts
-from backend.services.user_fact_extractor import extract_user_relationship_fact, extract_self_fact
 from backend.services.memory_extractor import extract_memories_async
+from backend.services.user_fact_extractor import extract_self_fact, extract_user_relationship_fact
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -65,6 +76,20 @@ def get_message_repository(
 ) -> MessageRepository:
     """Get a MessageRepository instance."""
     return MessageRepository(db)
+
+
+def get_feedback_repository(
+    db: Annotated[AsyncSession, Depends(get_db_session)]
+) -> MessageFeedbackRepository:
+    """Get a MessageFeedbackRepository instance."""
+    return MessageFeedbackRepository(db)
+
+
+def get_attachment_repository(
+    db: Annotated[AsyncSession, Depends(get_db_session)]
+) -> AttachmentRepository:
+    """Get an AttachmentRepository instance."""
+    return AttachmentRepository(db)
 
 
 @router.post("/stream")
@@ -111,14 +136,28 @@ async def stream_message(
         )
         if conv_with_msgs and conv_with_msgs.messages:
             # Get last N messages for context (avoid token limits)
-            recent_messages = conv_with_msgs.messages[-10:]  # Last 10 messages
+            settings = get_settings()
+            recent_messages = conv_with_msgs.messages[-settings.chat_history_limit:]
             conversation_history = [
                 {"role": msg.role, "content": msg.content}
                 for msg in recent_messages
             ]
 
+    # Extract text from attachments if provided
+    attachment_context = ""
+    if chat_request.attachment_ids:
+        from backend.services.attachment_service import extract_text_content
+        attachment_repo = AttachmentRepository(db)
+        attachments = await attachment_repo.get_by_ids_for_user(
+            chat_request.attachment_ids, current_user.id
+        )
+        for att in attachments:
+            text = await extract_text_content(att.storage_path, att.mime_type)
+            if text and not text.startswith("["):
+                attachment_context += f"\n\n--- Attachment: {att.filename} ---\n{text}"
+
     # Store user message
-    await message_repo.create_user_message(
+    user_msg = await message_repo.create_user_message(
         conversation_id=conversation.id,
         content=chat_request.message,
     )
@@ -126,7 +165,9 @@ async def stream_message(
 
     # Capture values for use in the generator (closures)
     conversation_id = conversation.id
+    user_message_id = user_msg.id
     conv_history = conversation_history  # Closure capture
+    att_context = attachment_context  # Closure capture
     user_info = {
         "display_name": current_user.display_name,
         "email": current_user.email,
@@ -148,21 +189,27 @@ async def stream_message(
             about=user_info.get("about") or "",
         )
 
-        async def store_assistant_response(content: str) -> None:
-            """Store assistant message in a new session."""
+        async def store_assistant_response(content: str) -> UUID:
+            """Store assistant message in a new session. Returns the message ID."""
             async with get_session_factory()() as session:
                 msg_repo = MessageRepository(session)
-                await msg_repo.create_assistant_message(
+                msg = await msg_repo.create_assistant_message(
                     conversation_id=conversation_id,
                     content=content,
                 )
                 await session.commit()
+                return msg.id
 
         try:
             orchestrator = RetrievalOrchestrator(llm=llm, graph=graph)
 
+            # Build query message with attachment context if available
+            query_message = chat_request.message
+            if att_context:
+                query_message = f"{chat_request.message}\n{att_context}"
+
             # Step 1: Analyze the query to understand intent
-            query_analysis = await orchestrator.analyzer.analyze(chat_request.message)
+            query_analysis = await orchestrator.analyzer.analyze(query_message)
             query_type = query_analysis.get("query_type", "general")
             logger.debug("stream_query_analysis", query_type=query_type, entities=query_analysis.get("entities"))
 
@@ -206,14 +253,14 @@ async def stream_message(
                             seen_names.add(name.lower())
 
                 # Build evidence items from citations
-                evidence_items: List[EvidenceItem] = []
+                evidence_items: list[EvidenceItem] = []
                 for citation in result.citations:
                     evidence_items.append(
                         EvidenceItem(
                             id=uuid4(),
                             claim=citation.excerpt[:200] if citation.excerpt else "",
                             source_type=citation.source_type,
-                            source_date=datetime.now(timezone.utc),
+                            source_date=datetime.now(UTC),
                             source_snippet=citation.excerpt or "",
                             confidence=citation.confidence,
                             extraction_method="retrieval",
@@ -259,6 +306,9 @@ async def stream_message(
                     prompts=[p.model_dump() for p in suggested_prompts] if suggested_prompts else [],
                 )
 
+                # Store the assistant response and get its ID
+                assistant_msg_id = await store_assistant_response(result.answer)
+
                 # Final chunk with metadata and evidence
                 final_chunk = StreamChunk(
                     token="",
@@ -268,9 +318,10 @@ async def stream_message(
                     confidence=result.confidence,
                     suggested_prompts=suggested_prompts,
                     evidence=evidence_items if evidence_items else None,
+                    user_message_id=user_message_id,
+                    assistant_message_id=assistant_msg_id,
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                await store_assistant_response(result.answer)
                 # Trigger async memory extraction (fire-and-forget)
                 asyncio.create_task(
                     extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
@@ -305,20 +356,22 @@ async def stream_message(
                     elif field == "location":
                         ack_response = f"Got it! I'll remember that you're based in {value}."
                     else:
-                        ack_response = f"Got it! I've updated your profile."
+                        ack_response = "Got it! I've updated your profile."
 
                     for word in ack_response.split():
                         chunk = StreamChunk(token=word + " ", done=False)
                         yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
+                    assistant_msg_id = await store_assistant_response(ack_response)
                     final_chunk = StreamChunk(
                         token="",
                         done=True,
                         conversation_id=conversation_id,
                         confidence=1.0,
+                        user_message_id=user_message_id,
+                        assistant_message_id=assistant_msg_id,
                     )
                     yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                    await store_assistant_response(ack_response)
                     return
 
                 # Check for relationship facts (e.g., "She is my wife")
@@ -390,14 +443,16 @@ async def stream_message(
                         chunk = StreamChunk(token=word + " ", done=False)
                         yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
+                    assistant_msg_id = await store_assistant_response(ack_response)
                     final_chunk = StreamChunk(
                         token="",
                         done=True,
                         conversation_id=conversation_id,
                         confidence=1.0,
+                        user_message_id=user_message_id,
+                        assistant_message_id=assistant_msg_id,
                     )
                     yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                    await store_assistant_response(ack_response)
                     return
 
                 # No fact extracted - use conversational response
@@ -410,7 +465,7 @@ async def stream_message(
                         history_text += f"{role}: {msg['content']}\n"
 
                 # Get current date for context
-                today = datetime.now(timezone.utc).strftime("%A, %B %d, %Y")
+                today = datetime.now(UTC).strftime("%A, %B %d, %Y")
 
                 conversational_prompt = f"""You are Continuum, a personal AI assistant.
 
@@ -445,14 +500,16 @@ Reply honestly. Say "I don't have that information" for personal data questions:
                     yield json.dumps(chunk.model_dump(mode="json")) + "\n"
 
                 # Final chunk
+                assistant_msg_id = await store_assistant_response(full_response)
                 final_chunk = StreamChunk(
                     token="",
                     done=True,
                     conversation_id=conversation_id,
                     confidence=0.0,  # No evidence backing this response
+                    user_message_id=user_message_id,
+                    assistant_message_id=assistant_msg_id,
                 )
                 yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-                await store_assistant_response(full_response)
                 # Trigger async memory extraction (fire-and-forget)
                 asyncio.create_task(
                     extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
@@ -478,7 +535,7 @@ Reply honestly. Say "I don't have that information" for personal data questions:
                 history_text += "\n"
 
             # Get current date for context
-            today = datetime.now(timezone.utc).strftime("%A, %B %d, %Y")
+            today = datetime.now(UTC).strftime("%A, %B %d, %Y")
 
             prompt = f"""You are answering questions for {user_name}.
 
@@ -525,7 +582,7 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
 
             # Build evidence items from retrieved evidence
             # Evidence can have evidence_content array with actual source details
-            evidence_items: List[EvidenceItem] = []
+            evidence_items: list[EvidenceItem] = []
             for e in evidence:
                 # Check if this entity has evidence_content with actual sources
                 evidence_content = e.get("evidence_content") or e.get("data", {}).get("evidence_content")
@@ -534,10 +591,10 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                     for ec in evidence_content:
                         source_type = ec.get("source_type", "unknown")
                         source_date_str = ec.get("source_date")
-                        source_date = datetime.now(timezone.utc)
+                        source_date = datetime.now(UTC)
                         if source_date_str:
                             try:
-                                source_date = datetime.strptime(source_date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                                source_date = datetime.strptime(source_date_str, "%Y-%m-%d").replace(tzinfo=UTC)
                             except ValueError:
                                 pass
                         evidence_items.append(
@@ -558,7 +615,7 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                             id=uuid4(),
                             claim=e.get("content", "")[:200] if e.get("content") else e.get("name", ""),
                             source_type=e.get("source_type", e.get("type", "unknown")),
-                            source_date=datetime.now(timezone.utc),
+                            source_date=datetime.now(UTC),
                             source_snippet=e.get("content", "") or e.get("name", ""),
                             confidence=e.get("confidence", 0.5),
                             extraction_method="retrieval",
@@ -587,6 +644,9 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                 answered_entity_names=answered_names,
             )
 
+            # Store the assistant response and get its ID
+            assistant_msg_id = await store_assistant_response(full_response)
+
             # Final message with metadata and evidence
             final_chunk = StreamChunk(
                 token="",
@@ -596,9 +656,10 @@ Respond based ONLY on the evidence. Say "I don't have that information" if evide
                 confidence=avg_confidence,
                 suggested_prompts=suggested_prompts,
                 evidence=evidence_items if evidence_items else None,
+                user_message_id=user_message_id,
+                assistant_message_id=assistant_msg_id,
             )
             yield json.dumps(final_chunk.model_dump(mode="json")) + "\n"
-            await store_assistant_response(full_response)
             # Trigger async memory extraction (fire-and-forget)
             asyncio.create_task(
                 extract_memories_async(user_id, chat_request.message, llm=llm, graph=graph)
@@ -633,15 +694,15 @@ async def list_conversations(
     page_size: int = Query(20, ge=1, le=100, description="Number of items per page"),
 ) -> ConversationListResponse:
     """
-    List all conversations for the current user.
+    List all conversations for the current user with preview data.
     """
     from backend.api.v1.schemas.common import PaginationMetadata
 
     # Get total count
     total = await conversation_repo.count_by_user(current_user.id)
 
-    # Get paginated conversations
-    conversations = await conversation_repo.list_by_user(
+    # Get paginated conversations with preview (message count + last message snippet)
+    previews = await conversation_repo.list_by_user_with_preview(
         user_id=current_user.id,
         page=page,
         page_size=page_size,
@@ -650,13 +711,15 @@ async def list_conversations(
     # Build response
     items = [
         ConversationResponse(
-            id=conv.id,
-            title=conv.title,
+            id=p["id"],
+            title=p["title"],
             messages=[],  # Don't include messages in list view
-            created_at=conv.created_at,
-            updated_at=conv.updated_at,
+            message_count=p["message_count"],
+            last_message_snippet=p["last_message_snippet"],
+            created_at=p["created_at"],
+            updated_at=p["updated_at"],
         )
-        for conv in conversations
+        for p in previews
     ]
 
     return ConversationListResponse(
@@ -685,7 +748,7 @@ async def get_conversation(
             detail="Conversation not found",
         )
 
-    # Build message responses
+    # Build message responses with feedback
     messages = [
         MessageResponse(
             id=msg.id,
@@ -693,6 +756,7 @@ async def get_conversation(
             content=msg.content,
             evidence_ids=msg.evidence_ids or [],
             entity_ids=msg.entity_ids or [],
+            feedback=msg.feedback.rating if msg.feedback else None,
             created_at=msg.created_at,
         )
         for msg in conversation.messages
@@ -702,6 +766,7 @@ async def get_conversation(
         id=conversation.id,
         title=conversation.title,
         messages=messages,
+        message_count=len(conversation.messages),
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )
@@ -734,4 +799,183 @@ async def delete_conversation(
         success=True,
         message="Conversation deleted successfully",
         deleted_id=conversation_id,
+    )
+
+
+# ============================================
+# Message Feedback Endpoints
+# ============================================
+
+
+@router.post("/messages/{message_id}/feedback", response_model=FeedbackResponse)
+async def submit_feedback(
+    message_id: UUID,
+    feedback_request: FeedbackRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
+    feedback_repo: Annotated[MessageFeedbackRepository, Depends(get_feedback_repository)],
+) -> FeedbackResponse:
+    """Submit or update feedback on an assistant message."""
+    # Verify message exists and belongs to user
+    message = await message_repo.get_by_id_for_user(message_id, current_user.id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    if message.role != "assistant":
+        raise HTTPException(status_code=400, detail="Feedback can only be given on assistant messages")
+
+    feedback = await feedback_repo.upsert(
+        message_id=message_id,
+        user_id=current_user.id,
+        rating=feedback_request.rating,
+        comment=feedback_request.comment,
+    )
+    await db.commit()
+
+    return FeedbackResponse(
+        id=feedback.id,
+        message_id=feedback.message_id,
+        rating=feedback.rating,
+        comment=feedback.comment,
+        created_at=feedback.created_at,
+    )
+
+
+@router.delete("/messages/{message_id}/feedback")
+async def remove_feedback(
+    message_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
+    feedback_repo: Annotated[MessageFeedbackRepository, Depends(get_feedback_repository)],
+) -> DeleteResponse:
+    """Remove feedback from a message."""
+    # Verify message exists and belongs to user
+    message = await message_repo.get_by_id_for_user(message_id, current_user.id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    deleted = await feedback_repo.delete_feedback(message_id, current_user.id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+
+    await db.commit()
+    return DeleteResponse(success=True, message="Feedback removed", deleted_id=message_id)
+
+
+# ============================================
+# Message Management Endpoints
+# ============================================
+
+
+@router.patch("/messages/{message_id}", response_model=MessageResponse)
+async def edit_message(
+    message_id: UUID,
+    update_request: MessageUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
+) -> MessageResponse:
+    """Edit a user message's content."""
+    message = await message_repo.get_by_id_for_user(message_id, current_user.id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    if message.role != "user":
+        raise HTTPException(status_code=400, detail="Only user messages can be edited")
+
+    updated = await message_repo.update_content(message_id, update_request.content)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Message not found")
+    await db.commit()
+
+    return MessageResponse(
+        id=updated.id,
+        role=updated.role,
+        content=updated.content,
+        evidence_ids=updated.evidence_ids or [],
+        entity_ids=updated.entity_ids or [],
+        created_at=updated.created_at,
+    )
+
+
+@router.delete("/messages/{message_id}")
+async def delete_message(
+    message_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    message_repo: Annotated[MessageRepository, Depends(get_message_repository)],
+) -> DeleteResponse:
+    """Delete a message and its paired assistant response (if user message)."""
+    message = await message_repo.get_by_id_for_user(message_id, current_user.id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    # If deleting a user message, also delete the paired assistant response
+    if message.role == "user":
+        await message_repo.delete_next_assistant_message(
+            conversation_id=message.conversation_id,
+            after_created_at=message.created_at,
+        )
+
+    await message_repo.delete_message(message_id)
+    await db.commit()
+
+    return DeleteResponse(success=True, message="Message deleted", deleted_id=message_id)
+
+
+# ============================================
+# Attachment Endpoints
+# ============================================
+
+
+@router.post("/attachments", response_model=AttachmentResponse)
+@limiter.limit(RateLimitConfig.UPLOAD_ENDPOINTS)
+async def upload_attachment(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    attachment_repo: Annotated[AttachmentRepository, Depends(get_attachment_repository)],
+    file: UploadFile = FastAPIFile(...),
+) -> AttachmentResponse:
+    """Upload a file attachment for use in chat messages."""
+    from backend.services.attachment_service import upload_attachment as do_upload
+    from backend.services.attachment_service import validate_attachment
+
+    try:
+        validate_attachment(file)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        result = await do_upload(user_id=current_user.id, file=file)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # Store metadata in database
+    try:
+        attachment = await attachment_repo.create(
+            user_id=current_user.id,
+            filename=result["filename"],
+            mime_type=result["mime_type"],
+            size_bytes=result["size_bytes"],
+            storage_path=result["storage_path"],
+        )
+        await db.commit()
+    except Exception:
+        # Clean up orphaned storage file if DB commit fails
+        try:
+            from backend.services.attachment_service import _get_supabase_storage
+            storage = _get_supabase_storage()
+            storage.remove([result["storage_path"]])
+        except Exception:
+            logger.warning("orphan_cleanup_failed", path=result["storage_path"])
+        raise
+
+    return AttachmentResponse(
+        id=attachment.id,
+        filename=attachment.filename,
+        mime_type=attachment.mime_type,
+        size_bytes=attachment.size_bytes,
     )

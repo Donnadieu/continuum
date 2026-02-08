@@ -37,18 +37,36 @@ const MOCK_EVIDENCE: EvidenceItem[] = [
   },
 ];
 
-// Mock the streamChatResponse API - must be before component import is used
-vi.mock("@/lib/api", async () => {
-  const actual = await vi.importActual("@/lib/api");
-  return {
-    ...actual,
-    streamChatResponse: vi.fn(),
-    promptsApi: {
-      create: vi.fn().mockResolvedValue({ id: "test-prompt" }),
-      respond: vi.fn().mockResolvedValue({ success: true }),
-    },
-  };
-});
+// Mock the API module — full mock to avoid Supabase client initialization
+vi.mock("@/lib/api", () => ({
+  streamChatResponse: vi.fn(),
+  promptsApi: {
+    create: vi.fn().mockResolvedValue({ id: "test-prompt" }),
+    respond: vi.fn().mockResolvedValue({ success: true }),
+  },
+  chatApi: {
+    getConversation: vi.fn().mockResolvedValue(null),
+    submitFeedback: vi.fn().mockResolvedValue({}),
+    removeFeedback: vi.fn().mockResolvedValue({}),
+    editMessage: vi.fn().mockResolvedValue({}),
+    deleteMessage: vi.fn().mockResolvedValue({}),
+    uploadAttachment: vi.fn(),
+  },
+}));
+
+// Mock ConversationSidebar and MobileConversationSheet (new chat features)
+vi.mock("@/components/chat/ConversationSidebar", () => ({
+  ConversationSidebar: () => <div data-testid="conversation-sidebar" />,
+}));
+vi.mock("@/components/chat/MobileConversationSheet", () => ({
+  MobileConversationSheet: () => null,
+}));
+
+// Mock conversation hooks
+vi.mock("@/hooks/use-continuum", () => ({
+  useConversations: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+  useDeleteConversation: () => ({ mutateAsync: vi.fn() }),
+}));
 
 // Import the mocked function for test use
 import { streamChatResponse } from "@/lib/api";

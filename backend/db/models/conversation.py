@@ -11,6 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.db.models.base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
+    from backend.db.models.message_feedback import MessageFeedback
     from backend.db.models.user import User
 
 
@@ -98,10 +99,22 @@ class Message(Base, UUIDMixin, TimestampMixin):
         nullable=True,
     )
 
+    # File attachments linked to this message
+    attachment_ids: Mapped[Optional[List[UUID]]] = mapped_column(
+        ARRAY(PGUUID(as_uuid=True)),
+        nullable=True,
+    )
+
     # Relationships
     conversation: Mapped["Conversation"] = relationship(
         "Conversation",
         back_populates="messages",
+    )
+    feedback: Mapped[Optional["MessageFeedback"]] = relationship(
+        "MessageFeedback",
+        cascade="all, delete-orphan",
+        uselist=False,
+        foreign_keys="MessageFeedback.message_id",
     )
 
     def __repr__(self) -> str:

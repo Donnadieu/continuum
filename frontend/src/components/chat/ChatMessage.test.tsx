@@ -131,9 +131,9 @@ describe("ChatMessage", () => {
         />
       );
 
-      // Should show evidence source type in footer
-      expect(screen.getByText(/note:/i)).toBeInTheDocument();
-      expect(screen.getByText(/email:/i)).toBeInTheDocument();
+      // Should show evidence source types in footer (using aria-labels since text is split across elements)
+      expect(screen.getByLabelText(/from Note/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/from Email/i)).toBeInTheDocument();
     });
 
     it("should not render evidence footer when streaming", () => {
@@ -146,7 +146,7 @@ describe("ChatMessage", () => {
         />
       );
 
-      expect(screen.queryByText(/note:/i)).not.toBeInTheDocument();
+      expect(screen.queryByText("Note")).not.toBeInTheDocument();
     });
 
     it("should render plain text when no evidence provided", () => {
@@ -198,6 +198,129 @@ describe("ChatMessage", () => {
       // User has a simple div avatar
       const avatar = document.querySelector(".rounded-full");
       expect(avatar).toBeInTheDocument();
+    });
+  });
+
+  describe("feedback buttons", () => {
+    it("should show feedback buttons for assistant message with backendId", () => {
+      render(<ChatMessage role="assistant" content="Hello" backendId="msg-1" />);
+
+      expect(screen.getByLabelText("Thumbs up")).toBeInTheDocument();
+      expect(screen.getByLabelText("Thumbs down")).toBeInTheDocument();
+    });
+
+    it("should not show feedback buttons without backendId", () => {
+      render(<ChatMessage role="assistant" content="Hello" />);
+
+      expect(screen.queryByLabelText("Thumbs up")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Thumbs down")).not.toBeInTheDocument();
+    });
+
+    it("should not show feedback buttons for user messages", () => {
+      render(<ChatMessage role="user" content="Hello" backendId="msg-1" />);
+
+      expect(screen.queryByLabelText("Thumbs up")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Thumbs down")).not.toBeInTheDocument();
+    });
+
+    it("should not show feedback buttons while streaming", () => {
+      render(
+        <ChatMessage role="assistant" content="Hello" backendId="msg-1" isStreaming={true} />
+      );
+
+      expect(screen.queryByLabelText("Thumbs up")).not.toBeInTheDocument();
+    });
+
+    it("should call onFeedback with 'up' when thumbs up clicked", () => {
+      const onFeedback = vi.fn();
+      render(
+        <ChatMessage role="assistant" content="Hello" backendId="msg-1" onFeedback={onFeedback} />
+      );
+
+      fireEvent.click(screen.getByLabelText("Thumbs up"));
+
+      expect(onFeedback).toHaveBeenCalledWith("up");
+    });
+
+    it("should call onFeedback with 'down' when thumbs down clicked", () => {
+      const onFeedback = vi.fn();
+      render(
+        <ChatMessage role="assistant" content="Hello" backendId="msg-1" onFeedback={onFeedback} />
+      );
+
+      fireEvent.click(screen.getByLabelText("Thumbs down"));
+
+      expect(onFeedback).toHaveBeenCalledWith("down");
+    });
+  });
+
+  describe("edit and delete", () => {
+    it("should show edit/delete buttons for user message with backendId", () => {
+      render(<ChatMessage role="user" content="Hello" backendId="msg-1" />);
+
+      expect(screen.getByLabelText("Edit message")).toBeInTheDocument();
+      expect(screen.getByLabelText("Delete message")).toBeInTheDocument();
+    });
+
+    it("should not show edit/delete buttons without backendId", () => {
+      render(<ChatMessage role="user" content="Hello" />);
+
+      expect(screen.queryByLabelText("Edit message")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Delete message")).not.toBeInTheDocument();
+    });
+
+    it("should not show edit/delete buttons for assistant messages", () => {
+      render(<ChatMessage role="assistant" content="Hello" backendId="msg-1" />);
+
+      expect(screen.queryByLabelText("Edit message")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Delete message")).not.toBeInTheDocument();
+    });
+
+    it("should enter edit mode and show textarea on edit click", () => {
+      render(<ChatMessage role="user" content="Hello world" backendId="msg-1" />);
+
+      fireEvent.click(screen.getByLabelText("Edit message"));
+
+      expect(screen.getByRole("textbox")).toHaveValue("Hello world");
+      expect(screen.getByText("Save")).toBeInTheDocument();
+      expect(screen.getByText("Cancel")).toBeInTheDocument();
+    });
+
+    it("should call onEdit with new content when Save clicked", () => {
+      const onEdit = vi.fn();
+      render(
+        <ChatMessage role="user" content="Hello" backendId="msg-1" onEdit={onEdit} />
+      );
+
+      fireEvent.click(screen.getByLabelText("Edit message"));
+      const textarea = screen.getByRole("textbox");
+      fireEvent.change(textarea, { target: { value: "Updated content" } });
+      fireEvent.click(screen.getByText("Save"));
+
+      expect(onEdit).toHaveBeenCalledWith("Updated content");
+    });
+
+    it("should cancel edit mode and restore content on Cancel click", () => {
+      render(<ChatMessage role="user" content="Hello" backendId="msg-1" />);
+
+      fireEvent.click(screen.getByLabelText("Edit message"));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Changed" } });
+      fireEvent.click(screen.getByText("Cancel"));
+
+      // Should return to normal view without textarea
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(screen.getByText("Hello")).toBeInTheDocument();
+    });
+
+    it("should call onDelete when delete button clicked", () => {
+      const onDelete = vi.fn();
+      render(
+        <ChatMessage role="user" content="Hello" backendId="msg-1" onDelete={onDelete} />
+      );
+
+      fireEvent.click(screen.getByLabelText("Delete message"));
+
+      expect(onDelete).toHaveBeenCalled();
     });
   });
 });
