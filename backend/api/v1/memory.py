@@ -17,6 +17,7 @@ This module serves as a facade that combines routers from:
 from fastapi import APIRouter
 
 from backend.api.v1.memory_episodes import router as episodes_router
+from backend.api.v1.memory_health import router as health_router
 from backend.api.v1.memory_people import router as people_router
 from backend.api.v1.memory_people_verify import router as people_verify_router
 from backend.api.v1.memory_stats import router as stats_router
@@ -26,6 +27,7 @@ router = APIRouter()
 
 # Include all sub-routers
 router.include_router(stats_router)
+router.include_router(health_router)
 router.include_router(people_router)
 router.include_router(people_verify_router)
 router.include_router(episodes_router)

@@ -4,23 +4,9 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
-
-def to_camel(string: str) -> str:
-    """Convert snake_case to camelCase."""
-    components = string.split("_")
-    return components[0] + "".join(x.title() for x in components[1:])
-
-
-class CamelCaseModel(BaseModel):
-    """Base model that converts snake_case to camelCase for JSON serialization."""
-
-    model_config = ConfigDict(
-        alias_generator=to_camel,
-        populate_by_name=True,
-        serialize_by_alias=True,
-    )
+from backend.api.v1.schemas.common import CamelCaseModel
 
 
 class PromptOption(CamelCaseModel):

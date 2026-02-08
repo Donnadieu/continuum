@@ -1,14 +1,13 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { 
-  MessageSquare, 
-  Brain, 
-  Database, 
-  LogOut, 
+import {
+  MessageSquare,
+  Brain,
+  Database,
+  LogOut,
   Menu,
   X,
-  Search,
-  Command
+  Users,
 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
@@ -21,6 +20,7 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
 
   const navItems = [
     { label: "Chat", icon: MessageSquare, href: "/chat" },
+    { label: "People", icon: Users, href: "/people" },
     { label: "Memory", icon: Brain, href: "/memory" },
     { label: "Data Sources", icon: Database, href: "/sources" },
   ];

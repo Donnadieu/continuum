@@ -10,6 +10,7 @@ import { Loader2 } from "lucide-react";
 
 // Pages
 import MemoryPage from "@/pages/memory";
+import PeoplePage from "@/pages/people";
 import SourcesPage from "@/pages/sources";
 import LandingPage from "@/pages/landing";
 import OnboardingPage from "@/pages/onboarding";
@@ -66,6 +67,7 @@ function Router() {
       <Route path="/chat" component={ChatPage} />
       <Route path="/dashboard" component={DashboardPage} />
       <Route path="/memory" component={MemoryPage} />
+      <Route path="/people" component={PeoplePage} />
       <Route path="/sources" component={SourcesPage} />
       <Route path="/onboarding" component={OnboardingPage} />
       <Route component={NotFound} />

@@ -8,6 +8,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends
+from neo4j.exceptions import ServiceUnavailable, SessionExpired
 
 from backend.api.v1.memory_helpers import get_neo4j_service
 from backend.api.v1.schemas.memory import MemoryStats
@@ -77,8 +78,6 @@ async def get_memory_stats(
         if rel_results:
             relationship_count = rel_results[0].get("relationship_count", 0) or 0
 
-        await neo4j.close()
-
         return MemoryStats(
             people_count=people_count,
             episode_count=episode_count,
@@ -88,7 +87,13 @@ async def get_memory_stats(
             last_sync=None,  # TODO: Query from sync status table
         )
 
+    except (ServiceUnavailable, SessionExpired, OSError) as e:
+        logger.warning("Neo4j unavailable for stats", error=str(e), user_id=user_id)
+        return MemoryStats()
+
     except Exception as e:
         logger.error("Failed to get memory stats", error=str(e), user_id=user_id)
+        raise
+
+    finally:
         await neo4j.close()
-        return MemoryStats()

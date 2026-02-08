@@ -346,3 +346,97 @@ export interface OnboardingChatMessage {
   content: string;
   createdAt: string;
 }
+
+// Memory Stats
+export interface MemoryStats {
+  peopleCount: number;
+  episodeCount: number;
+  relationshipCount: number;
+  knowledgeCount: number;
+  preferenceCount: number;
+  lastSync: string | null;
+}
+
+// Data Health
+export interface DataHealth {
+  overallScore: number;
+  lowConfidenceCount: number;
+  untypedRelationshipsCount: number;
+  potentialDuplicatesCount: number;
+  totalEntities: number;
+}
+
+// Person Summary (for list views)
+export interface PersonSummary {
+  id: string;
+  name: string;
+  email: string | null;
+  company: string | null;
+  title: string | null;
+  relationshipType: string | null;
+  lastInteraction: string | null;
+  confidence: number;
+}
+
+// Person Detail (full view)
+export interface PersonDetail extends PersonSummary {
+  phone: string | null;
+  location: string | null;
+  notes: string | null;
+  aliases: string[];
+  tags: string[];
+  isVerified: boolean;
+  episodeCount: number;
+  recentEpisodes: EpisodeSummary[];
+  createdAt: string | null;
+  updatedAt: string | null;
+  version: number;
+}
+
+// Episode Summary
+export interface EpisodeSummary {
+  id: string;
+  summary: string;
+  occurredAt: string | null;
+  episodeType: string;
+  participantCount: number;
+  significance: string;
+}
+
+// Person list response
+export interface PersonListResponse {
+  items: PersonSummary[];
+  pagination: PaginationMetadata;
+}
+
+// Episode list response
+export interface EpisodeListResponse {
+  items: EpisodeSummary[];
+  pagination: PaginationMetadata;
+}
+
+// Person verify request
+export interface PersonVerifyRequest {
+  name?: string | null;
+  email?: string | null;
+  company?: string | null;
+  title?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  notes?: string | null;
+  relationshipType?: string | null;
+}
+
+// Person verify response
+export interface PersonVerifyResponse {
+  success: boolean;
+  person: PersonDetail;
+  message: string;
+}
+
+// Memory type export response (for knowledge browser)
+export interface MemoryTypeExport {
+  type: string;
+  count: number;
+  records: Record<string, unknown>[];
+}
