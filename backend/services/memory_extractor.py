@@ -37,7 +37,7 @@ from backend.graph.service import Neo4jService
 logger = structlog.get_logger(__name__)
 
 # Minimum message length for extraction (skip very short messages)
-MIN_MESSAGE_WORDS = 5
+MIN_MESSAGE_WORDS = 3
 
 # Maximum retries for failed extractions
 MAX_RETRIES = 3
@@ -92,7 +92,7 @@ Look for:
 2. **Relationships**: Connections between the user and other people (family, friends, colleagues)
 3. **Person facts**: Information about people the user mentions (where they work, their role, etc.)
 4. **Preferences**: User's likes, dislikes, habits, or preferences
-
+{conversation_context}
 User message: "{message}"
 
 Extract facts as JSON with this structure:
@@ -182,12 +182,18 @@ class MemoryExtractor:
         words = message.strip().split()
         return len(words) >= MIN_MESSAGE_WORDS
 
-    async def extract(self, user_id: str, message: str) -> ExtractionResult:
+    async def extract(
+        self,
+        user_id: str,
+        message: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+    ) -> ExtractionResult:
         """Extract memories from a chat message.
 
         Args:
             user_id: The user's ID
             message: The user's message
+            conversation_history: Recent conversation for pronoun resolution
 
         Returns:
             ExtractionResult with extracted memories or error
@@ -204,8 +210,25 @@ class MemoryExtractor:
             return result
 
         try:
+            # Build conversation context for pronoun resolution
+            conversation_context = ""
+            if conversation_history:
+                recent = conversation_history[-6:]  # Last 3 exchanges
+                context_lines = []
+                for msg in recent:
+                    role = "User" if msg["role"] == "user" else "Assistant"
+                    context_lines.append(f"{role}: {msg['content']}")
+                conversation_context = (
+                    "\nRecent conversation (use for pronoun resolution like 'she', 'he', 'they'):\n"
+                    + "\n".join(context_lines)
+                    + "\n"
+                )
+
             # Use LLM to extract memories
-            prompt = EXTRACTION_PROMPT.format(message=message)
+            prompt = EXTRACTION_PROMPT.format(
+                message=message,
+                conversation_context=conversation_context,
+            )
             response = await self.llm.generate(
                 prompt=prompt,
                 temperature=0.1,  # Low temperature for consistent extraction
@@ -295,7 +318,12 @@ class MemoryExtractor:
         }
         return type_map.get(type_str.lower())
 
-    async def extract_and_store(self, user_id: str, message: str) -> ExtractionResult:
+    async def extract_and_store(
+        self,
+        user_id: str,
+        message: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+    ) -> ExtractionResult:
         """Extract memories and store them via MemoryService.
 
         This is the main entry point for memory extraction. It:
@@ -307,11 +335,12 @@ class MemoryExtractor:
         Args:
             user_id: The user's ID
             message: The user's message
+            conversation_history: Recent conversation for pronoun resolution
 
         Returns:
             ExtractionResult with extraction status
         """
-        result = await self.extract(user_id, message)
+        result = await self.extract(user_id, message, conversation_history)
 
         if result.error:
             return result
@@ -649,6 +678,7 @@ async def extract_memories_async(
     message: str,
     llm: Optional[LLMProvider] = None,
     graph: Optional[Neo4jService] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
 ) -> None:
     """Fire-and-forget memory extraction.
 
@@ -660,6 +690,7 @@ async def extract_memories_async(
         message: The user's message
         llm: Optional LLM provider
         graph: Optional Neo4j service
+        conversation_history: Recent conversation for pronoun resolution
     """
     extractor = MemoryExtractor(llm=llm, graph=graph)
 
@@ -667,7 +698,7 @@ async def extract_memories_async(
         return
 
     try:
-        result = await extractor.extract_and_store(user_id, message)
+        result = await extractor.extract_and_store(user_id, message, conversation_history)
         if result.error:
             # Add to retry queue for later processing
             extractor.add_to_retry_queue(user_id, message, result.error)

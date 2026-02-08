@@ -1,7 +1,7 @@
 """Abstract base class for LLM providers with factory function."""
 
 from abc import ABC, abstractmethod
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 
 class LLMProvider(ABC):
@@ -48,6 +48,29 @@ class LLMProvider(ABC):
         Args:
             prompt: The user prompt to generate a response for.
             system_prompt: Optional system prompt to set context.
+            temperature: Sampling temperature (0.0 to 1.0).
+            max_tokens: Maximum tokens in the response.
+
+        Yields:
+            Text chunks as they are generated.
+
+        Raises:
+            LLMProviderError: If generation fails.
+        """
+        pass
+
+    @abstractmethod
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+    ) -> AsyncIterator[str]:
+        """Stream a completion from a messages array (multi-turn conversation).
+
+        Args:
+            messages: List of message dicts with 'role' and 'content' keys.
+                      Roles: 'system', 'user', 'assistant'.
             temperature: Sampling temperature (0.0 to 1.0).
             max_tokens: Maximum tokens in the response.
 

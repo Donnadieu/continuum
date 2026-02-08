@@ -1,7 +1,7 @@
 """Ollama LLM provider implementation for local model inference."""
 
 import json
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
 
@@ -191,6 +191,57 @@ class OllamaProvider(LLMProvider):
             raise
         except Exception as e:
             raise LLMProviderError(f"Ollama streaming error: {e}") from e
+
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.7,
+        max_tokens: int = 1000,
+    ) -> AsyncIterator[str]:
+        payload = {
+            "model": self._model,
+            "messages": messages,
+            "stream": True,
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+            },
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self._host}/api/chat",
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+
+                    async for line in response.aiter_lines():
+                        if line:
+                            try:
+                                data = json.loads(line)
+                                msg = data.get("message", {})
+                                if msg.get("content"):
+                                    yield msg["content"]
+                                if data.get("done", False):
+                                    break
+                            except json.JSONDecodeError:
+                                continue
+
+        except httpx.ConnectError:
+            raise LLMProviderError(
+                f"Cannot connect to Ollama server at {self._host}. "
+                "Make sure Ollama is running: ollama serve"
+            )
+        except httpx.HTTPStatusError as e:
+            raise LLMProviderError(
+                f"Ollama chat_stream error: {e.response.status_code}"
+            ) from e
+        except LLMProviderError:
+            raise
+        except Exception as e:
+            raise LLMProviderError(f"Ollama chat_stream error: {e}") from e
 
     async def embed(self, text: str) -> List[float]:
         """Generate embeddings using Ollama API.
