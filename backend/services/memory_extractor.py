@@ -685,6 +685,9 @@ async def extract_memories_async(
     This function runs extraction asynchronously without blocking.
     Used by the chat endpoint to extract memories in the background.
 
+    Creates its own Neo4j connection if none provided, so that extracted
+    memories get indexed in the graph for retrieval in future conversations.
+
     Args:
         user_id: The user's ID
         message: The user's message
@@ -692,9 +695,31 @@ async def extract_memories_async(
         graph: Optional Neo4j service
         conversation_history: Recent conversation for pronoun resolution
     """
+    # Create our own Neo4j connection if not provided.
+    # The chat endpoint passes graph=None because its connection gets closed
+    # after streaming. We need our own connection for indexing.
+    own_graph = False
+    if graph is None:
+        try:
+            from backend.config import get_settings
+            settings = get_settings()
+            if settings.neo4j_uri:
+                graph = Neo4jService(
+                    uri=settings.neo4j_uri,
+                    username=settings.neo4j_username,
+                    password=settings.neo4j_password,
+                )
+                await graph.connect()
+                own_graph = True
+        except Exception as e:
+            logger.warning("neo4j_connect_failed_for_extraction", error=str(e))
+            graph = None
+
     extractor = MemoryExtractor(llm=llm, graph=graph)
 
     if not extractor.should_extract(message):
+        if own_graph and graph and graph.is_connected:
+            await graph.close()
         return
 
     try:
@@ -708,6 +733,9 @@ async def extract_memories_async(
             user_id=user_id,
             error=str(e),
         )
+    finally:
+        if own_graph and graph and graph.is_connected:
+            await graph.close()
 
 
 # Global extractor instance for retry queue persistence
