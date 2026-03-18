@@ -578,10 +578,7 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health_check() -> dict:
         """Health check endpoint."""
-        return {
-            "status": "healthy",
-            "app": settings.app_name
-        }
+        return {"status": "ok"}
 
     # Serve static frontend files in production (must be last due to catch-all route)
     # Check multiple possible locations for static files

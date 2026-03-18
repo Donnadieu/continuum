@@ -25,11 +25,14 @@ class TestHealthEndpoint:
         response = client.get("/health")
         data = response.json()
 
-        assert "status" in data
-        assert data["status"] == "healthy"
-        assert "app" in data
+        assert data == {"status": "ok"}
 
     def test_health_content_type(self, client: TestClient):
         """Test that health endpoint returns JSON."""
         response = client.get("/health")
         assert "application/json" in response.headers["content-type"]
+
+    def test_health_no_auth_required(self, client: TestClient):
+        """Test that health endpoint doesn't require authentication."""
+        response = client.get("/health")
+        assert response.status_code == 200
